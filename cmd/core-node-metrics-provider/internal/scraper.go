@@ -53,7 +53,18 @@ type CoreNodeMetricsProvider struct {
 	// receivers is the latest snapshot of the metrics that read each scrape
 	// target, stored by reconcile and read by the scrapers.
 	receivers atomic.Pointer[receivers]
+
+	// sender sends the requests of the scrapers to the Server.
+	sender *sender
 }
+
+const (
+	// sendQueueSize is the maximum number of requests waiting to be sent.
+	sendQueueSize = 500
+	// sendFlushTimeout bounds the time spent sending the queued requests on
+	// shutdown.
+	sendFlushTimeout = 5 * time.Second
+)
 
 func NewCoreNodeMetricsProvider(kubeClient kubernetes.Interface, providerLister listers.MetricProviderClassLister, serverAddress, nodeName, hostIP, clusterName string) (*CoreNodeMetricsProvider, error) {
 	token, _ := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/token")
@@ -64,7 +75,7 @@ func NewCoreNodeMetricsProvider(kubeClient kubernetes.Interface, providerLister 
 	}
 	client := pb.NewXASServerClient(conn)
 
-	return &CoreNodeMetricsProvider{
+	a := &CoreNodeMetricsProvider{
 		kubeClient:     kubeClient,
 		providerLister: providerLister,
 		grpcConn:       conn,
@@ -81,7 +92,9 @@ func NewCoreNodeMetricsProvider(kubeClient kubernetes.Interface, providerLister 
 			},
 		},
 		kubelet: newKubeletExporter(),
-	}, nil
+	}
+	a.sender = newSender(sendQueueSize, sendFlushTimeout, a.sendBatch)
+	return a, nil
 }
 
 // reconcileInterval is the interval between two reconciliations of the
@@ -96,6 +109,20 @@ const scrapeInterval = 5 * time.Second
 // is cancelled.
 func (a *CoreNodeMetricsProvider) Run(ctx context.Context) {
 	defer a.grpcConn.Close()
+
+	// The sender outlives the scrapers: on shutdown, the scrapers are
+	// stopped first, then the sender sends what they queued.
+	sendCtx, stopSending := context.WithCancel(context.WithoutCancel(ctx))
+	sendingDone := make(chan struct{})
+	go func() {
+		defer close(sendingDone)
+		a.sender.run(sendCtx)
+	}()
+	defer func() {
+		stopSending()
+		<-sendingDone
+	}()
+
 	scrapers := newScraperSet(scrapeInterval, a.scrapeAndSend)
 	defer scrapers.stop()
 
@@ -324,14 +351,14 @@ func (a *CoreNodeMetricsProvider) scrapeTarget(ctx context.Context, t target) ma
 	return batches
 }
 
-// scrapeAndSend scrapes the endpoint of a target once and sends the batches
-// of each policy.
+// scrapeAndSend scrapes the endpoint of a target once and queues the batches
+// of each policy for sending.
 func (a *CoreNodeMetricsProvider) scrapeAndSend(ctx context.Context, t target) {
 	for pol, batches := range a.scrapeTarget(ctx, t) {
 		if len(batches) == 0 {
 			continue
 		}
-		a.sendBatch(ctx, pb.IngestMetricsRequest_builder{
+		a.sender.enqueue(pb.IngestMetricsRequest_builder{
 			Timestamp: timestamppb.Now(),
 			PolicyMetrics: []*pb.PolicyMetricBatch{
 				pb.PolicyMetricBatch_builder{
