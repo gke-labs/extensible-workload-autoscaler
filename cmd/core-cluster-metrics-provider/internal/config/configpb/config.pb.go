@@ -77,16 +77,19 @@ func (x LogLevel) Number() protoreflect.EnumNumber {
 // the code decides which fields take effect on reload and which only at
 // startup. Unknown fields are ignored.
 type Config struct {
-	state                     protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_ServerAddress  *string                `protobuf:"bytes,1,opt,name=server_address,json=serverAddress"`
-	xxx_hidden_ClusterName    *string                `protobuf:"bytes,2,opt,name=cluster_name,json=clusterName"`
-	xxx_hidden_LogLevel       LogLevel               `protobuf:"varint,3,opt,name=log_level,json=logLevel,enum=xas.coreclustermetricsprovider.config.LogLevel"`
-	xxx_hidden_Kubeconfig     *string                `protobuf:"bytes,4,opt,name=kubeconfig"`
-	xxx_hidden_ScrapeInterval *durationpb.Duration   `protobuf:"bytes,5,opt,name=scrape_interval,json=scrapeInterval"`
-	XXX_raceDetectHookData    protoimpl.RaceDetectHookData
-	XXX_presence              [1]uint32
-	unknownFields             protoimpl.UnknownFields
-	sizeCache                 protoimpl.SizeCache
+	state                          protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_ServerAddress       *string                `protobuf:"bytes,1,opt,name=server_address,json=serverAddress"`
+	xxx_hidden_ClusterName         *string                `protobuf:"bytes,2,opt,name=cluster_name,json=clusterName"`
+	xxx_hidden_LogLevel            LogLevel               `protobuf:"varint,3,opt,name=log_level,json=logLevel,enum=xas.coreclustermetricsprovider.config.LogLevel"`
+	xxx_hidden_Kubeconfig          *string                `protobuf:"bytes,4,opt,name=kubeconfig"`
+	xxx_hidden_PolicySyncInterval  *durationpb.Duration   `protobuf:"bytes,5,opt,name=policy_sync_interval,json=policySyncInterval"`
+	xxx_hidden_ReconciliationDelay *durationpb.Duration   `protobuf:"bytes,6,opt,name=reconciliation_delay,json=reconciliationDelay"`
+	xxx_hidden_MaxHttpResponseSize int64                  `protobuf:"varint,7,opt,name=max_http_response_size,json=maxHttpResponseSize"`
+	xxx_hidden_MetricsPort         int32                  `protobuf:"varint,8,opt,name=metrics_port,json=metricsPort"`
+	XXX_raceDetectHookData         protoimpl.RaceDetectHookData
+	XXX_presence                   [1]uint32
+	unknownFields                  protoimpl.UnknownFields
+	sizeCache                      protoimpl.SizeCache
 }
 
 func (x *Config) Reset() {
@@ -153,35 +156,70 @@ func (x *Config) GetKubeconfig() string {
 	return ""
 }
 
-func (x *Config) GetScrapeInterval() *durationpb.Duration {
+func (x *Config) GetPolicySyncInterval() *durationpb.Duration {
 	if x != nil {
-		return x.xxx_hidden_ScrapeInterval
+		return x.xxx_hidden_PolicySyncInterval
 	}
 	return nil
 }
 
+func (x *Config) GetReconciliationDelay() *durationpb.Duration {
+	if x != nil {
+		return x.xxx_hidden_ReconciliationDelay
+	}
+	return nil
+}
+
+func (x *Config) GetMaxHttpResponseSize() int64 {
+	if x != nil {
+		return x.xxx_hidden_MaxHttpResponseSize
+	}
+	return 0
+}
+
+func (x *Config) GetMetricsPort() int32 {
+	if x != nil {
+		return x.xxx_hidden_MetricsPort
+	}
+	return 0
+}
+
 func (x *Config) SetServerAddress(v string) {
 	x.xxx_hidden_ServerAddress = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
 }
 
 func (x *Config) SetClusterName(v string) {
 	x.xxx_hidden_ClusterName = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
 }
 
 func (x *Config) SetLogLevel(v LogLevel) {
 	x.xxx_hidden_LogLevel = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 8)
 }
 
 func (x *Config) SetKubeconfig(v string) {
 	x.xxx_hidden_Kubeconfig = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 8)
 }
 
-func (x *Config) SetScrapeInterval(v *durationpb.Duration) {
-	x.xxx_hidden_ScrapeInterval = v
+func (x *Config) SetPolicySyncInterval(v *durationpb.Duration) {
+	x.xxx_hidden_PolicySyncInterval = v
+}
+
+func (x *Config) SetReconciliationDelay(v *durationpb.Duration) {
+	x.xxx_hidden_ReconciliationDelay = v
+}
+
+func (x *Config) SetMaxHttpResponseSize(v int64) {
+	x.xxx_hidden_MaxHttpResponseSize = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
+}
+
+func (x *Config) SetMetricsPort(v int32) {
+	x.xxx_hidden_MetricsPort = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 7, 8)
 }
 
 func (x *Config) HasServerAddress() bool {
@@ -212,11 +250,32 @@ func (x *Config) HasKubeconfig() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 3)
 }
 
-func (x *Config) HasScrapeInterval() bool {
+func (x *Config) HasPolicySyncInterval() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_ScrapeInterval != nil
+	return x.xxx_hidden_PolicySyncInterval != nil
+}
+
+func (x *Config) HasReconciliationDelay() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_ReconciliationDelay != nil
+}
+
+func (x *Config) HasMaxHttpResponseSize() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 6)
+}
+
+func (x *Config) HasMetricsPort() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 7)
 }
 
 func (x *Config) ClearServerAddress() {
@@ -239,8 +298,22 @@ func (x *Config) ClearKubeconfig() {
 	x.xxx_hidden_Kubeconfig = nil
 }
 
-func (x *Config) ClearScrapeInterval() {
-	x.xxx_hidden_ScrapeInterval = nil
+func (x *Config) ClearPolicySyncInterval() {
+	x.xxx_hidden_PolicySyncInterval = nil
+}
+
+func (x *Config) ClearReconciliationDelay() {
+	x.xxx_hidden_ReconciliationDelay = nil
+}
+
+func (x *Config) ClearMaxHttpResponseSize() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 6)
+	x.xxx_hidden_MaxHttpResponseSize = 0
+}
+
+func (x *Config) ClearMetricsPort() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 7)
+	x.xxx_hidden_MetricsPort = 0
 }
 
 type Config_builder struct {
@@ -255,9 +328,16 @@ type Config_builder struct {
 	// Path to a kubeconfig, to run out of the cluster. Optional: the
 	// in-cluster config is used if absent. Startup only.
 	Kubeconfig *string
-	// How often the external and custom metrics are scraped and sent to the
-	// Server. Required. Reloadable.
-	ScrapeInterval *durationpb.Duration
+	// Interval for syncing policies from the xAS Server. Required. Reloadable.
+	PolicySyncInterval *durationpb.Duration
+	// Debounce delay before reconciling after MetricProviderClass updates.
+	// Required (may be 0). Reloadable.
+	ReconciliationDelay *durationpb.Duration
+	// Maximum allowed HTTP response size in bytes. Required. Startup only.
+	MaxHttpResponseSize *int64
+	// Port to serve Prometheus self-observability /metrics. Optional: not served
+	// if absent. Startup only.
+	MetricsPort *int32
 }
 
 func (b0 Config_builder) Build() *Config {
@@ -265,22 +345,31 @@ func (b0 Config_builder) Build() *Config {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.ServerAddress != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
 		x.xxx_hidden_ServerAddress = b.ServerAddress
 	}
 	if b.ClusterName != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
 		x.xxx_hidden_ClusterName = b.ClusterName
 	}
 	if b.LogLevel != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 8)
 		x.xxx_hidden_LogLevel = *b.LogLevel
 	}
 	if b.Kubeconfig != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 8)
 		x.xxx_hidden_Kubeconfig = b.Kubeconfig
 	}
-	x.xxx_hidden_ScrapeInterval = b.ScrapeInterval
+	x.xxx_hidden_PolicySyncInterval = b.PolicySyncInterval
+	x.xxx_hidden_ReconciliationDelay = b.ReconciliationDelay
+	if b.MaxHttpResponseSize != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
+		x.xxx_hidden_MaxHttpResponseSize = *b.MaxHttpResponseSize
+	}
+	if b.MetricsPort != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 7, 8)
+		x.xxx_hidden_MetricsPort = *b.MetricsPort
+	}
 	return m0
 }
 
@@ -288,15 +377,18 @@ var File_config_proto protoreflect.FileDescriptor
 
 const file_config_proto_rawDesc = "" +
 	"\n" +
-	"\fconfig.proto\x12%xas.coreclustermetricsprovider.config\x1a\x1egoogle/protobuf/duration.proto\"\x84\x02\n" +
+	"\fconfig.proto\x12%xas.coreclustermetricsprovider.config\x1a\x1egoogle/protobuf/duration.proto\"\xb3\x03\n" +
 	"\x06Config\x12%\n" +
 	"\x0eserver_address\x18\x01 \x01(\tR\rserverAddress\x12!\n" +
 	"\fcluster_name\x18\x02 \x01(\tR\vclusterName\x12L\n" +
 	"\tlog_level\x18\x03 \x01(\x0e2/.xas.coreclustermetricsprovider.config.LogLevelR\blogLevel\x12\x1e\n" +
 	"\n" +
 	"kubeconfig\x18\x04 \x01(\tR\n" +
-	"kubeconfig\x12B\n" +
-	"\x0fscrape_interval\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\x0escrapeInterval*O\n" +
+	"kubeconfig\x12K\n" +
+	"\x14policy_sync_interval\x18\x05 \x01(\v2\x19.google.protobuf.DurationR\x12policySyncInterval\x12L\n" +
+	"\x14reconciliation_delay\x18\x06 \x01(\v2\x19.google.protobuf.DurationR\x13reconciliationDelay\x123\n" +
+	"\x16max_http_response_size\x18\a \x01(\x03R\x13maxHttpResponseSize\x12!\n" +
+	"\fmetrics_port\x18\b \x01(\x05R\vmetricsPort*O\n" +
 	"\bLogLevel\x12\x19\n" +
 	"\x15LOG_LEVEL_UNSPECIFIED\x10\x00\x12\t\n" +
 	"\x05DEBUG\x10\x01\x12\b\n" +
@@ -313,12 +405,13 @@ var file_config_proto_goTypes = []any{
 }
 var file_config_proto_depIdxs = []int32{
 	0, // 0: xas.coreclustermetricsprovider.config.Config.log_level:type_name -> xas.coreclustermetricsprovider.config.LogLevel
-	2, // 1: xas.coreclustermetricsprovider.config.Config.scrape_interval:type_name -> google.protobuf.Duration
-	2, // [2:2] is the sub-list for method output_type
-	2, // [2:2] is the sub-list for method input_type
-	2, // [2:2] is the sub-list for extension type_name
-	2, // [2:2] is the sub-list for extension extendee
-	0, // [0:2] is the sub-list for field type_name
+	2, // 1: xas.coreclustermetricsprovider.config.Config.policy_sync_interval:type_name -> google.protobuf.Duration
+	2, // 2: xas.coreclustermetricsprovider.config.Config.reconciliation_delay:type_name -> google.protobuf.Duration
+	3, // [3:3] is the sub-list for method output_type
+	3, // [3:3] is the sub-list for method input_type
+	3, // [3:3] is the sub-list for extension type_name
+	3, // [3:3] is the sub-list for extension extendee
+	0, // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_config_proto_init() }

@@ -24,9 +24,19 @@ message Config {
   // in-cluster config is used if absent. Startup only.
   string kubeconfig = 4;
 
-  // How often the external and custom metrics are scraped and sent to the
-  // Server. Required. Reloadable.
-  google.protobuf.Duration scrape_interval = 5;
+  // Interval for syncing policies from the xAS Server. Required. Reloadable.
+  google.protobuf.Duration policy_sync_interval = 5;
+
+  // Debounce delay before reconciling after MetricProviderClass updates.
+  // Required (may be 0). Reloadable.
+  google.protobuf.Duration reconciliation_delay = 6;
+
+  // Maximum allowed HTTP response size in bytes. Required. Startup only.
+  int64 max_http_response_size = 7;
+
+  // Port to serve Prometheus self-observability /metrics. Optional: not served
+  // if absent. Startup only.
+  int32 metrics_port = 8;
 }
 
 // LogLevel is a minimum level of the logs.

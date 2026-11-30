@@ -29,6 +29,12 @@ make -C "${ROOT}/samples/sample-app/" docker-build IMAGE_TAG="latest"
 echo "Loading Sample App into Kind cluster '$CLUSTER_NAME'..."
 "${ROOT}/hack/run-tool.sh" kind load docker-image "${SAMPLES_IMAGE_NAME}" --name "$CLUSTER_NAME"
 
+echo "=========================================================="
+echo "Deploying Prometheus to kind cluster '${CLUSTER_NAME}'"
+echo "=========================================================="
+kubectl --context="${KUBE_CONTEXT}" apply -f "${ROOT}/hack/prometheus.yaml"
+kubectl --context="${KUBE_CONTEXT}" rollout status deployment prometheus -n monitoring --timeout=120s
+
 
 echo "=========================================================="
 echo "Deploying xAS manifests to kind cluster '${CLUSTER_NAME}' using ko"
