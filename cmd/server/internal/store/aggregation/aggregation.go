@@ -123,6 +123,52 @@ func (a *DimensionalSeriesAggregation) Reduce(series iter.Seq[*model.Series], wo
 	return aggregates
 }
 
+// SeriesAggregationStep drops Label (or all remaining labels when Label is
+// empty or "*") and merges aggregates that share the remaining labels using
+// Reducer.
+type SeriesAggregationStep struct {
+	Label   string
+	Reducer SeriesReducer
+}
+
+// PipelineSeriesAggregation aggregates series by applying filters followed by
+// an ordered pipeline of label-removal and reduction steps.
+type PipelineSeriesAggregation struct {
+	Filters []SeriesFilter
+	Steps   []SeriesAggregationStep
+}
+
+var _ SeriesAggregation = (*PipelineSeriesAggregation)(nil)
+
+// NewTimeWindow implements SeriesAggregation.
+func (a *PipelineSeriesAggregation) NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) model.TimeWindow {
+	return NewTimeWindow(def, typ)
+}
+
+// Reduce implements SeriesAggregation.
+func (a *PipelineSeriesAggregation) Reduce(series iter.Seq[*model.Series], workload map[string]*pb.PodState, now time.Time) []*SeriesAggregate {
+	var aggregates []*SeriesAggregate
+	for s := range series {
+		if agg, ok := NewSeriesAggregate(s); ok && !filter(agg, workload, now, a.Filters) {
+			aggregates = append(aggregates, agg)
+		}
+	}
+
+	for _, step := range a.Steps {
+		if step.Label == "" || step.Label == "*" {
+			for _, agg := range aggregates {
+				agg.labels = nil
+			}
+		} else {
+			for _, agg := range aggregates {
+				delete(agg.labels, step.Label)
+			}
+		}
+		aggregates = groupBy(aggregates, step.Reducer)
+	}
+	return aggregates
+}
+
 // CreateSeriesAggregation returns the aggregation for a metric series. typ is
 // the type of the samples of the metric. The resourceName argument is not
 // empty if the series describes a resource (e.g. CPU or memory usage).
@@ -136,6 +182,20 @@ func CreateSeriesAggregation(def *pb.MetricDefinition, typ model.SampleType, res
 	// pods that terminated either.
 	if !def.GetEligibility().GetStartupSamples() {
 		seriesFilters = append(seriesFilters, CreateNonEligiblePodSeriesFilter(def.GetEligibility())) // Drops series associated with non-eligible pods
+	}
+
+	if def.HasAggregation() {
+		steps := make([]SeriesAggregationStep, 0, len(def.GetAggregation().GetSeries()))
+		for _, s := range def.GetAggregation().GetSeries() {
+			steps = append(steps, SeriesAggregationStep{
+				Label:   s.GetLabel(),
+				Reducer: NewSeriesReducer(s.GetOp()),
+			})
+		}
+		return &PipelineSeriesAggregation{
+			Filters: seriesFilters,
+			Steps:   steps,
+		}
 	}
 
 	labelsReducer := SumSeriesReducer
@@ -380,6 +440,28 @@ func NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) model.TimeWin
 		return NewDistributionAggregation(time.Minute)
 	case def.HasDecayingDistribution():
 		return NewDecayingDistributionAggregation(def.GetDecayingDistribution(), typ)
+	case def.HasAggregation():
+		return newTemporalTimeWindow(def.GetAggregation().GetTemporal())
+	default:
+		panic("Not implemented")
+	}
+}
+
+func newTemporalTimeWindow(t *pb.TemporalAggregation) model.TimeWindow {
+	if t == nil {
+		return NewLatestAggregation(time.Minute)
+	}
+	window := t.GetWindow().AsDuration()
+	switch t.GetOp() {
+	case "Avg":
+		return NewAverageTimeWindow(window)
+	case "Max":
+		return NewMaxAggregation(window)
+	case "Last":
+		if window == 0 {
+			window = time.Minute
+		}
+		return NewLatestAggregation(window)
 	default:
 		panic("Not implemented")
 	}

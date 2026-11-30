@@ -480,6 +480,14 @@ func metricStatus(name, owner string, cm *pb.ControlMetrics, ts *timestamppb.Tim
 			}
 		}
 	}
+	if count == 0 {
+		for _, lm := range cm.GetLabelledMetrics() {
+			if lm.GetName() == name {
+				sum += lm.GetValue()
+				count++
+			}
+		}
+	}
 	if count > 0 {
 		status.SetValue(sum / float64(count))
 	} else {

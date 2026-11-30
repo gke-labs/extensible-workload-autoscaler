@@ -3335,3 +3335,266 @@ func TestIntent_PodScope_DecayingDistribution(t *testing.T) {
 		t.Errorf("ControlMetrics mismatch (-want +got):\n%s", diff)
 	}
 }
+
+func TestIntent_Aggregation(t *testing.T) {
+	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
+	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
+	defer cleanup()
+	ctx := context.Background()
+
+	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("p1")}.Build()
+	_, err := client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
+		Policy: pb.Policy_builder{
+			Id: id,
+			Metrics: []*pb.MetricDefinition{
+				// Global: temporal Max over 1m, Sum containers, Avg pods.
+				pb.MetricDefinition_builder{
+					Name: new("cpu_global"),
+					Aggregation: pb.Aggregation_builder{
+						Temporal: pb.TemporalAggregation_builder{
+							Op:     new("Max"),
+							Window: durationpb.New(time.Minute),
+						}.Build(),
+						Series: []*pb.SeriesAggregation{
+							pb.SeriesAggregation_builder{Op: new("Sum"), Label: new(label.Container)}.Build(),
+							pb.SeriesAggregation_builder{Op: new("Avg"), Label: new(label.Pod)}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+				// Per-node labelled metric: temporal Avg over 1m, Sum containers, Max pods; keeps kubernetes.io/hostname.
+				pb.MetricDefinition_builder{
+					Name: new("cpu_by_node"),
+					Aggregation: pb.Aggregation_builder{
+						Temporal: pb.TemporalAggregation_builder{
+							Op:     new("Avg"),
+							Window: durationpb.New(time.Minute),
+						}.Build(),
+						Series: []*pb.SeriesAggregation{
+							pb.SeriesAggregation_builder{Op: new("Sum"), Label: new(label.Container)}.Build(),
+							pb.SeriesAggregation_builder{Op: new("Max"), Label: new(label.Pod)}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+			},
+		}.Build(),
+	}.Build())
+	if err != nil {
+		t.Fatalf("CreatePolicy failed: %v", err)
+	}
+
+	if _, err := client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{
+		Id: id,
+		Workload: pb.Workload_builder{
+			Pods: []*pb.PodState{
+				pb.PodState_builder{Name: new("pod1"), IsReady: new(true)}.Build(),
+				pb.PodState_builder{Name: new("pod2"), IsReady: new(true)}.Build(),
+			},
+		}.Build(),
+	}.Build()); err != nil {
+		t.Fatalf("UpdateWorkload failed: %v", err)
+	}
+
+	// First scrape at t=1000.
+	ts := clk.Now().Unix()
+	if _, err := client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
+		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
+			Namespace: new("ns"), Name: new("p1"),
+			Batches: []*pb.MetricBatch{
+				pb.MetricBatch_builder{PodName: new("pod1"), ContainerName: new("app"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_global"), Gauge: new(10.0)}.Build(),
+					pb.MetricSample_builder{Name: new("cpu_by_node"), Gauge: new(10.0), Labels: map[string]string{"kubernetes.io/hostname": "node1"}}.Build(),
+				}}.Build(),
+				pb.MetricBatch_builder{PodName: new("pod1"), ContainerName: new("sidecar"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_global"), Gauge: new(6.0)}.Build(),
+					pb.MetricSample_builder{Name: new("cpu_by_node"), Gauge: new(4.0), Labels: map[string]string{"kubernetes.io/hostname": "node1"}}.Build(),
+				}}.Build(),
+				pb.MetricBatch_builder{PodName: new("pod2"), ContainerName: new("app"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_global"), Gauge: new(14.0)}.Build(),
+					pb.MetricSample_builder{Name: new("cpu_by_node"), Gauge: new(30.0), Labels: map[string]string{"kubernetes.io/hostname": "node2"}}.Build(),
+				}}.Build(),
+			},
+		}.Build()},
+	}.Build()); err != nil {
+		t.Fatalf("IngestMetrics t0 failed: %v", err)
+	}
+
+	// Second scrape at t=1010.
+	clk.Advance(10 * time.Second)
+	ts = clk.Now().Unix()
+	if _, err := client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
+		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
+			Namespace: new("ns"), Name: new("p1"),
+			Batches: []*pb.MetricBatch{
+				pb.MetricBatch_builder{PodName: new("pod1"), ContainerName: new("app"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_global"), Gauge: new(20.0)}.Build(),
+					pb.MetricSample_builder{Name: new("cpu_by_node"), Gauge: new(20.0), Labels: map[string]string{"kubernetes.io/hostname": "node1"}}.Build(),
+				}}.Build(),
+				pb.MetricBatch_builder{PodName: new("pod1"), ContainerName: new("sidecar"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_global"), Gauge: new(2.0)}.Build(),
+					pb.MetricSample_builder{Name: new("cpu_by_node"), Gauge: new(6.0), Labels: map[string]string{"kubernetes.io/hostname": "node1"}}.Build(),
+				}}.Build(),
+			},
+		}.Build()},
+	}.Build()); err != nil {
+		t.Fatalf("IngestMetrics t1 failed: %v", err)
+	}
+
+	memStore.CalculateAll()
+	res := getControlMetrics(t, ctx, client, id)
+
+	wantRes := pb.GetControlMetricsResponse_builder{
+		Timestamp:     timestamppb.New(time.Unix(ts, 0)),
+		ReadyReplicas: new(int32(2)),
+		ControlMetrics: pb.ControlMetrics_builder{
+			Values: map[string]float64{
+				// pod1: max(10,20) + max(6,2) = 26; pod2: max(14) = 14; avg = 20
+				"cpu_global": 20.0,
+			},
+			LabelledMetrics: []*pb.LabelledControlMetrics{
+				// node1 (pod1): avg(10,20) + avg(4,6) = 15 + 5 = 20
+				pb.LabelledControlMetrics_builder{
+					Name:  new("cpu_by_node"),
+					Value: new(20.0),
+					Labels: []*pb.MetricLabel{
+						pb.MetricLabel_builder{Key: new("kubernetes.io/hostname"), Value: new("node1")}.Build(),
+					},
+				}.Build(),
+				// node2 (pod2): avg(30) = 30
+				pb.LabelledControlMetrics_builder{
+					Name:  new("cpu_by_node"),
+					Value: new(30.0),
+					Labels: []*pb.MetricLabel{
+						pb.MetricLabel_builder{Key: new("kubernetes.io/hostname"), Value: new("node2")}.Build(),
+					},
+				}.Build(),
+			},
+		}.Build(),
+	}.Build()
+
+	if diff := cmp.Diff(wantRes, res, protocmp.Transform(), protocmp.IgnoreDefaultScalars(), cmpopts.EquateApprox(0, 0.01), sortLabelledMetrics); diff != "" {
+		t.Errorf("ControlMetrics mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestValidateMetricDefinition_Aggregation(t *testing.T) {
+	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
+	_, client, cleanup := setupFunctionalGRPCServer(t, clk)
+	defer cleanup()
+	ctx := context.Background()
+
+	tests := []struct {
+		name    string
+		metric  *pb.MetricDefinition
+		wantErr bool
+	}{
+		{
+			name: "valid temporal Max and series steps",
+			metric: pb.MetricDefinition_builder{
+				Name: new("m"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{Op: new("Max"), Window: durationpb.New(time.Minute)}.Build(),
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("Sum"), Label: new(label.Container)}.Build(),
+						pb.SeriesAggregation_builder{Op: new("Avg"), Label: new(label.Pod)}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		},
+		{
+			name: "valid Last without window and empty series",
+			metric: pb.MetricDefinition_builder{
+				Name: new("m"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{Op: new("Last")}.Build(),
+				}.Build(),
+			}.Build(),
+		},
+		{
+			name: "valid empty aggregation (defaults to Last 1m, no series steps)",
+			metric: pb.MetricDefinition_builder{
+				Name:        new("m"),
+				Aggregation: pb.Aggregation_builder{}.Build(),
+			}.Build(),
+		},
+		{
+			name: "mutually exclusive with Gauge",
+			metric: pb.MetricDefinition_builder{
+				Name:        new("m"),
+				Gauge:       pb.Gauge_builder{}.Build(),
+				Aggregation: pb.Aggregation_builder{}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "incompatible with Scope",
+			metric: pb.MetricDefinition_builder{
+				Name:        new("m"),
+				Scope:       new("Pod"),
+				Aggregation: pb.Aggregation_builder{}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "invalid temporal op",
+			metric: pb.MetricDefinition_builder{
+				Name: new("m"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{Op: new("Median"), Window: durationpb.New(time.Minute)}.Build(),
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "Avg missing positive window",
+			metric: pb.MetricDefinition_builder{
+				Name: new("m"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{Op: new("Avg")}.Build(),
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "negative window",
+			metric: pb.MetricDefinition_builder{
+				Name: new("m"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{Op: new("Last"), Window: durationpb.New(-time.Second)}.Build(),
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "invalid series op",
+			metric: pb.MetricDefinition_builder{
+				Name: new("m"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("P99"), Label: new(label.Pod)}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+	}
+
+	for i, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
+				Policy: pb.Policy_builder{
+					Id:      pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new(fmt.Sprintf("p-%d", i))}.Build(),
+					Metrics: []*pb.MetricDefinition{tc.metric},
+				}.Build(),
+			}.Build())
+			if tc.wantErr {
+				if status.Code(err) != codes.InvalidArgument {
+					t.Errorf("CreatePolicy() error = %v, want InvalidArgument", err)
+				}
+			} else if err != nil {
+				t.Errorf("CreatePolicy() unexpected error: %v", err)
+			}
+		})
+	}
+}

@@ -289,3 +289,112 @@ func TestDimensionalSeriesAggregation_DoesNotMutateSeriesLabels(t *testing.T) {
 		t.Errorf("Series.Labels mutated by Reduce (-want +got):\n%s", diff)
 	}
 }
+
+func TestPipelineSeriesAggregation(t *testing.T) {
+	workload := map[string]*pb.PodState{
+		"p1": pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build(),
+		"p2": pb.PodState_builder{Name: new("p2"), IsReady: new(true)}.Build(),
+	}
+
+	newSeries := func(agg SeriesAggregation, def *pb.MetricDefinition, labels map[string]string, samples ...model.Sample) *model.Series {
+		w := agg.NewTimeWindow(def, model.SampleTypeGauge)
+		s := model.NewSeries("", labels, model.SampleTypeGauge, w)
+		for _, sample := range samples {
+			s.AddSample(sample, sample.Timestamp)
+		}
+		return s
+	}
+
+	t.Run("temporal Max then Sum container then Avg pod into global", func(t *testing.T) {
+		def := pb.MetricDefinition_builder{
+			Name: new("cpu"),
+			Aggregation: pb.Aggregation_builder{
+				Temporal: pb.TemporalAggregation_builder{
+					Op:     new("Max"),
+					Window: durationpb.New(time.Minute),
+				}.Build(),
+				Series: []*pb.SeriesAggregation{
+					pb.SeriesAggregation_builder{Op: new("Sum"), Label: new(label.Container)}.Build(),
+					pb.SeriesAggregation_builder{Op: new("Avg"), Label: new(label.Pod)}.Build(),
+				},
+			}.Build(),
+		}.Build()
+
+		agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "", nil)
+		s1 := newSeries(agg, def, map[string]string{label.Pod: "p1", label.Container: "app"},
+			model.Sample{Timestamp: t0, Value: 10}, model.Sample{Timestamp: at(10 * time.Second), Value: 20})
+		s2 := newSeries(agg, def, map[string]string{label.Pod: "p1", label.Container: "sidecar"},
+			model.Sample{Timestamp: t0, Value: 6}, model.Sample{Timestamp: at(10 * time.Second), Value: 4})
+		s3 := newSeries(agg, def, map[string]string{label.Pod: "p2", label.Container: "app"},
+			model.Sample{Timestamp: t0, Value: 14})
+
+		res := agg.Reduce(slices.Values([]*model.Series{s1, s2, s3}), workload, at(10*time.Second))
+		// p1: max(10,20) + max(6,4) = 26; p2: max(14) = 14; avg(26, 14) = 20.
+		if len(res) != 1 || len(res[0].labels) != 0 || res[0].sample.Value != 20 {
+			t.Fatalf("got %+v, want single global aggregate with value 20", res)
+		}
+		// Original series labels must remain untouched.
+		if s1.Labels[label.Container] != "app" || s1.Labels[label.Pod] != "p1" {
+			t.Errorf("Series.Labels mutated: %v", s1.Labels)
+		}
+	})
+
+	t.Run("temporal Avg preserves remaining custom label", func(t *testing.T) {
+		def := pb.MetricDefinition_builder{
+			Name: new("cpu"),
+			Aggregation: pb.Aggregation_builder{
+				Temporal: pb.TemporalAggregation_builder{
+					Op:     new("Avg"),
+					Window: durationpb.New(time.Minute),
+				}.Build(),
+				Series: []*pb.SeriesAggregation{
+					pb.SeriesAggregation_builder{Op: new("Sum"), Label: new(label.Container)}.Build(),
+					pb.SeriesAggregation_builder{Op: new("Max"), Label: new(label.Pod)}.Build(),
+				},
+			}.Build(),
+		}.Build()
+
+		agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "", nil)
+		s1 := newSeries(agg, def, map[string]string{label.Pod: "p1", label.Container: "app", "kubernetes.io/hostname": "node1"},
+			model.Sample{Timestamp: t0, Value: 10}, model.Sample{Timestamp: at(10 * time.Second), Value: 20}) // avg 15
+		s2 := newSeries(agg, def, map[string]string{label.Pod: "p1", label.Container: "sidecar", "kubernetes.io/hostname": "node1"},
+			model.Sample{Timestamp: t0, Value: 5}) // avg 5 -> p1 sum = 20
+		s3 := newSeries(agg, def, map[string]string{label.Pod: "p2", label.Container: "app", "kubernetes.io/hostname": "node2"},
+			model.Sample{Timestamp: t0, Value: 30}) // avg 30 -> p2 sum = 30
+
+		res := agg.Reduce(slices.Values([]*model.Series{s1, s2, s3}), workload, at(10*time.Second))
+		got := make(map[string]float64, len(res))
+		for _, a := range res {
+			if len(a.labels) != 1 {
+				t.Fatalf("expected 1 remaining label, got %v", a.labels)
+			}
+			got[a.labels["kubernetes.io/hostname"]] = a.sample.Value
+		}
+		want := map[string]float64{"node1": 20, "node2": 30}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("remaining node aggregates mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("wildcard and empty label drop all remaining labels", func(t *testing.T) {
+		for _, lbl := range []string{"", "*"} {
+			def := pb.MetricDefinition_builder{
+				Name: new("reqs"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("Sum"), Label: new(lbl)}.Build(),
+					},
+				}.Build(),
+			}.Build()
+
+			agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "", nil)
+			s1 := newSeries(agg, def, map[string]string{label.Pod: "p1", "method": "GET"}, model.Sample{Timestamp: t0, Value: 10})
+			s2 := newSeries(agg, def, map[string]string{label.Pod: "p2", "method": "POST"}, model.Sample{Timestamp: t0, Value: 25})
+
+			res := agg.Reduce(slices.Values([]*model.Series{s1, s2}), workload, t0)
+			if len(res) != 1 || len(res[0].labels) != 0 || res[0].sample.Value != 35 {
+				t.Errorf("label=%q: got %+v, want global value 35", lbl, res)
+			}
+		}
+	})
+}

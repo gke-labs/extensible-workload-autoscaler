@@ -206,12 +206,13 @@ message MetricDefinition {
   map<string, string> filter = 5 [(google.api.field_behavior) = OPTIONAL];
 
   // --- Intents ---
-  // Exactly one of gauge, rate, distribution or decaying_distribution is
-  // required.
+  // Exactly one of gauge, rate, distribution, decaying_distribution or
+  // aggregation is required.
   Gauge gauge = 10 [(google.api.field_behavior) = OPTIONAL];
   Rate rate = 11 [(google.api.field_behavior) = OPTIONAL];
   Distribution distribution = 12 [(google.api.field_behavior) = OPTIONAL];
   DecayingDistribution decaying_distribution = 13 [(google.api.field_behavior) = OPTIONAL];
+  Aggregation aggregation = 17 [(google.api.field_behavior) = OPTIONAL];
 
   // The scope of the metric: "Global" (default), "Pod", "PodContainer", or "Container".
   string scope = 14 [(google.api.field_behavior) = OPTIONAL];
@@ -264,6 +265,32 @@ message DecayingDistribution {
   // sampling. Zero computes the instantaneous rate, between the last two
   // samples.
   google.protobuf.Duration rate = 4 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Aggregation defines the temporal and cross-series aggregation.
+// Temporal aggregation is applied first, per time-series. Cross-series
+// aggregation is applied second, in order.
+message Aggregation {
+  // Temporal defines aggregation over a time window, applied per time-series.
+  TemporalAggregation temporal = 1 [(google.api.field_behavior) = OPTIONAL];
+  // Series defines cross-series aggregation steps, applied in order.
+  repeated SeriesAggregation series = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// TemporalAggregation defines aggregation over a time window for each time-series.
+message TemporalAggregation {
+  // The time window aggregation operator: "Avg", "Last", or "Max".
+  string op = 1 [(google.api.field_behavior) = REQUIRED];
+  // The duration of the temporal aggregation window.
+  google.protobuf.Duration window = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// SeriesAggregation defines one cross-series aggregation step.
+message SeriesAggregation {
+  // The cross-series aggregation operator: "Min", "Max", "Sum", or "Avg".
+  string op = 1 [(google.api.field_behavior) = REQUIRED];
+  // The label to aggregate and remove. Empty or "*" removes all remaining labels.
+  string label = 2 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // RecommenderDefinition configures a specific scaling algorithm.
