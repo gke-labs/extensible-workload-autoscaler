@@ -662,7 +662,7 @@ const pageTemplate = `
                          if (metric && metric.Series) {
                              for (const series of Object.values(metric.Series)) {
                                  // Note: Internal structs (Series) use Capitalized fields
-                                 if (series.PodName === pod.name) {
+                                 if (series.Labels && series.Labels['xas.dev/pod'] === pod.name) {
                                      val = formatFloat(series.ControlMetric.Value);
                                      break;
                                  }

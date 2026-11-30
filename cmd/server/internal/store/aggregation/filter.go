@@ -5,6 +5,7 @@ import (
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store/model"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/podutil"
 )
 
@@ -17,7 +18,8 @@ type SeriesFilter func(workload map[string]*pb.PodState, agg *SeriesAggregate, n
 // eligibility, and should be ignored. See podutil.IsPodEligible.
 func CreateNonEligiblePodSeriesFilter(eligibility *pb.MetricDefinition_Eligibility) SeriesFilter {
 	return func(workload map[string]*pb.PodState, agg *SeriesAggregate, now time.Time) bool {
-		return agg.podName != "" && !podutil.IsPodEligible(workload, agg.podName, eligibility, now)
+		podName := agg.labels[label.Pod]
+		return podName != "" && !podutil.IsPodEligible(workload, podName, eligibility, now)
 	}
 }
 

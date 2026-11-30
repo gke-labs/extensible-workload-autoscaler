@@ -5,6 +5,7 @@ import (
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store/model"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
@@ -14,7 +15,7 @@ type SeriesTransform func(workload map[string]*pb.PodState, agg *SeriesAggregate
 // ContainerResourceWeightedTransform weights a container's sample by its share
 // of the pod requests for resourceName. Aggregates must be weightable.
 func ContainerResourceWeightedTransform(workload map[string]*pb.PodState, agg *SeriesAggregate, resourceName string) {
-	weight := containerWeight(workload[agg.podName], agg.containerName, resourceName)
+	weight := containerWeight(workload[agg.labels[label.Pod]], agg.labels[label.Container], resourceName)
 	agg.sample.Value *= weight
 }
 
@@ -22,7 +23,8 @@ func ContainerResourceWeightedTransform(workload map[string]*pb.PodState, agg *S
 // rollup: either it already describes the pod as a whole, or its container
 // declares a request for resourceName.
 func weightable(workload map[string]*pb.PodState, agg *SeriesAggregate, resourceName string) bool {
-	return agg.containerName == "" || containerWeight(workload[agg.podName], agg.containerName, resourceName) > 0
+	containerName := agg.labels[label.Container]
+	return containerName == "" || containerWeight(workload[agg.labels[label.Pod]], containerName, resourceName) > 0
 }
 
 // ReplicaAverageTransform reports a policy-wide aggregate (one not bound to a

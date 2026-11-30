@@ -1,15 +1,19 @@
 package aggregation
 
 import (
+	stdcmp "cmp"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
+	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/durationpb"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store/model"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 )
 
 // t0 is the reference time of the tests.
@@ -136,5 +140,152 @@ func TestNewDecayingDistributionAggregation_NoRate(t *testing.T) {
 	}.Build()
 	if d := NewDecayingDistributionAggregation(def, model.SampleTypeGauge); d.rate != nil {
 		t.Errorf("got a rate window without a rate configured")
+	}
+}
+
+func TestAddControlMetric(t *testing.T) {
+	cm := pb.ControlMetrics_builder{
+		Values:              make(map[string]float64),
+		PodMetrics:          make(map[string]*pb.MetricValues),
+		PodContainerMetrics: make(map[string]*pb.ContainerMetrics),
+		ContainerMetrics: pb.ContainerMetrics_builder{
+			ContainerMetrics: make(map[string]*pb.MetricValues),
+		}.Build(),
+	}.Build()
+
+	AddControlMetric(cm, "global_m", []*SeriesAggregate{
+		{sample: model.Sample{Value: 1.0}},
+	})
+	AddControlMetric(cm, "pod_m", []*SeriesAggregate{
+		{labels: map[string]string{label.Pod: "p2"}, sample: model.Sample{Value: 20.0}},
+		{labels: map[string]string{label.Pod: "p1"}, sample: model.Sample{Value: 10.0}},
+	})
+	AddControlMetric(cm, "container_m", []*SeriesAggregate{
+		{labels: map[string]string{label.Container: "app"}, sample: model.Sample{Value: 5.0}},
+	})
+	AddControlMetric(cm, "pod_container_m", []*SeriesAggregate{
+		{labels: map[string]string{label.Pod: "p1", label.Container: "app"}, sample: model.Sample{Value: 3.0}},
+	})
+	AddControlMetric(cm, "node_m", []*SeriesAggregate{
+		{labels: map[string]string{"kubernetes.io/hostname": "node1"}, sample: model.Sample{Value: 7.0}},
+	})
+
+	want := pb.ControlMetrics_builder{
+		Values: map[string]float64{
+			"global_m": 1.0,
+		},
+		PodMetrics: map[string]*pb.MetricValues{
+			"p1": pb.MetricValues_builder{Values: map[string]float64{"pod_m": 10.0}}.Build(),
+			"p2": pb.MetricValues_builder{Values: map[string]float64{"pod_m": 20.0}}.Build(),
+		},
+		ContainerMetrics: pb.ContainerMetrics_builder{
+			ContainerMetrics: map[string]*pb.MetricValues{
+				"app": pb.MetricValues_builder{Values: map[string]float64{"container_m": 5.0}}.Build(),
+			},
+		}.Build(),
+		PodContainerMetrics: map[string]*pb.ContainerMetrics{
+			"p1": pb.ContainerMetrics_builder{
+				ContainerMetrics: map[string]*pb.MetricValues{
+					"app": pb.MetricValues_builder{Values: map[string]float64{"pod_container_m": 3.0}}.Build(),
+				},
+			}.Build(),
+		},
+		LabelledMetrics: []*pb.LabelledControlMetrics{
+			pb.LabelledControlMetrics_builder{
+				Name:  new("container_m"),
+				Value: new(5.0),
+				Labels: []*pb.MetricLabel{
+					pb.MetricLabel_builder{Key: new(label.Container), Value: new("app")}.Build(),
+				},
+			}.Build(),
+			pb.LabelledControlMetrics_builder{
+				Name:  new("node_m"),
+				Value: new(7.0),
+				Labels: []*pb.MetricLabel{
+					pb.MetricLabel_builder{Key: new("kubernetes.io/hostname"), Value: new("node1")}.Build(),
+				},
+			}.Build(),
+			pb.LabelledControlMetrics_builder{
+				Name:  new("pod_container_m"),
+				Value: new(3.0),
+				Labels: []*pb.MetricLabel{
+					pb.MetricLabel_builder{Key: new(label.Container), Value: new("app")}.Build(),
+					pb.MetricLabel_builder{Key: new(label.Pod), Value: new("p1")}.Build(),
+				},
+			}.Build(),
+			pb.LabelledControlMetrics_builder{
+				Name:  new("pod_m"),
+				Value: new(10.0),
+				Labels: []*pb.MetricLabel{
+					pb.MetricLabel_builder{Key: new(label.Pod), Value: new("p1")}.Build(),
+				},
+			}.Build(),
+			pb.LabelledControlMetrics_builder{
+				Name:  new("pod_m"),
+				Value: new(20.0),
+				Labels: []*pb.MetricLabel{
+					pb.MetricLabel_builder{Key: new(label.Pod), Value: new("p2")}.Build(),
+				},
+			}.Build(),
+		},
+	}.Build()
+
+	cmpMetricLabel := func(a, b *pb.MetricLabel) int {
+		if c := stdcmp.Compare(a.GetKey(), b.GetKey()); c != 0 {
+			return c
+		}
+		return stdcmp.Compare(a.GetValue(), b.GetValue())
+	}
+	sortLabelledMetrics := cmp.Options{
+		protocmp.SortRepeated(func(a, b *pb.MetricLabel) bool {
+			return cmpMetricLabel(a, b) < 0
+		}),
+		protocmp.SortRepeated(func(a, b *pb.LabelledControlMetrics) bool {
+			if a.GetName() != b.GetName() {
+				return a.GetName() < b.GetName()
+			}
+			al := slices.Clone(a.GetLabels())
+			bl := slices.Clone(b.GetLabels())
+			slices.SortFunc(al, cmpMetricLabel)
+			slices.SortFunc(bl, cmpMetricLabel)
+			return slices.CompareFunc(al, bl, cmpMetricLabel) < 0
+		}),
+	}
+
+	if diff := cmp.Diff(want, cm, protocmp.Transform(), sortLabelledMetrics); diff != "" {
+		t.Errorf("AddControlMetric mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestDimensionalSeriesAggregation_DoesNotMutateSeriesLabels(t *testing.T) {
+	def := pb.MetricDefinition_builder{
+		Name:  new("cpu"),
+		Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build(),
+	}.Build()
+	labels := map[string]string{
+		label.Pod:       "p1",
+		label.Container: "app",
+		"extra":         "v",
+	}
+	agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "", labels)
+	w := agg.NewTimeWindow(def, model.SampleTypeGauge)
+	ser := model.NewSeries("", labels, model.SampleTypeGauge, w)
+	ser.AddSample(model.Sample{Timestamp: t0, Value: 4.0}, t0)
+
+	workload := map[string]*pb.PodState{
+		"p1": pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build(),
+	}
+	res := agg.Reduce(slices.Values([]*model.Series{ser}), workload, t0)
+	if len(res) != 1 || res[0].sample.Value != 4.0 {
+		t.Fatalf("unexpected Reduce result: %+v", res)
+	}
+
+	wantLabels := map[string]string{
+		label.Pod:       "p1",
+		label.Container: "app",
+		"extra":         "v",
+	}
+	if diff := cmp.Diff(wantLabels, ser.Labels); diff != "" {
+		t.Errorf("Series.Labels mutated by Reduce (-want +got):\n%s", diff)
 	}
 }
