@@ -377,6 +377,13 @@ const pageTemplate = `
                 d.intent = 'DecayingDist';
                 d.agg = def.decaying_distribution.percentile;
                 d.config = 'HL: ' + formatDuration(def.decaying_distribution.half_life);
+            } else if (def.aggregation) {
+                d.intent = 'Aggregation';
+                const t = def.aggregation.temporal;
+                d.agg = t ? (t.op || 'Last') : 'Last';
+                if (t && t.window) {
+                    d.config = 'Window: ' + formatDuration(t.window);
+                }
             }
 
             if (def.params) {
@@ -662,7 +669,7 @@ const pageTemplate = `
                          if (metric && metric.Series) {
                              for (const series of Object.values(metric.Series)) {
                                  // Note: Internal structs (Series) use Capitalized fields
-                                 if (series.PodName === pod.name) {
+                                 if (series.Labels && series.Labels['xas.dev/pod'] === pod.name) {
                                      val = formatFloat(series.ControlMetric.Value);
                                      break;
                                  }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc"
@@ -11,6 +12,7 @@ import (
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
+	"google.golang.org/protobuf/types/known/durationpb"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/cache"
 
@@ -232,5 +234,60 @@ func TestPushPolicyRemovedRecommenderOwnedMetrics(t *testing.T) {
 	want := map[string]*pb.MetricDefinitionList{"linear": owned("linear")}
 	if diff := cmp.Diff(want, got.GetRecommenderMetrics(), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
 		t.Errorf("RecommenderMetrics mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestPushPolicySyncsAggregation(t *testing.T) {
+	sp := &xasv1.ScalingPolicy{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "prod", Name: "web"},
+		Spec: xasv1.ScalingPolicySpec{
+			ScaleTargetRef: xasv1.CrossVersionObjectReference{Kind: "Deployment", Name: "web", APIVersion: "apps/v1"},
+			MaxReplicas:    10,
+			Metrics: []xasv1.MetricDefinition{
+				{
+					Name:     "cpu",
+					Provider: "kubelet",
+					Aggregation: &xasv1.Aggregation{
+						Temporal: &xasv1.TemporalAggregation{
+							Op:     "Max",
+							Window: metav1.Duration{Duration: time.Minute},
+						},
+						Series: []xasv1.SeriesAggregation{
+							{Op: "Sum", Label: "xas.dev/container"},
+							{Op: "Avg", Label: "xas.dev/pod"},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	client := &fakePolicyClient{}
+	c := newPushPolicyController(t, client)
+	if err := c.pushPolicy(sp, "app=web"); err != nil {
+		t.Fatalf("pushPolicy() error = %v", err)
+	}
+	if len(client.requests) != 1 {
+		t.Fatalf("got %d UpdatePolicy requests, want 1", len(client.requests))
+	}
+
+	wantMetrics := []*pb.MetricDefinition{
+		pb.MetricDefinition_builder{
+			Name:     new("cpu"),
+			Provider: new("kubelet"),
+			Aggregation: pb.Aggregation_builder{
+				Temporal: pb.TemporalAggregation_builder{
+					Op:     new("Max"),
+					Window: durationpb.New(time.Minute),
+				}.Build(),
+				Series: []*pb.SeriesAggregation{
+					pb.SeriesAggregation_builder{Op: new("Sum"), Label: new("xas.dev/container")}.Build(),
+					pb.SeriesAggregation_builder{Op: new("Avg"), Label: new("xas.dev/pod")}.Build(),
+				},
+			}.Build(),
+		}.Build(),
+	}
+	if diff := cmp.Diff(wantMetrics, client.requests[0].GetPolicy().GetMetrics(), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
+		t.Errorf("synced Metrics mismatch (-want +got):\n%s", diff)
 	}
 }

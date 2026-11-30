@@ -593,6 +593,29 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 				pm.GetDecayingDistribution().SetRate(durationpb.New(m.DecayingDistribution.Rate.Duration))
 			}
 		}
+		if m.Aggregation != nil {
+			agg := pb.Aggregation_builder{}.Build()
+			if m.Aggregation.Temporal != nil {
+				t := pb.TemporalAggregation_builder{
+					Op: new(m.Aggregation.Temporal.Op),
+				}.Build()
+				if m.Aggregation.Temporal.Window.Duration != 0 {
+					t.SetWindow(durationpb.New(m.Aggregation.Temporal.Window.Duration))
+				}
+				agg.SetTemporal(t)
+			}
+			if len(m.Aggregation.Series) > 0 {
+				series := make([]*pb.SeriesAggregation, 0, len(m.Aggregation.Series))
+				for _, s := range m.Aggregation.Series {
+					series = append(series, pb.SeriesAggregation_builder{
+						Op:    new(s.Op),
+						Label: new(s.Label),
+					}.Build())
+				}
+				agg.SetSeries(series)
+			}
+			pm.SetAggregation(agg)
+		}
 
 		metrics = append(metrics, pm)
 	}

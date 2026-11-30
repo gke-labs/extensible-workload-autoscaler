@@ -497,11 +497,11 @@ func TestDump(t *testing.T) {
       "Series": {
         "cpu": {
           "Series": {
-            "p1||0000000000000000": {
-              "PodName": "p1",
-              "ContainerName": "",
+            "70281dc89bbc2cf3": {
               "ResourceName": "",
-              "Labels": null,
+              "Labels": {
+                "xas.dev/pod": "p1"
+              },
               "Type": "Gauge",
               "LastRaw": {
                 "Timestamp": "1970-01-01T00:16:40Z",

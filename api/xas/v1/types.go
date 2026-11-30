@@ -113,6 +113,9 @@ type MetricDefinition struct {
 	// DecayingDistribution builds a temporal distribution of scalar samples.
 	DecayingDistribution *DecayingDistribution `json:"decayingDistribution,omitempty"`
 
+	// Aggregation defines custom temporal and cross-series aggregation.
+	Aggregation *Aggregation `json:"aggregation,omitempty"`
+
 	// Scope defines the granularity of the metric.
 	// "Global" (default) reports a single aggregated value for the whole workload.
 	// "Pod" reports one value per pod; samples from individual containers are
@@ -179,6 +182,66 @@ type DecayingDistribution struct {
 	// If set, the input metric is treated as a Counter. "0s" calculates the
 	// instantaneous rate, between the last two samples.
 	Rate *metav1.Duration `json:"rate,omitempty"`
+}
+
+// Aggregation defines the temporal and cross-series aggregation. Aggregation
+// turns metrics emitted by metric providers into a control metric.
+//
+// Temporal aggregation is applied first, per time-series. Cross-series
+// aggregation is applied second.
+type Aggregation struct {
+	// Temporal defines aggregation over a time window.
+	Temporal *TemporalAggregation `json:"temporal,omitempty"`
+	// Series defines cross-series aggregation.
+	Series []SeriesAggregation `json:"series,omitempty"`
+}
+
+// TemporalAggregation defines aggregation over a time window. Temporal
+// aggregation is applied to each time-series.
+//
+// For example, the following takes the maximum value over a 1 minute window:
+//
+//	aggregation:
+//	  temporal:
+//	    op: "Max"
+//	    window: "1m"
+type TemporalAggregation struct {
+	// The time window aggregation operator. One of 'Avg', 'Last', or 'Max'.
+	Op string `json:"op,omitempty"`
+	// Window is the duration of the aggregation temporal window.
+	// Example: "30s", "1m".
+	Window metav1.Duration `json:"window,omitempty"`
+}
+
+// SeriesAggregation defines aggregation across timeseries. It is applied after
+// temporal aggregation.
+//
+// For example, the following removes the label 'location', only keeping the
+// value with the maximum value.
+//
+//	aggregation:
+//	  series:
+//	  - label: "location"
+//	    op: "Max"
+//
+// It turns metrics:
+//
+//	foo{pod='a', location='us-west'} 3
+//	foo{pod='a', location='us-east'} 4
+//	foo{pod='b', location='us-west'} 2
+//	foo{pod='b', location='us-east'} 5
+//
+// into:
+//
+//	foo{pod='a'} 4
+//	foo{pod='b'} 5
+type SeriesAggregation struct {
+	// Op is the cross-series aggregation operator. One of 'Min', 'Max', 'Sum',
+	// or 'Avg'.
+	Op string `json:"op,omitempty"`
+	// Label is a label to aggregate and remove. An empty string or "*"
+	// aggregates and removes all remaining labels.
+	Label string `json:"label,omitempty"`
 }
 
 // ScalingPolicyStatus defines the observed state of ScalingPolicy

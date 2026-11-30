@@ -2,12 +2,14 @@ package aggregation
 
 import (
 	"iter"
+	"maps"
 	"math"
 	"slices"
 	"time"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store/model"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 )
 
 type AggregatedMetrics struct {
@@ -121,10 +123,56 @@ func (a *DimensionalSeriesAggregation) Reduce(series iter.Seq[*model.Series], wo
 	return aggregates
 }
 
+// SeriesAggregationStep drops Label (or all remaining labels when Label is
+// empty or "*") and merges aggregates that share the remaining labels using
+// Reducer.
+type SeriesAggregationStep struct {
+	Label   string
+	Reducer SeriesReducer
+}
+
+// PipelineSeriesAggregation aggregates series by applying filters followed by
+// an ordered pipeline of label-removal and reduction steps.
+type PipelineSeriesAggregation struct {
+	Filters []SeriesFilter
+	Steps   []SeriesAggregationStep
+}
+
+var _ SeriesAggregation = (*PipelineSeriesAggregation)(nil)
+
+// NewTimeWindow implements SeriesAggregation.
+func (a *PipelineSeriesAggregation) NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) model.TimeWindow {
+	return NewTimeWindow(def, typ)
+}
+
+// Reduce implements SeriesAggregation.
+func (a *PipelineSeriesAggregation) Reduce(series iter.Seq[*model.Series], workload map[string]*pb.PodState, now time.Time) []*SeriesAggregate {
+	var aggregates []*SeriesAggregate
+	for s := range series {
+		if agg, ok := NewSeriesAggregate(s); ok && !filter(agg, workload, now, a.Filters) {
+			aggregates = append(aggregates, agg)
+		}
+	}
+
+	for _, step := range a.Steps {
+		if step.Label == "" || step.Label == "*" {
+			for _, agg := range aggregates {
+				agg.labels = nil
+			}
+		} else {
+			for _, agg := range aggregates {
+				delete(agg.labels, step.Label)
+			}
+		}
+		aggregates = groupBy(aggregates, step.Reducer)
+	}
+	return aggregates
+}
+
 // CreateSeriesAggregation returns the aggregation for a metric series. typ is
 // the type of the samples of the metric. The resourceName argument is not
 // empty if the series describes a resource (e.g. CPU or memory usage).
-func CreateSeriesAggregation(def *pb.MetricDefinition, typ model.SampleType, resourceName, podName, containerName string) SeriesAggregation {
+func CreateSeriesAggregation(def *pb.MetricDefinition, typ model.SampleType, resourceName string, labels map[string]string) SeriesAggregation {
 	seriesFilters := []SeriesFilter{
 		CreateLabelSeriesFilter(def.GetFilter()), // Apply label filters
 	}
@@ -134,6 +182,20 @@ func CreateSeriesAggregation(def *pb.MetricDefinition, typ model.SampleType, res
 	// pods that terminated either.
 	if !def.GetEligibility().GetStartupSamples() {
 		seriesFilters = append(seriesFilters, CreateNonEligiblePodSeriesFilter(def.GetEligibility())) // Drops series associated with non-eligible pods
+	}
+
+	if def.HasAggregation() {
+		steps := make([]SeriesAggregationStep, 0, len(def.GetAggregation().GetSeries()))
+		for _, s := range def.GetAggregation().GetSeries() {
+			steps = append(steps, SeriesAggregationStep{
+				Label:   s.GetLabel(),
+				Reducer: NewSeriesReducer(s.GetOp()),
+			})
+		}
+		return &PipelineSeriesAggregation{
+			Filters: seriesFilters,
+			Steps:   steps,
+		}
 	}
 
 	labelsReducer := SumSeriesReducer
@@ -148,7 +210,7 @@ func CreateSeriesAggregation(def *pb.MetricDefinition, typ model.SampleType, res
 	// per-replica average. This transform may be overridden if the final value
 	// is a percentile, in which case dividing by the number of replicas would
 	// not make sense.
-	if podName == "" {
+	if labels[label.Pod] == "" {
 		finalTransform = ReplicaAverageTransform
 	}
 
@@ -218,14 +280,11 @@ func CreateSeriesAggregation(def *pb.MetricDefinition, typ model.SampleType, res
 
 // SeriesAggregate is the result of aggregating a set of series.
 //
-// It contains the remaining dimensions after aggregation (i.e. the remaining
-// pod, container, and labels) and the aggregated value. Empty/nil fields
-// correspond to unset dimensions.
+// It contains the remaining dimensions after aggregation (in labels) and the
+// aggregated value. An empty/nil labels map represents a global aggregate.
 type SeriesAggregate struct {
-	podName       string
-	containerName string
-	labels        map[string]string
-	sample        model.Sample
+	labels map[string]string
+	sample model.Sample
 }
 
 func NewSeriesAggregate(s *model.Series) (*SeriesAggregate, bool) {
@@ -234,34 +293,62 @@ func NewSeriesAggregate(s *model.Series) (*SeriesAggregate, bool) {
 		return nil, false
 	}
 	return &SeriesAggregate{
-		podName:       s.PodName,
-		containerName: s.ContainerName,
-		labels:        s.Labels,
-		sample:        sample,
+		labels: maps.Clone(s.Labels),
+		sample: sample,
 	}, true
 }
 
 // AddControlMetric adds the series associated with the metricName metric to a
 // ControlMetrics message.
 //
-// Series are reported according to the dimensions they have left: for example,
-// a series with only a pod dimension is reported as a per-pod metric.
+// Series are reported according to the dimensions they have left: a series with
+// no labels is reported in Values; a series with labels is reported in
+// LabelledMetrics as well as the corresponding legacy field (PodMetrics,
+// ContainerMetrics, or PodContainerMetrics).
+//
+// TODO: Remove once pod and container names are always represented with labels.
 func AddControlMetric(cm *pb.ControlMetrics, metricName string, aggregates []*SeriesAggregate) *pb.ControlMetrics {
+	labelled := cm.GetLabelledMetrics()
 	for _, s := range aggregates {
-		switch {
-		case s.podName == "" && s.containerName == "":
+		if len(s.labels) == 0 {
 			cm.GetValues()[metricName] = s.sample.Value
-		case s.containerName == "":
-			mv := metricValues(cm.GetPodMetrics(), s.podName)
-			mv.GetValues()[metricName] = s.sample.Value
-		case s.podName == "":
-			mv := metricValues(cm.GetContainerMetrics().GetContainerMetrics(), s.containerName)
-			mv.GetValues()[metricName] = s.sample.Value
-		default:
-			podMetricValues(cm.GetPodContainerMetrics(), s.podName, s.containerName).GetValues()[metricName] = s.sample.Value
+			continue
 		}
+
+		podName := s.labels[label.Pod]
+		containerName := s.labels[label.Container]
+		switch {
+		case len(s.labels) == 1 && podName != "":
+			mv := metricValues(cm.GetPodMetrics(), podName)
+			mv.GetValues()[metricName] = s.sample.Value
+		case len(s.labels) == 1 && containerName != "":
+			mv := metricValues(cm.GetContainerMetrics().GetContainerMetrics(), containerName)
+			mv.GetValues()[metricName] = s.sample.Value
+		case len(s.labels) == 2 && podName != "" && containerName != "":
+			podMetricValues(cm.GetPodContainerMetrics(), podName, containerName).GetValues()[metricName] = s.sample.Value
+		}
+
+		labelled = append(labelled, pb.LabelledControlMetrics_builder{
+			Name:   new(metricName),
+			Value:  new(s.sample.Value),
+			Labels: toProtoLabels(s.labels),
+		}.Build())
+	}
+	if len(labelled) > 0 {
+		cm.SetLabelledMetrics(labelled)
 	}
 	return cm
+}
+
+func toProtoLabels(labels map[string]string) []*pb.MetricLabel {
+	res := make([]*pb.MetricLabel, 0, len(labels))
+	for k, v := range labels {
+		res = append(res, pb.MetricLabel_builder{
+			Key:   new(k),
+			Value: new(v),
+		}.Build())
+	}
+	return res
 }
 
 // podMetricValues returns the MetricValues entry for containerName within
@@ -293,19 +380,21 @@ func metricValues(all map[string]*pb.MetricValues, key string) *pb.MetricValues 
 
 func removeLabelsDimension(aggregates []*SeriesAggregate) {
 	for _, s := range aggregates {
-		s.labels = nil
+		maps.DeleteFunc(s.labels, func(k, _ string) bool {
+			return k != label.Pod && k != label.Container
+		})
 	}
 }
 
 func removeContainerDimension(aggregates []*SeriesAggregate) {
 	for _, s := range aggregates {
-		s.containerName = ""
+		delete(s.labels, label.Container)
 	}
 }
 
 func removePodDimension(aggregates []*SeriesAggregate) {
 	for _, s := range aggregates {
-		s.podName = ""
+		delete(s.labels, label.Pod)
 	}
 }
 
@@ -326,7 +415,7 @@ func groupBy(aggregates []*SeriesAggregate, reduce SeriesReducer) []*SeriesAggre
 	groups := make(map[model.SeriesID]*SeriesAggregate)
 	samples := make(map[model.SeriesID][]model.Sample)
 	for _, s := range aggregates {
-		id := model.NewSeriesID(s.podName, s.containerName, s.labels)
+		id := model.NewSeriesID(s.labels)
 		groups[id] = s
 		samples[id] = append(samples[id], s.sample)
 	}
@@ -351,6 +440,28 @@ func NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) model.TimeWin
 		return NewDistributionAggregation(time.Minute)
 	case def.HasDecayingDistribution():
 		return NewDecayingDistributionAggregation(def.GetDecayingDistribution(), typ)
+	case def.HasAggregation():
+		return newTemporalTimeWindow(def.GetAggregation().GetTemporal())
+	default:
+		panic("Not implemented")
+	}
+}
+
+func newTemporalTimeWindow(t *pb.TemporalAggregation) model.TimeWindow {
+	if t == nil {
+		return NewLatestAggregation(time.Minute)
+	}
+	window := t.GetWindow().AsDuration()
+	switch t.GetOp() {
+	case "Avg":
+		return NewAverageTimeWindow(window)
+	case "Max":
+		return NewMaxAggregation(window)
+	case "Last":
+		if window == 0 {
+			window = time.Minute
+		}
+		return NewLatestAggregation(window)
 	default:
 		panic("Not implemented")
 	}

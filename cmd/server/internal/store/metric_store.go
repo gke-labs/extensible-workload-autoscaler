@@ -11,6 +11,7 @@ import (
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store/aggregation"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store/model"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/podutil"
 )
 
@@ -29,10 +30,10 @@ type MetricSeries struct {
 
 // newMetricSeries creates an initialized MetricSeries for a metric whose first
 // sample is sample, of type typ.
-func newMetricSeries(def *pb.MetricDefinition, typ model.SampleType, podName, containerName string, sample *pb.MetricSample) *MetricSeries {
+func newMetricSeries(def *pb.MetricDefinition, typ model.SampleType, labels map[string]string, sample *pb.MetricSample) *MetricSeries {
 	return &MetricSeries{
 		Series:       make(map[model.SeriesID]*model.Series),
-		Aggregation:  aggregation.CreateSeriesAggregation(def, typ, sample.GetResourceName(), podName, containerName),
+		Aggregation:  aggregation.CreateSeriesAggregation(def, typ, sample.GetResourceName(), labels),
 		Definition:   def,
 		ResourceName: sample.GetResourceName(),
 	}
@@ -111,8 +112,21 @@ func (ms *MetricStore) ingestSample(policy *pb.Policy, workload map[string]*pb.P
 		return nil // Drop samples without data: they are invalid.
 	}
 
+	labels := maps.Clone(sample.GetLabels())
+	if podName != "" || containerName != "" {
+		if labels == nil {
+			labels = make(map[string]string)
+		}
+		if podName != "" {
+			labels[label.Pod] = podName
+		}
+		if containerName != "" {
+			labels[label.Container] = containerName
+		}
+	}
+
 	// Filter early
-	if !model.MatchFilter(sample.GetLabels(), def.GetFilter()) {
+	if !model.MatchFilter(labels, def.GetFilter()) {
 		return nil
 	}
 
@@ -123,20 +137,20 @@ func (ms *MetricStore) ingestSample(policy *pb.Policy, workload map[string]*pb.P
 	// told apart once in the workload-wide histogram. Eligibility can also
 	// change after a sample was ingested (e.g. the pod starts terminating),
 	// which the aggregation handles by filtering the series.
-	if podName != "" && !podutil.IsPodEligible(workload, podName, def.GetEligibility(), ingestTime) {
+	if pod := labels[label.Pod]; pod != "" && !podutil.IsPodEligible(workload, pod, def.GetEligibility(), ingestTime) {
 		return nil
 	}
 
 	id := newMetricID(def)
 	metricSeries, ok := ms.Series[id]
 	if !ok {
-		metricSeries = newMetricSeries(def, typ, podName, containerName, sample)
+		metricSeries = newMetricSeries(def, typ, labels, sample)
 		ms.Series[id] = metricSeries
 	}
-	sid := model.NewSeriesID(podName, containerName, sample.GetLabels())
+	sid := model.NewSeriesID(labels)
 	series, ok := metricSeries.getSeries(sid)
 	if !ok {
-		series = model.NewSeries(podName, containerName, sample.GetResourceName(), sample.GetLabels(), typ, metricSeries.Aggregation.NewTimeWindow(def, typ))
+		series = model.NewSeries(sample.GetResourceName(), labels, typ, metricSeries.Aggregation.NewTimeWindow(def, typ))
 		metricSeries.setSeries(sid, series)
 	}
 	ms.seriesIngestSample(series, sample, typ, ingestTime)
@@ -311,7 +325,7 @@ func filterInitializingCPU(series iter.Seq[*model.Series], workload map[string]*
 	return func(yield func(*model.Series) bool) {
 		for ser := range series {
 			if ser.ResourceName == "cpu" {
-				if pod, ok := workload[ser.PodName]; ok && !podutil.IsCPUSampleEligible(podutil.FromPodState(pod), ser.LastRaw.Timestamp, ser.LastRawWindow, now) {
+				if pod, ok := workload[ser.Labels[label.Pod]]; ok && !podutil.IsCPUSampleEligible(podutil.FromPodState(pod), ser.LastRaw.Timestamp, ser.LastRawWindow, now) {
 					continue
 				}
 			}

@@ -115,6 +115,35 @@ func validateMetricDefinition(m *pb.MetricDefinition) error {
 			return status.Errorf(codes.InvalidArgument, "metric %s: the rate of a decaying_distribution intent must not be negative", m.GetName())
 		}
 	}
+	if m.HasAggregation() {
+		intents++
+		if m.GetScope() != "" {
+			return status.Errorf(codes.InvalidArgument, "metric %s: scope is incompatible with aggregation", m.GetName())
+		}
+		if t := m.GetAggregation().GetTemporal(); t != nil {
+			window := t.GetWindow().AsDuration()
+			if window < 0 {
+				return status.Errorf(codes.InvalidArgument, "metric %s: temporal aggregation window must not be negative", m.GetName())
+			}
+			switch t.GetOp() {
+			case "Avg", "Max":
+				if window <= 0 {
+					return status.Errorf(codes.InvalidArgument, "metric %s: a positive window is required for %s temporal aggregation", m.GetName(), t.GetOp())
+				}
+			case "Last":
+				// Window is optional for Last (defaults to 1m).
+			default:
+				return status.Errorf(codes.InvalidArgument, "metric %s: unsupported temporal aggregation op %q (supported: Avg, Last, Max)", m.GetName(), t.GetOp())
+			}
+		}
+		for i, s := range m.GetAggregation().GetSeries() {
+			switch s.GetOp() {
+			case "Min", "Max", "Sum", "Avg":
+			default:
+				return status.Errorf(codes.InvalidArgument, "metric %s: series aggregation[%d]: unsupported op %q (supported: Min, Max, Sum, Avg)", m.GetName(), i, s.GetOp())
+			}
+		}
+	}
 
 	if intents == 0 {
 		return status.Errorf(codes.InvalidArgument, "metric %s: exactly one intent must be specified", m.GetName())

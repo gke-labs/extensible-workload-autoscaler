@@ -89,6 +89,49 @@ spec:
                   description: MetricDefinition defines how to transform raw scraped
                     data into a single control metric value
                   properties:
+                    aggregation:
+                      description: Aggregation defines custom temporal and cross-series
+                        aggregation.
+                      properties:
+                        series:
+                          description: Series defines cross-series aggregation.
+                          items:
+                            description: "SeriesAggregation defines aggregation across
+                              timeseries. It is applied after\ntemporal aggregation.\n\nFor
+                              example, the following removes the label 'location',
+                              only keeping the\nvalue with the maximum value.\n\n\taggregation:\n\t
+                              \ series:\n\t  - label: \"location\"\n\t    op: \"Max\"\n\nIt
+                              turns metrics:\n\n\tfoo{pod='a', location='us-west'}
+                              3\n\tfoo{pod='a', location='us-east'} 4\n\tfoo{pod='b',
+                              location='us-west'} 2\n\tfoo{pod='b', location='us-east'}
+                              5\n\ninto:\n\n\tfoo{pod='a'} 4\n\tfoo{pod='b'} 5"
+                            properties:
+                              label:
+                                description: |-
+                                  Label is a label to aggregate and remove. An empty string or "*"
+                                  aggregates and removes all remaining labels.
+                                type: string
+                              op:
+                                description: |-
+                                  Op is the cross-series aggregation operator. One of 'Min', 'Max', 'Sum',
+                                  or 'Avg'.
+                                type: string
+                            type: object
+                          type: array
+                        temporal:
+                          description: Temporal defines aggregation over a time window.
+                          properties:
+                            op:
+                              description: The time window aggregation operator. One
+                                of 'Avg', 'Last', or 'Max'.
+                              type: string
+                            window:
+                              description: |-
+                                Window is the duration of the aggregation temporal window.
+                                Example: "30s", "1m".
+                              type: string
+                          type: object
+                      type: object
                     decayingDistribution:
                       description: DecayingDistribution builds a temporal distribution
                         of scalar samples.

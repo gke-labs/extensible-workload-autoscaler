@@ -206,12 +206,13 @@ message MetricDefinition {
   map<string, string> filter = 5 [(google.api.field_behavior) = OPTIONAL];
 
   // --- Intents ---
-  // Exactly one of gauge, rate, distribution or decaying_distribution is
-  // required.
+  // Exactly one of gauge, rate, distribution, decaying_distribution or
+  // aggregation is required.
   Gauge gauge = 10 [(google.api.field_behavior) = OPTIONAL];
   Rate rate = 11 [(google.api.field_behavior) = OPTIONAL];
   Distribution distribution = 12 [(google.api.field_behavior) = OPTIONAL];
   DecayingDistribution decaying_distribution = 13 [(google.api.field_behavior) = OPTIONAL];
+  Aggregation aggregation = 17 [(google.api.field_behavior) = OPTIONAL];
 
   // The scope of the metric: "Global" (default), "Pod", "PodContainer", or "Container".
   string scope = 14 [(google.api.field_behavior) = OPTIONAL];
@@ -264,6 +265,32 @@ message DecayingDistribution {
   // sampling. Zero computes the instantaneous rate, between the last two
   // samples.
   google.protobuf.Duration rate = 4 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// Aggregation defines the temporal and cross-series aggregation.
+// Temporal aggregation is applied first, per time-series. Cross-series
+// aggregation is applied second, in order.
+message Aggregation {
+  // Temporal defines aggregation over a time window, applied per time-series.
+  TemporalAggregation temporal = 1 [(google.api.field_behavior) = OPTIONAL];
+  // Series defines cross-series aggregation steps, applied in order.
+  repeated SeriesAggregation series = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// TemporalAggregation defines aggregation over a time window for each time-series.
+message TemporalAggregation {
+  // The time window aggregation operator: "Avg", "Last", or "Max".
+  string op = 1 [(google.api.field_behavior) = REQUIRED];
+  // The duration of the temporal aggregation window.
+  google.protobuf.Duration window = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// SeriesAggregation defines one cross-series aggregation step.
+message SeriesAggregation {
+  // The cross-series aggregation operator: "Min", "Max", "Sum", or "Avg".
+  string op = 1 [(google.api.field_behavior) = REQUIRED];
+  // The label to aggregate and remove. Empty or "*" removes all remaining labels.
+  string label = 2 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // RecommenderDefinition configures a specific scaling algorithm.
@@ -368,16 +395,44 @@ message ContainerMetrics {
   map<string, MetricValues> container_metrics = 1;
 }
 
+// MetricLabel is a metric label key and value.
+message MetricLabel {
+  string key = 1 [(google.api.field_behavior) = REQUIRED];
+  string value = 2 [(google.api.field_behavior) = REQUIRED];
+}
+
+// A set of metric values, spliced by labels.
+//
+// For example:
+//    cpu_p90{"xas.dev/pod":"pod1", "xas.dev/container":"httpd"} 1.2
+message LabelledControlMetrics {
+  // The metric name.
+  string name = 1 [(google.api.field_behavior) = REQUIRED];
+  // Metric values for a slice (e.g. 'fooMetric:7, barMetric:8').
+  double value = 2 [(google.api.field_behavior) = REQUIRED];
+  // Labels the metric is sliced by. There must be exactly one or two labels:
+  // - a pod (and optionally with a container name). Typically used by per-pod
+  //   vertical recommenders resizing pods with stable names (e.g. from a
+  //   StatefulSets).
+  // - a container name. Typically used by vertical recommenders.
+  // - exactly one other label. Typically used by daemonset vertical
+  //   recommenders where the label is the node hostname.
+  repeated MetricLabel labels = 3 [(google.api.field_behavior) = REQUIRED];
+}
+
 // ControlMetrics contains the aggregated values calculated by the Server.
 message ControlMetrics {
   // Global metric values, keyed by metric name.
   map<string, double> values = 1;
   // Per pod metric values, keyed by pod name.
+  // TODO: Replace the following with LabelledControlMetric
   map<string, MetricValues> pod_metrics = 4;
   // Per pod, per container metric values, keyed by pod name.
   map<string, ContainerMetrics> pod_container_metrics = 5;
   // Per container metric values.
   ContainerMetrics container_metrics = 6;
+  // Metric values sliced by label.
+  repeated LabelledControlMetrics labelled_metrics = 7;
 }
 
 // WatchControlMetricsRequest retrieves the control metrics of all policies in the
@@ -427,9 +482,21 @@ message ContainerResource {
 }
 
 // The resources requests/limits (e.g. CPU and Memory) for a given pod.
-// Requests/limits can either apply to a given container, or po
+// Requests/limits can either apply to a given container, or to the whole pod
+// (when setting pod-level resources).
 message PodContainerResource {
   string pod_name = 1 [(google.api.field_behavior) = OPTIONAL];
+  ContainerResource container_resources = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// The resources requests/limits (e.g. CPU and Memory) for a given label.
+// Requests/limits can either apply to a given container, or to the whole pod
+// (when setting pod-level resources).
+//
+// For example, a recommendation with a 'kubernetes.io/hostname: node123' label
+// only applies to pods assigned to the 'node123' node.
+message LabelledContainerResource {
+  MetricLabel label = 1 [(google.api.field_behavior) = REQUIRED];
   ContainerResource container_resources = 2 [(google.api.field_behavior) = OPTIONAL];
 }
 
@@ -450,7 +517,12 @@ message Recommendation {
 
   // Per-pod resource request/limit recommendations. Resources can be specific
   // to a container, or pod-level resources.
+  // TODO: Remove in favor of LabelledContainerResource.
   repeated PodContainerResource pod_container_resources = 5 [(google.api.field_behavior) = OPTIONAL];
+
+  // Per-pod resource request/limit recommendations. Resources can be specific
+  // to a container, or pod-level resources.
+  repeated LabelledContainerResource labelled_container_resources = 6 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // RecommenderState represents the full state of a recommender (Config + Status).
@@ -581,6 +653,7 @@ message PolicyMetricBatch {
 message MetricBatch {
   // Identifies the source pod.
   // Empty string means the metric applies to the Policy as a whole (Global).
+  // TODO: Replace in favor of samples.labels.
   string pod_name = 1 [(google.api.field_behavior) = OPTIONAL];
   // Identifies the source container within the pod.
   // Empty string means the metric applies to the pod as a whole.
@@ -596,6 +669,7 @@ message MetricSample {
   // The metric owning recommender (if any).
   string recommender_name = 9 [(google.api.field_behavior) = OPTIONAL];
   // Labels associated with the sample.
+  // TODO: Use the MetricLabel message.
   map<string, string> labels = 2 [(google.api.field_behavior) = OPTIONAL];
   // For resource metrics (e.g. "cpu" or "memory"), the resource name.
   string resource_name = 8 [(google.api.field_behavior) = OPTIONAL];

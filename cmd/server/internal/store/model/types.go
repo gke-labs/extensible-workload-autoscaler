@@ -66,14 +66,11 @@ type TimeWindow interface {
 
 // Series holds the state of a single metric stream
 type Series struct {
-	// Identity
-	PodName string
-	// ContainerName is the container the samples originate from.
-	// Empty means the samples apply to the pod (or the policy) as a whole.
-	ContainerName string
-	// The name of the resource this metric describes (e.g. "cpu or "memory").
+	// The name of the resource this metric describes (e.g. "cpu" or "memory").
 	ResourceName string
-	Labels       map[string]string
+	// Labels uniquely identify the series, including well-known labels such as
+	// label.Pod and label.Container when applicable.
+	Labels map[string]string
 	// Type is the type of the samples of the series: all of them are of the
 	// type of the sample the series was created with, which its time window
 	// is built for (e.g. the rate of a counter accounts for its resets).
@@ -97,17 +94,14 @@ type Series struct {
 	TimeWindow TimeWindow `json:"-"`
 }
 
-// NewSeries returns a series of samples of type typ reported by the given
-// container of the given pod with the given labels, whose samples are
-// aggregated over time by window.
-func NewSeries(podName, containerName, resourceName string, labels map[string]string, typ SampleType, window TimeWindow) *Series {
+// NewSeries returns a series of samples of type typ with the given labels,
+// whose samples are aggregated over time by window.
+func NewSeries(resourceName string, labels map[string]string, typ SampleType, window TimeWindow) *Series {
 	return &Series{
-		PodName:       podName,
-		ContainerName: containerName,
-		ResourceName:  resourceName,
-		Labels:        labels,
-		Type:          typ,
-		TimeWindow:    window,
+		ResourceName: resourceName,
+		Labels:       labels,
+		Type:         typ,
+		TimeWindow:   window,
 	}
 }
 
@@ -135,28 +129,18 @@ func (s *Series) AddSample(sample Sample, ingestTime time.Time) {
 	s.LastRaw = sample
 }
 
-// SeriesID identifies a timeseries within a metric. It's composed of the pod,
-// container and labels of the series.
-type SeriesID struct {
-	// pod is the name of the pod reporting the series, or empty for series
-	// not attributed to a pod.
-	pod string
-	// container is the name of the container reporting the series, or empty
-	// for series not attributed to a container.
-	container string
-	// labelHash is the hash of the series labels.
-	labelHash uint64
-}
+// SeriesID identifies a timeseries within a metric. It is the hash of the
+// series labels.
+type SeriesID uint64
 
-// NewSeriesID returns the ID of the series reported by the given container of
-// the given pod with the given labels.
-func NewSeriesID(pod, container string, labels map[string]string) SeriesID {
-	return SeriesID{pod: pod, container: container, labelHash: hashLabels(labels)}
+// NewSeriesID returns the ID of the series with the given labels.
+func NewSeriesID(labels map[string]string) SeriesID {
+	return SeriesID(hashLabels(labels))
 }
 
 // MarshalText implements encoding.TextMarshaler for JSON encoding.
 func (id SeriesID) MarshalText() ([]byte, error) {
-	return fmt.Appendf(nil, "%s|%s|%016x", id.pod, id.container, id.labelHash), nil
+	return fmt.Appendf(nil, "%016x", uint64(id)), nil
 }
 
 // hashLabels returns the 64-bit FNV-1a hash of labels. The hash does not depend

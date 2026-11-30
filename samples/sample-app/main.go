@@ -16,10 +16,10 @@ import (
 )
 
 var (
-	requestCount = prometheus.NewCounter(prometheus.CounterOpts{
+	requestCount = prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "http_requests_total",
 		Help: "Total requests",
-	})
+	}, []string{"path"})
 
 	requestActive = prometheus.NewGauge(prometheus.GaugeOpts{
 		Name: "http_requests_active",
@@ -67,6 +67,10 @@ func init() {
 	prometheus.MustRegister(requestDuration)
 	prometheus.MustRegister(memoryAllocated)
 	prometheus.MustRegister(sawtooth)
+
+	requestCount.WithLabelValues("/")
+	requestCount.WithLabelValues("/latency")
+	requestCount.WithLabelValues("/burn")
 }
 
 func startCpuBurnWorkers(count int) {
@@ -143,7 +147,7 @@ func main() {
 		timer := prometheus.NewTimer(requestDuration)
 		defer timer.ObserveDuration()
 
-		requestCount.Inc()
+		requestCount.WithLabelValues("/").Inc()
 
 		w.Write([]byte("Hello from xAS Sample App"))
 	})
@@ -156,7 +160,7 @@ func main() {
 		timer := prometheus.NewTimer(requestDuration)
 		defer timer.ObserveDuration()
 
-		requestCount.Inc()
+		requestCount.WithLabelValues("/latency").Inc()
 
 		time.Sleep(time.Duration(rand.Intn(500)) * time.Millisecond)
 
@@ -171,7 +175,7 @@ func main() {
 		timer := prometheus.NewTimer(requestDuration)
 		defer timer.ObserveDuration()
 
-		requestCount.Inc()
+		requestCount.WithLabelValues("/burn").Inc()
 		x := 0.0
 		for i := 0; i < 500_000_000; i++ {
 			x += math.Sqrt(float64(i))
