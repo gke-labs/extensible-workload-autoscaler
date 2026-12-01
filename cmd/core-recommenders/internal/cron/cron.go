@@ -19,7 +19,7 @@ type config struct {
 	start    string
 	end      string
 	location *time.Location
-	replicas *int32
+	replicas int32
 }
 
 func (r *Recommender) Recommend(def *pb.RecommenderDefinition, _, _ *pb.ControlMetrics, _ int32, _ *pb.Workload) *pb.Recommendation {
@@ -30,25 +30,20 @@ func (r *Recommender) Recommend(def *pb.RecommenderDefinition, _, _ *pb.ControlM
 		}.Build()
 	}
 
-	isActive, err := checkCron(cfg.start, cfg.end, cfg.location, r.now())
+	inWindow, err := checkCron(cfg.start, cfg.end, cfg.location, r.now())
 	if err != nil {
 		return pb.Recommendation_builder{
 			Message: new(err.Error()),
 		}.Build()
 	}
 
-	var replicas *int32
-	if cfg.replicas != nil {
-		desired := int32(0)
-		if isActive {
-			desired = *cfg.replicas
-		}
-		replicas = &desired
+	desired := int32(0)
+	if inWindow {
+		desired = cfg.replicas
 	}
 
 	return pb.Recommendation_builder{
-		IsActive: new(isActive),
-		Replicas: replicas,
+		Replicas: new(desired),
 	}.Build()
 }
 
@@ -79,21 +74,20 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 		loc = l
 	}
 
-	var replicas *int32
-	if repStr := def.GetParams()["replicas"]; repStr != "" {
-		v, err := strconv.ParseInt(repStr, 10, 32)
-		if err != nil {
-			return nil, fmt.Errorf("invalid replicas format")
-		}
-		i32 := int32(v)
-		replicas = &i32
+	repStr := def.GetParams()["replicas"]
+	if repStr == "" {
+		return nil, fmt.Errorf("missing replicas param")
+	}
+	v, err := strconv.ParseInt(repStr, 10, 32)
+	if err != nil {
+		return nil, fmt.Errorf("invalid replicas format")
 	}
 
 	return &config{
 		start:    startStr,
 		end:      endStr,
 		location: loc,
-		replicas: replicas,
+		replicas: int32(v),
 	}, nil
 }
 

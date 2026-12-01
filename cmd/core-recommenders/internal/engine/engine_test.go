@@ -53,7 +53,7 @@ type recommenderInput struct {
 }
 
 // recordingRecommender records what each recommender instance is given, keyed
-// by instance name, and recommends activation.
+// by instance name, and emits a fixed recommendation.
 type recordingRecommender struct {
 	got map[string]recommenderInput
 }
@@ -63,20 +63,22 @@ func (r *recordingRecommender) Recommend(def *pb.RecommenderDefinition, metrics,
 		r.got = make(map[string]recommenderInput)
 	}
 	r.got[def.GetName()] = recommenderInput{metrics: metrics, ownedMetrics: ownedMetrics, readyReplicas: readyReplicas, workload: workload}
-	return pb.Recommendation_builder{IsActive: new(true)}.Build()
+	return pb.Recommendation_builder{Replicas: new(int32(1))}.Build()
 }
 
 func policyID(cluster, ns, name string) *pb.PolicyId {
 	return pb.PolicyId_builder{ClusterName: new(cluster), Namespace: new(ns), Name: new(name)}.Build()
 }
 
-// testPolicy returns a policy with an activation recommender "act" and a
-// scaling recommender "vpa", both backed by the "rec-class" RecommenderClass.
+// testPolicy returns a policy with two scaling recommenders "lin" and "vpa",
+// both backed by the "rec-class" RecommenderClass.
 func testPolicy(id *pb.PolicyId) *pb.Policy {
 	return pb.Policy_builder{
-		Id:         id,
-		Activation: []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("act"), Recommender: new("rec-class")}.Build()},
-		Scaling:    []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("vpa"), Recommender: new("rec-class")}.Build()},
+		Id: id,
+		Scaling: []*pb.RecommenderDefinition{
+			pb.RecommenderDefinition_builder{Name: new("lin"), Recommender: new("rec-class")}.Build(),
+			pb.RecommenderDefinition_builder{Name: new("vpa"), Recommender: new("rec-class")}.Build(),
+		},
 	}.Build()
 }
 
@@ -235,7 +237,7 @@ func TestHandleControlMetricsUpdate(t *testing.T) {
 		e.handleControlMetricsUpdate(context.Background(), update)
 
 		want := map[string]recommenderInput{
-			"act": {metrics: policyWide, ownedMetrics: nil, readyReplicas: 3, workload: workload},
+			"lin": {metrics: policyWide, ownedMetrics: nil, readyReplicas: 3, workload: workload},
 			"vpa": {metrics: policyWide, ownedMetrics: vpaOwned, readyReplicas: 3, workload: workload},
 		}
 		if diff := cmp.Diff(want, rec.got, cmp.AllowUnexported(recommenderInput{}), protocmp.Transform()); diff != "" {
@@ -249,10 +251,10 @@ func TestHandleControlMetricsUpdate(t *testing.T) {
 
 		e.handleControlMetricsUpdate(context.Background(), update)
 
-		active := pb.Recommendation_builder{IsActive: new(true)}.Build()
+		rec := pb.Recommendation_builder{Replicas: new(int32(1))}.Build()
 		want := []*pb.UpdateRecommenderStateRequest{
-			pb.UpdateRecommenderStateRequest_builder{Id: id, RecommenderName: new("act"), Recommendation: active}.Build(),
-			pb.UpdateRecommenderStateRequest_builder{Id: id, RecommenderName: new("vpa"), Recommendation: active}.Build(),
+			pb.UpdateRecommenderStateRequest_builder{Id: id, RecommenderName: new("lin"), Recommendation: rec}.Build(),
+			pb.UpdateRecommenderStateRequest_builder{Id: id, RecommenderName: new("vpa"), Recommendation: rec}.Build(),
 		}
 		if diff := cmp.Diff(want, client.pushed, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
 			t.Errorf("pushed recommendations mismatch (-want +got):\n%s", diff)
@@ -302,17 +304,15 @@ func TestHandleControlMetricsUpdate(t *testing.T) {
 	t.Run("skips unknown recommenders without aborting the policy", func(t *testing.T) {
 		mixedPolicy := pb.Policy_builder{
 			Id: id,
-			Activation: []*pb.RecommenderDefinition{
+			Scaling: []*pb.RecommenderDefinition{
 				pb.RecommenderDefinition_builder{
 					Name:        new("unknown-type"),
 					Recommender: new("third-party-class"),
 				}.Build(),
 				pb.RecommenderDefinition_builder{
-					Name:        new("act"),
+					Name:        new("lin"),
 					Recommender: new("rec-class"),
 				}.Build(),
-			},
-			Scaling: []*pb.RecommenderDefinition{
 				pb.RecommenderDefinition_builder{
 					Name:        new("vpa"),
 					Recommender: new("rec-class"),

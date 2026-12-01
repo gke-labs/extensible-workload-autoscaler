@@ -330,7 +330,7 @@ func addBatchSample(s *MemoryStore, ts int64, ns, pol, pod string, sample *pb.Me
 }
 
 func TestRecommendationArbitration(t *testing.T) {
-	// Verify Max(Scaling) and OR(Activation) logic
+	// Verify Max(Scaling) logic
 	start := time.Unix(1000, 0)
 	clk := &clock.FakeClock{CurrentTime: start}
 	s := NewMemoryStoreWithClock(clk)
@@ -343,47 +343,23 @@ func TestRecommendationArbitration(t *testing.T) {
 			pb.RecommenderDefinition_builder{Name: new("r1"), Recommender: new("Linear"), Type: new("Linear")}.Build(),
 			pb.RecommenderDefinition_builder{Name: new("r2"), Recommender: new("Linear"), Type: new("Linear")}.Build(),
 		},
-		Activation: []*pb.RecommenderDefinition{
-			pb.RecommenderDefinition_builder{Name: new("a1"), Recommender: new("Threshold"), Type: new("Threshold")}.Build(),
-		},
 	}.Build()
 	s.UpdatePolicy("default", true, policy)
 
-	// Case 1: All Active. R1=3, R2=5. Result=5.
+	// R1=3, R2=5 -> Result=5.
 	s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("default"), Name: new("arb-pol")}.Build(), RecommenderName: new("r1"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(3)), IsActive: new(true)}.Build(),
+		Recommendation: pb.Recommendation_builder{Replicas: new(int32(3))}.Build(),
 	}.Build())
 	s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("default"), Name: new("arb-pol")}.Build(), RecommenderName: new("r2"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(5)), IsActive: new(true)}.Build(),
-	}.Build())
-	s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
-		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("default"), Name: new("arb-pol")}.Build(), RecommenderName: new("a1"),
-		Recommendation: pb.Recommendation_builder{IsActive: new(true)}.Build(),
+		Recommendation: pb.Recommendation_builder{Replicas: new(int32(5))}.Build(),
 	}.Build())
 
 	s.CalculateAll()
 	rec, _ := s.GetArbitratedRecommendation(pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("default"), Name: new("arb-pol")}.Build())
 	if rec.GetRecommendation().GetReplicas() != 5 {
-		t.Errorf("Case 1: Want 5, Got %d", rec.GetRecommendation().GetReplicas())
-	}
-
-	// Case 2: Inactive (Scale to Zero). a1=False.
-	s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
-		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("default"), Name: new("arb-pol")}.Build(), RecommenderName: new("a1"),
-		Recommendation: pb.Recommendation_builder{IsActive: new(false)}.Build(),
-	}.Build())
-	// Force window expiry (default 300s window in store logic)
-	clk.Advance(301 * time.Second)
-	// Must trigger calculation to update LastActive logic inside store
-	// (Note: Store updates LastActive on *every* CalculateAll call if any recommender says active)
-	// Here a1 says inactive.
-	s.CalculateAll()
-
-	rec, _ = s.GetArbitratedRecommendation(pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("default"), Name: new("arb-pol")}.Build())
-	if rec.GetRecommendation().GetReplicas() != 0 {
-		t.Errorf("Case 2: Want 0 (Inactive), Got %d", rec.GetRecommendation().GetReplicas())
+		t.Errorf("Want 5, Got %d", rec.GetRecommendation().GetReplicas())
 	}
 }
 
@@ -441,7 +417,6 @@ func TestDump(t *testing.T) {
 		RecommenderName: new("cpu-rec"),
 		Recommendation: pb.Recommendation_builder{
 			Replicas: new(int32(2)),
-			IsActive: new(true),
 		}.Build(),
 	}.Build())
 
@@ -522,23 +497,18 @@ func TestDump(t *testing.T) {
     },
     "Explanation": [
       {
-        "is_active": true,
         "message": "",
         "last_updated": "1970-01-01T00:16:40Z",
-        "phase": "Scaling",
         "mode": "",
         "name": "cpu-rec",
         "type": "Linear",
         "replicas": 2
       }
     ],
-    "LastActive": "1970-01-01T00:16:40Z",
     "RecommenderStatuses": {
       "cpu-rec": {
-        "is_active": true,
         "message": "",
         "last_updated": "1970-01-01T00:16:40Z",
-        "phase": "Scaling",
         "mode": "",
         "name": "cpu-rec",
         "type": "Linear",
@@ -706,7 +676,7 @@ func TestDeletePolicy(t *testing.T) {
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(name)}.Build(),
 	}.Build())
 	s.UpdateWorkload(pb.UpdateWorkloadRequest_builder{Id: id, Workload: pb.Workload_builder{Pods: []*pb.PodState{pb.PodState_builder{Name: new("p1")}.Build()}}.Build()}.Build())
-	s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{Id: id, RecommenderName: new("r1"), Recommendation: pb.Recommendation_builder{IsActive: new(true)}.Build()}.Build())
+	s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{Id: id, RecommenderName: new("r1"), Recommendation: pb.Recommendation_builder{Replicas: new(int32(1))}.Build()}.Build())
 
 	// 2. Delete
 	s.DeletePolicy(id)
@@ -857,7 +827,7 @@ func TestRemoveRecommender(t *testing.T) {
 	// 2. Simulate R1 recommendation = 10
 	s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
 		Id: id, RecommenderName: new("r1"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(10)), IsActive: new(true)}.Build(),
+		Recommendation: pb.Recommendation_builder{Replicas: new(int32(10))}.Build(),
 	}.Build())
 
 	s.CalculateAll()
@@ -880,7 +850,7 @@ func TestRemoveRecommender(t *testing.T) {
 	// 4. Simulate Zombie R1 recommendation = 100
 	s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
 		Id: id, RecommenderName: new("r1"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(100)), IsActive: new(true)}.Build(),
+		Recommendation: pb.Recommendation_builder{Replicas: new(int32(100))}.Build(),
 	}.Build())
 
 	s.CalculateAll()
@@ -1094,7 +1064,6 @@ func TestVerticalResourceArbitration(t *testing.T) {
 		Id:              pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(pol)}.Build(),
 		RecommenderName: new("vpa-1"),
 		Recommendation: pb.Recommendation_builder{
-			IsActive: new(true),
 			PodContainerResources: []*pb.PodContainerResource{
 				pb.PodContainerResource_builder{PodName: new("p1"), ContainerResources: pb.ContainerResource_builder{ContainerName: new("main"), Requests: map[string]string{"cpu": "500m"}}.Build()}.Build(),
 			},
@@ -1106,7 +1075,6 @@ func TestVerticalResourceArbitration(t *testing.T) {
 		Id:              pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(pol)}.Build(),
 		RecommenderName: new("vpa-2"),
 		Recommendation: pb.Recommendation_builder{
-			IsActive: new(true),
 			PodContainerResources: []*pb.PodContainerResource{
 				pb.PodContainerResource_builder{PodName: new("p1"), ContainerResources: pb.ContainerResource_builder{ContainerName: new("main"), Requests: map[string]string{"cpu": "800m"}}.Build()}.Build(),
 			},
@@ -1118,7 +1086,6 @@ func TestVerticalResourceArbitration(t *testing.T) {
 		Id:              pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(pol)}.Build(),
 		RecommenderName: new("dry-1"),
 		Recommendation: pb.Recommendation_builder{
-			IsActive: new(true),
 			PodContainerResources: []*pb.PodContainerResource{
 				pb.PodContainerResource_builder{PodName: new("p1"), ContainerResources: pb.ContainerResource_builder{ContainerName: new("main"), Requests: map[string]string{"cpu": "2000m"}}.Build()}.Build(),
 			},
@@ -1606,39 +1573,41 @@ func TestRemovedRecommenderOwnedMetricsGC(t *testing.T) {
 	}
 
 	pol := pb.Policy_builder{
-		Id:         id,
-		Scaling:    []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("vpa")}.Build()},
-		Activation: []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("act")}.Build()},
+		Id: id,
+		Scaling: []*pb.RecommenderDefinition{
+			pb.RecommenderDefinition_builder{Name: new("vpa")}.Build(),
+			pb.RecommenderDefinition_builder{Name: new("other")}.Build(),
+		},
 		RecommenderMetrics: map[string]*pb.MetricDefinitionList{
-			"vpa": owned("vpa"),
-			"act": owned("act"),
+			"vpa":   owned("vpa"),
+			"other": owned("other"),
 		},
 	}.Build()
 	stored := mustUpdatePolicy(t, s, "default", pol)
-	if got := slices.Sorted(maps.Keys(stored.GetRecommenderMetrics())); !slices.Equal(got, []string{"act", "vpa"}) {
-		t.Fatalf("recommender_metrics = %v, want [act vpa]", got)
+	if got := slices.Sorted(maps.Keys(stored.GetRecommenderMetrics())); !slices.Equal(got, []string{"other", "vpa"}) {
+		t.Fatalf("recommender_metrics = %v, want [other vpa]", got)
 	}
 
 	now := time.Now().Unix()
 	reportReadyPods(t, s, ns, name, "p1")
 	ingestOwned(s, now, ns, name, "p1", "vpa", "cpu", 10)
-	ingestOwned(s, now, ns, name, "p1", "act", "cpu", 1)
+	ingestOwned(s, now, ns, name, "p1", "other", "cpu", 1)
 
 	// The controller removes vpa, but still sends the entry it copied from
 	// the server.
 	pol = proto.Clone(stored).(*pb.Policy)
-	pol.SetScaling(nil)
+	pol.SetScaling([]*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("other")}.Build()})
 	stored = mustUpdatePolicy(t, s, "default", pol)
 
-	if got := slices.Sorted(maps.Keys(stored.GetRecommenderMetrics())); !slices.Equal(got, []string{"act"}) {
-		t.Errorf("recommender_metrics after removing vpa = %v, want [act]", got)
+	if got := slices.Sorted(maps.Keys(stored.GetRecommenderMetrics())); !slices.Equal(got, []string{"other"}) {
+		t.Errorf("recommender_metrics after removing vpa = %v, want [other]", got)
 	}
 	series := s.Dump().(map[policyID]*PolicyState)[key].Metrics.Series
 	if _, ok := series[metricID{name: "cpu", recommenderName: "vpa"}]; ok {
 		t.Error("series of the removed recommender's metric still exists")
 	}
-	if _, ok := series[metricID{name: "cpu", recommenderName: "act"}]; !ok {
-		t.Error("series of the remaining Activation recommender's metric was deleted")
+	if _, ok := series[metricID{name: "cpu", recommenderName: "other"}]; !ok {
+		t.Error("series of the remaining recommender's metric was deleted")
 	}
 
 	// The returned ETag matches the stored, cleaned-up policy.

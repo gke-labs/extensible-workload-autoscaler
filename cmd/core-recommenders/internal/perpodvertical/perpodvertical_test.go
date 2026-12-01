@@ -45,7 +45,6 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				IsActive: new(true),
 				PodContainerResources: []*pb.PodContainerResource{
 					pb.PodContainerResource_builder{
 						PodName: new("pod1"),
@@ -88,7 +87,6 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				IsActive: new(true),
 				PodContainerResources: []*pb.PodContainerResource{
 					pb.PodContainerResource_builder{
 						PodName: new("pod1"),
@@ -117,7 +115,6 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				IsActive: new(true),
 				PodContainerResources: []*pb.PodContainerResource{
 					pb.PodContainerResource_builder{
 						PodName: new("pod1"),
@@ -148,7 +145,6 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				IsActive: new(true),
 				PodContainerResources: []*pb.PodContainerResource{
 					pb.PodContainerResource_builder{
 						PodName: new("pod-high"),
@@ -186,7 +182,6 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				IsActive: new(true),
 				PodContainerResources: []*pb.PodContainerResource{
 					pb.PodContainerResource_builder{
 						PodName: new("pod1"),
@@ -260,7 +255,6 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				IsActive: new(true),
 				PodContainerResources: []*pb.PodContainerResource{
 					pb.PodContainerResource_builder{
 						PodName: new("pod1"),
@@ -298,7 +292,6 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				IsActive: new(true),
 				PodContainerResources: []*pb.PodContainerResource{
 					pb.PodContainerResource_builder{
 						PodName: new("pod1"),
@@ -337,7 +330,6 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				IsActive: new(true),
 				PodContainerResources: []*pb.PodContainerResource{
 					pb.PodContainerResource_builder{
 						PodName: new("pod1"),

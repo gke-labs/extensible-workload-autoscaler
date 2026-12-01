@@ -39,34 +39,6 @@ spec:
           spec:
             description: ScalingPolicySpec defines the desired state of ScalingPolicy
             properties:
-              activation:
-                description: |-
-                  Activation defines the list of recommenders that determine if the workload should be Active (>=MinReplicas) or Idle (0).
-                  Logic: Active = Recommender1.Active || Recommender2.Active ...
-                items:
-                  properties:
-                    mode:
-                      description: |-
-                        Mode defines if this recommender is "Active" (enforced) or "DryRun" (observed only).
-                        Default: "Active".
-                      type: string
-                    name:
-                      description: Name is the unique identifier for this recommender
-                        instance within the policy.
-                      type: string
-                    params:
-                      additionalProperties:
-                        type: string
-                      description: Params overrides the configuration from the RecommenderClass.
-                      type: object
-                    recommender:
-                      description: Recommender points to a RecommenderClass by name.
-                      type: string
-                  required:
-                  - name
-                  - recommender
-                  type: object
-                type: array
               actuationPolicy:
                 description: ActuationPolicy defines how the controller should apply
                   resource updates.
@@ -344,13 +316,9 @@ spec:
                   recommender.
                 items:
                   properties:
-                    active:
-                      type: boolean
                     error:
                       type: string
                     mode:
-                      type: string
-                    phase:
                       type: string
                     podResources:
                       items:
@@ -413,8 +381,6 @@ spec:
                         type: object
                       type: array
                   required:
-                  - active
-                  - phase
                   - recommenderName
                   - type
                   type: object

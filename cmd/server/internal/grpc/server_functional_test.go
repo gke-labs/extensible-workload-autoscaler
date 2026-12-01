@@ -1866,7 +1866,7 @@ func TestUpdateRecommenderState_EmptyClears(t *testing.T) {
 	}.Build())
 
 	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
-		Id: id, RecommenderName: new("r1"), Recommendation: pb.Recommendation_builder{Replicas: new(int32(5)), IsActive: new(true)}.Build(),
+		Id: id, RecommenderName: new("r1"), Recommendation: pb.Recommendation_builder{Replicas: new(int32(5))}.Build(),
 	}.Build())
 
 	memStore.CalculateAll()
@@ -1875,7 +1875,7 @@ func TestUpdateRecommenderState_EmptyClears(t *testing.T) {
 		Recommendation: pb.Recommendation_builder{
 			Replicas: new(int32(5)),
 		}.Build(),
-		Explanation:    []*pb.RecommenderStatus{pb.RecommenderStatus_builder{Name: new("r1"), Type: new("Linear"), Phase: new("Scaling"), Mode: new("Active"), Replicas: new(int32(5)), IsActive: new(true)}.Build()},
+		Explanation:    []*pb.RecommenderStatus{pb.RecommenderStatus_builder{Name: new("r1"), Type: new("Linear"), Mode: new("Active"), Replicas: new(int32(5))}.Build()},
 		MetricStatuses: []*pb.MetricStatus{},
 	}.Build()
 	// Note: Enrichment logic adds LastUpdated, which we might want to ignore or match in cmp.Diff
@@ -1915,7 +1915,6 @@ func TestUpdateRecommenderState_VerticalResources(t *testing.T) {
 	}.Build())
 
 	recommendation := pb.Recommendation_builder{
-		IsActive: new(true),
 		WorkloadResources: []*pb.ContainerResource{
 			pb.ContainerResource_builder{
 				Requests: map[string]string{"cpu": "100m", "memory": "200Mi"},
@@ -1943,9 +1942,7 @@ func TestUpdateRecommenderState_VerticalResources(t *testing.T) {
 			pb.RecommenderStatus_builder{
 				Name:              new("r1"),
 				Type:              new("AddonResizer"),
-				Phase:             new("Scaling"),
 				Mode:              new("Active"),
-				IsActive:          new(true),
 				WorkloadResources: recommendation.GetWorkloadResources(),
 				PodResources:      recommendation.GetPodContainerResources(),
 			}.Build(),
@@ -1980,7 +1977,6 @@ func TestUpdateRecommenderState_VerticalResources_PerContainer(t *testing.T) {
 	}.Build())
 
 	appVote := pb.Recommendation_builder{
-		IsActive: new(true),
 		WorkloadResources: []*pb.ContainerResource{
 			pb.ContainerResource_builder{
 				ContainerName: new("app"),
@@ -1989,7 +1985,6 @@ func TestUpdateRecommenderState_VerticalResources_PerContainer(t *testing.T) {
 		},
 	}.Build()
 	sidecarVote := pb.Recommendation_builder{
-		IsActive: new(true),
 		WorkloadResources: []*pb.ContainerResource{
 			pb.ContainerResource_builder{
 				ContainerName: new("sidecar"),
@@ -2017,17 +2012,13 @@ func TestUpdateRecommenderState_VerticalResources_PerContainer(t *testing.T) {
 			pb.RecommenderStatus_builder{
 				Name:              new("app-sizer"),
 				Type:              new("AddonResizer"),
-				Phase:             new("Scaling"),
 				Mode:              new("Active"),
-				IsActive:          new(true),
 				WorkloadResources: appVote.GetWorkloadResources(),
 			}.Build(),
 			pb.RecommenderStatus_builder{
 				Name:              new("sidecar-sizer"),
 				Type:              new("AddonResizer"),
-				Phase:             new("Scaling"),
 				Mode:              new("Active"),
-				IsActive:          new(true),
 				WorkloadResources: sidecarVote.GetWorkloadResources(),
 			}.Build(),
 		},
@@ -2150,10 +2141,6 @@ func TestGetRecommendation_Aggregation(t *testing.T) {
 	client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
 		Policy: pb.Policy_builder{
 			Id: id,
-			Activation: []*pb.RecommenderDefinition{
-				pb.RecommenderDefinition_builder{Name: new("act1"), Recommender: new("Threshold"), Type: new("Threshold"), Mode: new("Active")}.Build(),
-				pb.RecommenderDefinition_builder{Name: new("act2"), Recommender: new("Threshold"), Type: new("Threshold"), Mode: new("Active")}.Build(),
-			},
 			Scaling: []*pb.RecommenderDefinition{
 				pb.RecommenderDefinition_builder{Name: new("scale1"), Recommender: new("Linear"), Type: new("Linear"), Mode: new("Active")}.Build(),
 				pb.RecommenderDefinition_builder{Name: new("scale2"), Recommender: new("Linear"), Type: new("Linear"), Mode: new("Active")}.Build(),
@@ -2162,24 +2149,16 @@ func TestGetRecommendation_Aggregation(t *testing.T) {
 		}.Build(),
 	}.Build())
 
-	// Scenario: act1=true, act2=false -> Active (OR)
-	//           scale1=10, scale2=20 -> 20 (MAX)
-	//					 mem=256Mi, cpu=25m
+	// Scenario: scale1=10, scale2=20 -> 20 (MAX)
+	//           mem=256Mi, cpu=25m
 	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
-		Id: id, RecommenderName: new("act1"), Recommendation: pb.Recommendation_builder{IsActive: new(true)}.Build(),
+		Id: id, RecommenderName: new("scale1"), Recommendation: pb.Recommendation_builder{Replicas: new(int32(10))}.Build(),
 	}.Build())
 	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
-		Id: id, RecommenderName: new("act2"), Recommendation: pb.Recommendation_builder{IsActive: new(false)}.Build(),
-	}.Build())
-	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
-		Id: id, RecommenderName: new("scale1"), Recommendation: pb.Recommendation_builder{Replicas: new(int32(10)), IsActive: new(true)}.Build(),
-	}.Build())
-	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
-		Id: id, RecommenderName: new("scale2"), Recommendation: pb.Recommendation_builder{Replicas: new(int32(20)), IsActive: new(true)}.Build(),
+		Id: id, RecommenderName: new("scale2"), Recommendation: pb.Recommendation_builder{Replicas: new(int32(20))}.Build(),
 	}.Build())
 	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
 		Id: id, RecommenderName: new("vpa1"), Recommendation: pb.Recommendation_builder{
-			IsActive: new(true),
 			WorkloadResources: []*pb.ContainerResource{
 				pb.ContainerResource_builder{
 					Requests: map[string]string{
@@ -2210,11 +2189,9 @@ func TestGetRecommendation_Aggregation(t *testing.T) {
 			},
 		}.Build(),
 		Explanation: []*pb.RecommenderStatus{
-			pb.RecommenderStatus_builder{Name: new("scale1"), Type: new("Linear"), Phase: new("Scaling"), Mode: new("Active"), Replicas: new(int32(10)), IsActive: new(true)}.Build(),
-			pb.RecommenderStatus_builder{Name: new("scale2"), Type: new("Linear"), Phase: new("Scaling"), Mode: new("Active"), Replicas: new(int32(20)), IsActive: new(true)}.Build(),
-			pb.RecommenderStatus_builder{Name: new("act1"), Type: new("Threshold"), Phase: new("Activation"), Mode: new("Active"), IsActive: new(true)}.Build(),
-			pb.RecommenderStatus_builder{Name: new("act2"), Type: new("Threshold"), Phase: new("Activation"), Mode: new("Active"), IsActive: new(false)}.Build(),
-			pb.RecommenderStatus_builder{Name: new("vpa1"), Type: new("VPA"), Phase: new("Scaling"), Mode: new("Active"), IsActive: new(true), WorkloadResources: []*pb.ContainerResource{
+			pb.RecommenderStatus_builder{Name: new("scale1"), Type: new("Linear"), Mode: new("Active"), Replicas: new(int32(10))}.Build(),
+			pb.RecommenderStatus_builder{Name: new("scale2"), Type: new("Linear"), Mode: new("Active"), Replicas: new(int32(20))}.Build(),
+			pb.RecommenderStatus_builder{Name: new("vpa1"), Type: new("VPA"), Mode: new("Active"), WorkloadResources: []*pb.ContainerResource{
 				pb.ContainerResource_builder{
 					Requests: map[string]string{"cpu": "25m", "memory": "265Mi"},
 					Limits:   map[string]string{"cpu": "25m", "memory": "265Mi"},
@@ -2262,7 +2239,7 @@ func TestGetRecommendation_MetricStatuses(t *testing.T) {
 	// m2 has no data
 
 	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
-		Id: id, RecommenderName: new("r1"), Recommendation: pb.Recommendation_builder{Replicas: new(int32(5)), IsActive: new(true)}.Build(),
+		Id: id, RecommenderName: new("r1"), Recommendation: pb.Recommendation_builder{Replicas: new(int32(5))}.Build(),
 	}.Build())
 
 	memStore.CalculateAll()
@@ -2272,7 +2249,7 @@ func TestGetRecommendation_MetricStatuses(t *testing.T) {
 		Recommendation: pb.Recommendation_builder{
 			Replicas: new(int32(5)),
 		}.Build(),
-		Explanation: []*pb.RecommenderStatus{pb.RecommenderStatus_builder{Name: new("r1"), Type: new("Linear"), Phase: new("Scaling"), Mode: new("Active"), Replicas: new(int32(5)), IsActive: new(true)}.Build()},
+		Explanation: []*pb.RecommenderStatus{pb.RecommenderStatus_builder{Name: new("r1"), Type: new("Linear"), Mode: new("Active"), Replicas: new(int32(5))}.Build()},
 		MetricStatuses: []*pb.MetricStatus{
 			pb.MetricStatus_builder{Name: new("m1"), Value: new(float64(10)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build(),
 			pb.MetricStatus_builder{Name: new("m2"), Error: new("No data available"), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build(),

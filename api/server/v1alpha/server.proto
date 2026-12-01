@@ -150,10 +150,7 @@ message Policy {
   // Definitions of metrics to collect and aggregate.
   repeated MetricDefinition metrics = 6 [(google.api.field_behavior) = OPTIONAL];
   
-  // Rules for activating/deactivating the workload (Scale to Zero).
-  repeated RecommenderDefinition activation = 7 [(google.api.field_behavior) = OPTIONAL];
-  
-  // Rules for scaling the workload when active (Horizontal Scaling).
+  // Rules for scaling the workload.
   repeated RecommenderDefinition scaling = 8 [(google.api.field_behavior) = OPTIONAL];
   
   // The label selector used to identify pods (e.g. "app=my-app").
@@ -505,9 +502,6 @@ message Recommendation {
   // Recommendation for number of replicas.
   int32 replicas = 1 [(google.api.field_behavior) = OPTIONAL];
 
-  // If false, this recommender recommends scaling to zero (if Activation type).
-  bool is_active = 2 [(google.api.field_behavior) = OPTIONAL];
-
   // Human-readable reason or message.
   string message = 3 [(google.api.field_behavior) = OPTIONAL];
   
@@ -537,14 +531,10 @@ message RecommenderState {
 
 // RecommenderStatus represents the output (recommendation) of a recommender.
 message RecommenderStatus {
-  // If false, this recommender recommends scaling to zero (if Activation type).
-  bool is_active = 2;
   // Human-readable reason or message.
   string message = 3;
   // Timestamp of the last update.
   google.protobuf.Timestamp last_updated = 4;
-  // The phase of the recommender: "Scaling" or "Activation".
-  string phase = 5;
   // The mode of the recommender: "Active" or "DryRun".
   string mode = 6;
   // The name of the recommender.

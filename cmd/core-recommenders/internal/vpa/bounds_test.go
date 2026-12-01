@@ -109,8 +109,8 @@ func TestRecommendBounds(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &VPARecommender{}
 			got := r.Recommend(pb.RecommenderDefinition_builder{Params: tt.params}.Build(), boundsState, nil, 0, workload)
-			if !got.GetIsActive() {
-				t.Fatalf("Recommend() inactive: %s", got.GetMessage())
+			if len(got.GetWorkloadResources()) == 0 {
+				t.Fatalf("Recommend() returned no workload resources: %s", got.GetMessage())
 			}
 			if !strings.Contains(got.GetMessage(), tt.wantMsgContains) {
 				t.Errorf("Recommend() Message = %q, want it to contain %q", got.GetMessage(), tt.wantMsgContains)
@@ -133,7 +133,6 @@ func TestRecommendWorkload(t *testing.T) {
 		name            string
 		params          map[string]string
 		pods            []*pb.PodState
-		wantActive      bool
 		want            []*pb.ContainerResource
 		wantMsgContains string
 	}{
@@ -144,7 +143,6 @@ func TestRecommendWorkload(t *testing.T) {
 				podWith("pod-1", "cpu", "190m", "memory", "210Mi"), // < 10% change
 				podWith("pod-2", "cpu", "0.19", "memory", "210Mi"), // same cpu, other format
 			},
-			wantActive:      true,
 			want:            resources("190m", "210Mi"),
 			wantMsgContains: "keeping the current requests",
 		},
@@ -152,7 +150,6 @@ func TestRecommendWorkload(t *testing.T) {
 			name:            "pods below the lower bound move to the target",
 			params:          boundsParams(allBounds...),
 			pods:            []*pb.PodState{podWith("pod-1", "cpu", "100m", "memory", "200Mi"), podWith("pod-2", "cpu", "100m", "memory", "200Mi")},
-			wantActive:      true,
 			want:            target,
 			wantMsgContains: "resizing to the target: cpu request 100m is below the lower bound 150m",
 		},
@@ -160,7 +157,6 @@ func TestRecommendWorkload(t *testing.T) {
 			name:            "pods above the upper bound move to the target",
 			params:          boundsParams(allBounds...),
 			pods:            []*pb.PodState{podWith("pod-1", "cpu", "200m", "memory", "500Mi")},
-			wantActive:      true,
 			want:            target,
 			wantMsgContains: "memory request 500Mi is above the upper bound 400Mi",
 		},
@@ -171,7 +167,6 @@ func TestRecommendWorkload(t *testing.T) {
 				podWith("pod-1", "cpu", "190m", "memory", "210Mi"),
 				podWith("pod-2", "cpu", "195m", "memory", "210Mi"), // both within the bounds
 			},
-			wantActive:      true,
 			want:            target,
 			wantMsgContains: "resizing to the target: pods have different requests (2 pods)",
 		},
@@ -179,7 +174,6 @@ func TestRecommendWorkload(t *testing.T) {
 			name:            "within the bounds, a change of at least 10% on a single resource moves to the target",
 			params:          boundsParams(allBounds...),
 			pods:            []*pb.PodState{podWith("pod-1", "cpu", "178m", "memory", "200Mi")}, // 200/178: +12%
-			wantActive:      true,
 			want:            target,
 			wantMsgContains: "changes by at least 10%",
 		},
@@ -187,7 +181,6 @@ func TestRecommendWorkload(t *testing.T) {
 			name:            "within the bounds, changes below 10% are not summed",
 			params:          boundsParams(allBounds...),
 			pods:            []*pb.PodState{podWith("pod-1", "cpu", "185m", "memory", "185Mi")}, // +8% each
-			wantActive:      true,
 			want:            resources("185m", "185Mi"),
 			wantMsgContains: "keeping the current requests",
 		},
@@ -195,15 +188,13 @@ func TestRecommendWorkload(t *testing.T) {
 			name:            "a resource without bounds moves to the target on any difference",
 			params:          boundsParams("cpu-lower-bound-metric", "cpu_p50", "cpu-upper-bound-metric", "cpu_p99"),
 			pods:            []*pb.PodState{podWith("pod-1", "cpu", "200m", "memory", "199Mi")},
-			wantActive:      true,
 			want:            target,
 			wantMsgContains: "memory request 199Mi differs from the target 200Mi",
 		},
 		{
-			name:       "a missing request moves to the target",
-			params:     boundsParams(allBounds...),
-			pods:       []*pb.PodState{podWith("pod-1", "cpu", "200m")},
-			wantActive: true,
+			name:   "a missing request moves to the target",
+			params: boundsParams(allBounds...),
+			pods:   []*pb.PodState{podWith("pod-1", "cpu", "200m")},
 			// Without a memory request, there's no ratio for the memory limit.
 			want: []*pb.ContainerResource{pb.ContainerResource_builder{
 				ContainerName: new("app"),
@@ -219,20 +210,17 @@ func TestRecommendWorkload(t *testing.T) {
 				pb.PodState_builder{Name: new("other"), Containers: []*pb.ContainerState{pb.ContainerState_builder{Name: new("sidecar"), Requests: map[string]string{"cpu": "1m"}}.Build()}}.Build(),
 				podWith("pod-1", "cpu", "190m", "memory", "210Mi"),
 			},
-			wantActive: true,
-			want:       resources("190m", "210Mi"),
+			want: resources("190m", "210Mi"),
 		},
 		{
 			name:            "no pod has the container",
 			params:          boundsParams(allBounds...),
 			pods:            []*pb.PodState{pb.PodState_builder{Name: new("other"), Containers: []*pb.ContainerState{pb.ContainerState_builder{Name: new("sidecar")}.Build()}}.Build()},
-			wantActive:      false,
 			wantMsgContains: `no pod of the workload has the container "app"`,
 		},
 		{
 			name:            "no pods reported yet",
 			params:          boundsParams(allBounds...),
-			wantActive:      false,
 			wantMsgContains: "cpu: target 200m [150m, 400m]; memory: target 200Mi [150Mi, 400Mi]; no pods reported for the workload yet",
 		},
 	}
@@ -241,9 +229,6 @@ func TestRecommendWorkload(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &VPARecommender{}
 			got := r.Recommend(pb.RecommenderDefinition_builder{Params: tt.params}.Build(), boundsState, nil, 0, pb.Workload_builder{Pods: tt.pods}.Build())
-			if got.GetIsActive() != tt.wantActive {
-				t.Fatalf("Recommend() IsActive = %v, want %v (message %q)", got.GetIsActive(), tt.wantActive, got.GetMessage())
-			}
 			if len(got.GetPodContainerResources()) != 0 {
 				t.Errorf("Recommend() PodContainerResources = %v, want none", got.GetPodContainerResources())
 			}
@@ -342,8 +327,8 @@ func TestRecommendLimits(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &VPARecommender{}
 			got := r.Recommend(pb.RecommenderDefinition_builder{Params: tt.params}.Build(), boundsState, nil, 0, pb.Workload_builder{Pods: tt.pods}.Build())
-			if !got.GetIsActive() {
-				t.Fatalf("Recommend() inactive: %s", got.GetMessage())
+			if len(got.GetWorkloadResources()) == 0 {
+				t.Fatalf("Recommend() returned no workload resources: %s", got.GetMessage())
 			}
 			want := []*pb.ContainerResource{pb.ContainerResource_builder{ContainerName: new("app"), Requests: tt.wantReqs, Limits: tt.wantLimits}.Build()}
 			if diff := cmp.Diff(want, got.GetWorkloadResources(), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {

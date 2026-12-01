@@ -179,11 +179,8 @@ func (c *storeClient) GetPolicy(_ context.Context, req *pb.GetPolicyRequest, _ .
 
 func (c *storeClient) UpdatePolicy(_ context.Context, req *pb.UpdatePolicyRequest, _ ...grpc.CallOption) (*pb.Policy, error) {
 	p := proto.Clone(req.GetPolicy()).(*pb.Policy)
-	names := make(map[string]bool, len(p.GetScaling())+len(p.GetActivation()))
+	names := make(map[string]bool, len(p.GetScaling()))
 	for _, r := range p.GetScaling() {
-		names[r.GetName()] = true
-	}
-	for _, r := range p.GetActivation() {
 		names[r.GetName()] = true
 	}
 	for rName := range p.GetRecommenderMetrics() {

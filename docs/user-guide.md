@@ -42,10 +42,10 @@ field with values such as "Avg" to compute the average across all the pods.
 
 Recommenders read metrics and provide scaling recommendations. For example, they
 can read pods CPU usage, compare it to a target value, and propose a new replica
-count. They are defined via the `scaling` and `activation` fields of the
-`ScalingPolicy`, each containing configuration parameters via a string-to-string
-map. Recommenders can run in `DryRun` mode, in which case their recommendations
-are computed and displayed, but otherwise ignored.
+count. They are defined via the `scaling` field of the `ScalingPolicy`, each
+containing configuration parameters via a string-to-string map. Recommenders can
+run in `DryRun` mode, in which case their recommendations are computed and
+displayed, but otherwise ignored.
 
 Similarly to metric providers, new recommenders can be added to xAS as pluggable
 components. Out of the box, xAS provides two recommenders:
@@ -55,14 +55,8 @@ components. Out of the box, xAS provides two recommenders:
     based on the ratio between the measured vs target metric value.
 -   *Cron*: Proposes a fixed replica count based on cron-like expressions.
 
-Recommenders come in two flavors: *scaling* and *activation*:
-
--   *Scaling*: This is the most common one, providing a recommended number of
-    replicas. If multiple scaling recommenders are defined, their
-    recommendations are aggregated using the *maximum* of all recommendations.
--   *Activation*: The second one provides recommendations on whether the number
-    of replicas should be set to 0, i.e. whether the application can be shut
-    down.
+If multiple recommenders are defined, their recommendations are aggregated using
+the *maximum* of all recommendations.
 
 ## Monitoring Metric Providers and Recommenders
 

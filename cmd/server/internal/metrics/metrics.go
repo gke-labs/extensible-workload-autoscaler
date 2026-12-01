@@ -28,17 +28,6 @@ var (
 			"workload_group", "workload_version", "workload_kind", "workload_name",
 		},
 	)
-
-	WorkloadActive = promauto.NewGaugeVec(
-		prometheus.GaugeOpts{
-			Name: "xas_workload_active",
-			Help: "Whether the workload is considered Active (1) or Idle (0) based on Activation triggers",
-		},
-		[]string{
-			"policy_cluster", "policy_namespace", "policy_name",
-			"workload_group", "workload_version", "workload_kind", "workload_name",
-		},
-	)
 )
 
 func RecordControlMetric(cluster, ns, pol, group, version, kind, wlName, controlMetric string, val float64) {
@@ -47,12 +36,4 @@ func RecordControlMetric(cluster, ns, pol, group, version, kind, wlName, control
 
 func RecordRecommendation(cluster, ns, pol, group, version, kind, wlName string, replicas int32) {
 	ReplicasRecommended.WithLabelValues(cluster, ns, pol, group, version, kind, wlName).Set(float64(replicas))
-}
-
-func RecordActive(cluster, ns, pol, group, version, kind, wlName string, active bool) {
-	val := 0.0
-	if active {
-		val = 1.0
-	}
-	WorkloadActive.WithLabelValues(cluster, ns, pol, group, version, kind, wlName).Set(val)
 }

@@ -231,21 +231,18 @@ func (r *VPARecommender) Recommend(def *pb.RecommenderDefinition, state, ownedMe
 	// If parsing fails, return a Recommendation with the error message in the Message field.
 	if err != nil {
 		return pb.Recommendation_builder{
-			IsActive: new(false),
-			Message:  new(fmt.Sprintf("Unable to parse recommender configuration: %v", err)),
+			Message: new(fmt.Sprintf("Unable to parse recommender configuration: %v", err)),
 		}.Build()
 	}
 
 	if state == nil && ownedMetrics == nil {
 		return pb.Recommendation_builder{
-			IsActive: new(false),
-			Message:  new("ControlMetrics is missing"),
+			Message: new("ControlMetrics is missing"),
 		}.Build()
 	}
 	if len(state.GetPodContainerMetrics()) == 0 && len(ownedMetrics.GetPodContainerMetrics()) == 0 {
 		return pb.Recommendation_builder{
-			IsActive: new(false),
-			Message:  new("PodMetrics is empty (ensure metrics are configured with scope: PodContainer)"),
+			Message: new("PodMetrics is empty (ensure metrics are configured with scope: PodContainer)"),
 		}.Build()
 	}
 
@@ -311,16 +308,14 @@ func (r *VPARecommender) Recommend(def *pb.RecommenderDefinition, state, ownedMe
 		warnings = append(warnings, "Unable to create recommendation as no value memory or cpu values were found")
 
 		return pb.Recommendation_builder{
-			IsActive: new(false),
-			Message:  new(fmt.Sprintf("No Recommendations generated: %s", strings.Join(warnings, "; "))),
+			Message: new(fmt.Sprintf("No Recommendations generated: %s", strings.Join(warnings, "; "))),
 		}.Build()
 	}
 
 	// Without the pods' current requests, every pod would be resized.
 	if len(workload.GetPods()) == 0 {
 		return pb.Recommendation_builder{
-			IsActive: new(false),
-			Message:  new(fmt.Sprintf("%s; no pods reported for the workload yet", strings.Join(summary, "; "))),
+			Message: new(fmt.Sprintf("%s; no pods reported for the workload yet", strings.Join(summary, "; "))),
 		}.Build()
 	}
 	var containers []*pb.ContainerState
@@ -334,8 +329,7 @@ func (r *VPARecommender) Recommend(def *pb.RecommenderDefinition, state, ownedMe
 	}
 	if len(current) == 0 {
 		return pb.Recommendation_builder{
-			IsActive: new(false),
-			Message:  new(fmt.Sprintf("%s; no pod of the workload has the container %q", strings.Join(summary, "; "), cfg.containerName)),
+			Message: new(fmt.Sprintf("%s; no pod of the workload has the container %q", strings.Join(summary, "; "), cfg.containerName)),
 		}.Build()
 	}
 
@@ -368,7 +362,6 @@ func (r *VPARecommender) Recommend(def *pb.RecommenderDefinition, state, ownedMe
 		msg += fmt.Sprintf("; warnings: %s", strings.Join(warnings, "; "))
 	}
 	return pb.Recommendation_builder{
-		IsActive: new(true),
 		WorkloadResources: []*pb.ContainerResource{pb.ContainerResource_builder{
 			ContainerName: new(cfg.containerName),
 			Requests:      requests,

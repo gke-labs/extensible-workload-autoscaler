@@ -41,10 +41,6 @@ type ScalingPolicySpec struct {
 	// Optional.
 	Metrics []MetricDefinition `json:"metrics,omitempty"`
 
-	// Activation defines the list of recommenders that determine if the workload should be Active (>=MinReplicas) or Idle (0).
-	// Logic: Active = Recommender1.Active || Recommender2.Active ...
-	Activation []RecommenderDefinition `json:"activation,omitempty"`
-
 	// Scaling defines the list of recommenders that determine the desired replica count.
 	// Logic: Desired = Max(Recommender1.Replicas, Recommender2.Replicas ...)
 	Scaling []RecommenderDefinition `json:"scaling,omitempty"`
@@ -276,9 +272,7 @@ type MetricStatus struct {
 type RecommendationStatus struct {
 	RecommenderName   string                      `json:"recommenderName"`
 	Type              string                      `json:"type"`
-	Phase             string                      `json:"phase"` // "Activation" or "Scaling"
 	Mode              string                      `json:"mode,omitempty"`
-	Active            bool                        `json:"active"`
 	Replicas          *int32                      `json:"replicas,omitempty"`
 	Reason            string                      `json:"reason,omitempty"`
 	Error             string                      `json:"error,omitempty"`
@@ -357,7 +351,7 @@ type RecommenderClassList struct {
 }
 
 type RecommenderClassSpec struct {
-	// Type defines the algorithm (e.g. "Linear", "Cron", "Threshold").
+	// Type defines the algorithm (e.g. "Linear", "Cron", "VPA").
 	Type string `json:"type"`
 
 	// Config is a map of default configuration passed to the recommender.

@@ -286,11 +286,6 @@ func (c *Controller) validateReferences(p *xasv1.ScalingPolicy) error {
 			return fmt.Errorf("metric provider class '%s' not found", m.Provider)
 		}
 	}
-	for _, r := range p.Spec.Activation {
-		if _, err := c.recommenderLister.Get(r.Recommender); err != nil {
-			return fmt.Errorf("recommender class '%s' not found in activation", r.Recommender)
-		}
-	}
 	for _, r := range p.Spec.Scaling {
 		if _, err := c.recommenderLister.Get(r.Recommender); err != nil {
 			return fmt.Errorf("recommender class '%s' not found in scaling", r.Recommender)
@@ -510,9 +505,7 @@ func (c *Controller) updateStatus(policy *xasv1.ScalingPolicy, scale *autoscalin
 		policyCopy.Status.Recommendations[i] = xasv1.RecommendationStatus{
 			RecommenderName:   d.GetName(),
 			Type:              d.GetType(),
-			Phase:             d.GetPhase(),
 			Mode:              d.GetMode(),
-			Active:            d.GetIsActive(),
 			Reason:            d.GetMessage(),
 			Replicas:          proto.ValueOrNil(d.HasReplicas(), d.GetReplicas),
 			WorkloadResources: wrr,
@@ -620,21 +613,6 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 		metrics = append(metrics, pm)
 	}
 
-	var activation []*pb.RecommenderDefinition
-	for _, r := range p.Spec.Activation {
-		recType := ""
-		if class, err := c.recommenderLister.Get(r.Recommender); err == nil {
-			recType = class.Spec.Type
-		}
-		activation = append(activation, pb.RecommenderDefinition_builder{
-			Recommender: new(r.Recommender),
-			Name:        new(r.Name),
-			Mode:        new(r.Mode),
-			Params:      r.Params,
-			Type:        new(recType),
-		}.Build())
-	}
-
 	var scaling []*pb.RecommenderDefinition
 	for _, r := range p.Spec.Scaling {
 		recType := ""
@@ -673,7 +651,6 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 		MinReplicas: new(int32(1)),
 		MaxReplicas: new(p.Spec.MaxReplicas),
 		Metrics:     metrics,
-		Activation:  activation,
 		Scaling:     scaling,
 		Selector:    new(selector),
 	}.Build()

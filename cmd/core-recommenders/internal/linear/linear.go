@@ -35,7 +35,6 @@ func (r *LinearRecommender) Recommend(def *pb.RecommenderDefinition, state, _ *p
 
 	return pb.Recommendation_builder{
 		Replicas: &desired,
-		IsActive: new(true),
 	}.Build()
 }
 
