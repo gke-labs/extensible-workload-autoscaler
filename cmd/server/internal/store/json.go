@@ -2,7 +2,6 @@ package store
 
 import (
 	"encoding/json"
-	"time"
 
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -59,7 +58,6 @@ func (ps PolicyState) MarshalJSON() ([]byte, error) {
 		Metrics                  *MetricStore
 		ArbitratedRecommendation protoJSON
 		Explanation              []protoJSON
-		LastActive               time.Time
 		RecommenderStatuses      map[string]protoJSON
 		ControlMetrics           protoJSON
 	}{
@@ -68,7 +66,6 @@ func (ps PolicyState) MarshalJSON() ([]byte, error) {
 		Metrics:                  ps.Metrics,
 		ArbitratedRecommendation: protoJSON{ps.ArbitratedRecommendation},
 		Explanation:              protoJSONSlice(ps.Explanation),
-		LastActive:               ps.LastActive.UTC(),
 		RecommenderStatuses:      protoJSONMap(ps.RecommenderStatuses),
 		ControlMetrics:           protoJSON{ps.ControlMetrics},
 	})

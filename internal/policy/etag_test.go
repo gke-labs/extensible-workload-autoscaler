@@ -24,8 +24,7 @@ func etagTestPolicy() *pb.Policy {
 			Name:   new("rps"),
 			Params: map[string]string{"a": "1", "b": "2", "c": "3", "d": "4"},
 		}.Build()},
-		Scaling:    []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("linear")}.Build()},
-		Activation: []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("cron")}.Build()},
+		Scaling: []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("linear")}.Build()},
 		RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 			"vpa":  pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu")}.Build(), pb.MetricDefinition_builder{Name: new("memory")}.Build()}}.Build(),
 			"hpa":  pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("qps")}.Build()}}.Build(),
@@ -90,7 +89,6 @@ func TestCreateEtag_AnyFieldChangeChangesEtag(t *testing.T) {
 		{"metrics", func(p *pb.Policy) { p.GetMetrics()[0].SetName("latency") }},
 		{"metric params", func(p *pb.Policy) { p.GetMetrics()[0].GetParams()["a"] = "9" }},
 		{"scaling", func(p *pb.Policy) { p.GetScaling()[0].SetName("vpa") }},
-		{"activation", func(p *pb.Policy) { p.SetActivation(nil) }},
 		{"recommender_metrics entry", func(p *pb.Policy) { delete(p.GetRecommenderMetrics(), "hpa") }},
 		{"recommender_metrics value", func(p *pb.Policy) {
 			p.GetRecommenderMetrics()["vpa"].GetDefinitions()[0].SetName("gpu")
@@ -140,7 +138,7 @@ func TestCreateEtag_IgnoresExistingEtag(t *testing.T) {
 // TestCreateEtag_CoversAllPolicyFields fails when a field is added to or
 // removed from Policy, so that the field list in CreateEtag is kept complete.
 func TestCreateEtag_CoversAllPolicyFields(t *testing.T) {
-	const nrPolicyFields = 10
+	const nrPolicyFields = 9
 	lenFields := (&pb.Policy{}).ProtoReflect().Descriptor().Fields().Len()
 	if lenFields != nrPolicyFields {
 		t.Errorf("policy wants %d fields, but found %d. A field was added or removed: update CreateEtag(), or the change won't be part of the ETag hash. Then add a case to TestCreateEtag_AnyFieldChangeChangesEtag and update nrPolicyFields.", nrPolicyFields, lenFields)

@@ -30,7 +30,6 @@ func TestLinearRecommend(t *testing.T) {
 			// Desired = 2 * (0.8 / 0.5) = 2 * 1.6 = 3.2 -> ceil(3.2) = 4
 			want: pb.Recommendation_builder{
 				Replicas: new(int32(4)),
-				IsActive: new(true),
 			}.Build(),
 		},
 		{
@@ -45,7 +44,6 @@ func TestLinearRecommend(t *testing.T) {
 			// Desired = 4 * (0.2 / 0.5) = 4 * 0.4 = 1.6 -> ceil(1.6) = 2
 			want: pb.Recommendation_builder{
 				Replicas: new(int32(2)),
-				IsActive: new(true),
 			}.Build(),
 		},
 		{

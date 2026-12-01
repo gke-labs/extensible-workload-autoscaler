@@ -183,7 +183,6 @@ const pageTemplate = `
             font-size: 0.75rem;
             font-weight: 600;
         }
-        .tag-active { background: #dcfce7; color: #166534; }
         .tag-inactive { background: #f1f5f9; color: var(--muted); }
         .tag-ready { background: #dcfce7; color: #166534; }
         .tag-not-ready { background: #fee2e2; color: #991b1b; }
@@ -549,16 +548,12 @@ const pageTemplate = `
             // Build lookup for config
             const recConfig = {};
             if (ps.Policy.scaling) ps.Policy.scaling.forEach(r => recConfig[r.name] = r.params);
-            if (ps.Policy.activation) ps.Policy.activation.forEach(r => recConfig[r.name] = r.params);
 
             if (ps.RecommenderStatuses) {
                 // Sort recommendations by name for stability
                 const sortedRecommendations = Object.values(ps.RecommenderStatuses).sort((a, b) => a.name.localeCompare(b.name));
                 
                 for (const d of sortedRecommendations) {
-                     const activeClass = d.is_active ? 'tag-active' : 'tag-inactive';
-                     const activeText = d.is_active ? 'Active' : 'Inactive';
-                     
                      let paramsStr = '';
                      const params = recConfig[d.name];
                      if (params) {
@@ -605,13 +600,12 @@ const pageTemplate = `
                             '<td class="text-muted-small">' + d.type + '</td>' +
                             '<td class="text-muted-small">' + paramsStr + '</td>' +
                             '<td>' + recommendationHtml + '</td>' +
-                            '<td><span class="tag ' + activeClass + '">' + activeText + '</span></td>' +
                             '<td class="text-muted-small">' + (d.message || '') + '</td>' +
                         '</tr>';
                 }
             }
              if (!rows) {
-                rows = '<tr><td colspan="6" style="text-align: center; color: var(--muted);">No recommendations yet.</td></tr>';
+                rows = '<tr><td colspan="5" style="text-align: center; color: var(--muted);">No recommendations yet.</td></tr>';
             }
 
             return '<div class="section">' +
@@ -623,7 +617,6 @@ const pageTemplate = `
                                 '<th>Type</th>' +
                                 '<th>Params</th>' +
                                 '<th>Recommendation</th>' +
-                                '<th>Status</th>' +
                                 '<th>Message</th>' +
                             '</tr>' +
                         '</thead>' +

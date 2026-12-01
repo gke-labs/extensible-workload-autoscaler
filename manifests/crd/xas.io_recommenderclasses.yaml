@@ -46,7 +46,7 @@ spec:
                   recommender.
                 type: object
               type:
-                description: Type defines the algorithm (e.g. "Linear", "Cron", "Threshold").
+                description: Type defines the algorithm (e.g. "Linear", "Cron", "VPA").
                 type: string
             required:
             - type

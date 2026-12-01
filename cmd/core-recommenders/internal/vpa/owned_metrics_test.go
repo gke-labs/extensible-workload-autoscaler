@@ -298,8 +298,8 @@ func TestRecommendOwnedMetrics(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &VPARecommender{}
 			got := r.Recommend(pb.RecommenderDefinition_builder{Params: tt.params}.Build(), tt.state, tt.owned, 0, workload)
-			if !got.GetIsActive() {
-				t.Fatalf("Recommend() inactive: %s", got.GetMessage())
+			if len(got.GetWorkloadResources()) == 0 {
+				t.Fatalf("Recommend() returned no workload resources: %s", got.GetMessage())
 			}
 			if !strings.Contains(got.GetMessage(), tt.wantSummary) || strings.Contains(got.GetMessage(), "warnings") {
 				t.Errorf("Recommend() Message = %q, want it to contain %q and no warnings", got.GetMessage(), tt.wantSummary)
@@ -314,8 +314,8 @@ func TestRecommendOwnedMetrics(t *testing.T) {
 func TestRecommendNoOwnedData(t *testing.T) {
 	r := &VPARecommender{}
 	got := r.Recommend(pb.RecommenderDefinition_builder{Params: map[string]string{"container": "app"}}.Build(), &pb.ControlMetrics{}, &pb.ControlMetrics{}, 0, nil)
-	if got.GetIsActive() {
-		t.Fatalf("Recommend() active, want inactive without data")
+	if len(got.GetWorkloadResources()) != 0 {
+		t.Fatalf("Recommend() returned workload resources %v, want none without data", got.GetWorkloadResources())
 	}
 	if !strings.Contains(got.GetMessage(), "PodMetrics is empty") {
 		t.Errorf("Recommend() Message = %q, want it to contain %q", got.GetMessage(), "PodMetrics is empty")

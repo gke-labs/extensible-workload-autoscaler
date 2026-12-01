@@ -167,7 +167,7 @@ func TestServerEndToEndGRPC(t *testing.T) {
 	// 6. Simulate Recommender
 	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("cpu"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(4)), IsActive: new(true)}.Build(),
+		Recommendation: pb.Recommendation_builder{Replicas: new(int32(4))}.Build(),
 	}.Build())
 
 	// 7. Calc Recommendation
@@ -180,14 +180,14 @@ func TestServerEndToEndGRPC(t *testing.T) {
 			Replicas: new(int32(4)),
 		}.Build(),
 		Explanation: []*pb.RecommenderStatus{
-			pb.RecommenderStatus_builder{Replicas: new(int32(4)), IsActive: new(true), Phase: new("Scaling"), Mode: new("Active"), Name: new("cpu"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1010, 0))}.Build(), // cpu
+			pb.RecommenderStatus_builder{Replicas: new(int32(4)), Mode: new("Active"), Name: new("cpu"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1010, 0))}.Build(), // cpu
 		},
 		MetricStatuses: resp.GetMetricStatuses(),
 	}.Build()
 	// Sort slices for deterministic comparison
 	opts := []cmp.Option{
 		protocmp.Transform(), protocmp.IgnoreDefaultScalars(),
-		protocmp.SortRepeated(func(a, b *pb.RecommenderStatus) bool { return a.GetPhase() < b.GetPhase() }), // Simple sort if needed
+		protocmp.SortRepeated(func(a, b *pb.RecommenderStatus) bool { return a.GetName() < b.GetName() }), // Simple sort if needed
 	}
 	if diff := cmp.Diff(wantResp, resp, opts...); diff != "" {
 		t.Errorf("Recommendation mismatch (-want +got):\n%s", diff)
@@ -294,7 +294,7 @@ func TestDistributedCollectionGRPC(t *testing.T) {
 
 	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("cpu"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(16)), IsActive: new(true)}.Build(),
+		Recommendation: pb.Recommendation_builder{Replicas: new(int32(16))}.Build(),
 	}.Build())
 
 	memStore.CalculateAll()
@@ -304,7 +304,7 @@ func TestDistributedCollectionGRPC(t *testing.T) {
 		Recommendation: pb.Recommendation_builder{
 			Replicas: new(int32(16)),
 		}.Build(),
-		Explanation:    []*pb.RecommenderStatus{pb.RecommenderStatus_builder{Replicas: new(int32(16)), IsActive: new(true), Phase: new("Scaling"), Name: new("cpu"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1012, 0))}.Build()},
+		Explanation:    []*pb.RecommenderStatus{pb.RecommenderStatus_builder{Replicas: new(int32(16)), Name: new("cpu"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1012, 0))}.Build()},
 		MetricStatuses: resp.GetMetricStatuses(),
 	}.Build()
 	if diff := cmp.Diff(wantResp, resp, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
@@ -370,7 +370,7 @@ func TestExternalMetricGRPC(t *testing.T) {
 
 	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("queue_target"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(100)), IsActive: new(true)}.Build(),
+		Recommendation: pb.Recommendation_builder{Replicas: new(int32(100))}.Build(),
 	}.Build())
 
 	memStore.CalculateAll()
@@ -380,7 +380,7 @@ func TestExternalMetricGRPC(t *testing.T) {
 		Recommendation: pb.Recommendation_builder{
 			Replicas: new(int32(100)),
 		}.Build(),
-		Explanation:    []*pb.RecommenderStatus{pb.RecommenderStatus_builder{Replicas: new(int32(100)), IsActive: new(true), Phase: new("Scaling"), Name: new("queue_target"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1000, 0))}.Build()},
+		Explanation:    []*pb.RecommenderStatus{pb.RecommenderStatus_builder{Replicas: new(int32(100)), Name: new("queue_target"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1000, 0))}.Build()},
 		MetricStatuses: resp.GetMetricStatuses(),
 	}.Build()
 	if diff := cmp.Diff(wantResp, resp, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
@@ -446,7 +446,7 @@ func TestPerPodExternalMetricGRPC(t *testing.T) {
 
 	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("latency_target"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(2)), IsActive: new(true)}.Build(),
+		Recommendation: pb.Recommendation_builder{Replicas: new(int32(2))}.Build(),
 	}.Build())
 
 	memStore.CalculateAll()
@@ -456,155 +456,11 @@ func TestPerPodExternalMetricGRPC(t *testing.T) {
 		Recommendation: pb.Recommendation_builder{
 			Replicas: new(int32(2)),
 		}.Build(),
-		Explanation:    []*pb.RecommenderStatus{pb.RecommenderStatus_builder{Replicas: new(int32(2)), IsActive: new(true), Phase: new("Scaling"), Name: new("latency_target"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1000, 0))}.Build()},
+		Explanation:    []*pb.RecommenderStatus{pb.RecommenderStatus_builder{Replicas: new(int32(2)), Name: new("latency_target"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1000, 0))}.Build()},
 		MetricStatuses: resp.GetMetricStatuses(),
 	}.Build()
 	if diff := cmp.Diff(wantResp, resp, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
 		t.Errorf("Recommendation mismatch (-want +got):\n%s", diff)
-	}
-}
-
-// TestScaleToZeroGRPC validates the Scale-to-Zero (Activation) feature.
-// Scenario: A workload should scale to zero when a queue is empty and wake up when it's not.
-// Steps:
-// 1. Create a Policy with an Activation recommender (Threshold > 0) and a Scaling recommender.
-// 2. Wake Up: Ingest queue=50. Verify Activation phase is Active, Target Replicas = 5.
-// 3. Cooldown: Ingest queue=0. Verify Activation is Inactive, but Target Replicas = 1 (MinReplicas) because the cooldown window hasn't passed.
-// 4. Scale Down: Wait for window to pass. Ingest queue=0. Verify Target Replicas = 0.
-func TestScaleToZeroGRPC(t *testing.T) {
-	start := time.Unix(1000, 0)
-	clk := &clock.FakeClock{CurrentTime: start}
-	memStore, client, cleanup := setupGRPCServer(t, clk)
-	defer cleanup()
-	ctx := context.Background()
-
-	policyName := "zero-policy"
-	ns := "default"
-	window := "5"
-
-	client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
-		Policy: pb.Policy_builder{
-			Id:          pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(),
-			Workload:    pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("zero-app"), Namespace: new(ns)}.Build(),
-			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("queue"), Provider: new("sqs"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
-			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("target"), Type: new("Linear"), Params: map[string]string{"metric": "queue", "target": "10.0"}}.Build()},
-			Activation:  []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Threshold"), Name: new("act_queue"), Type: new("Threshold"), Params: map[string]string{"metric": "queue", "threshold": "0", "window": window}}.Build()},
-			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
-		}.Build(),
-	}.Build())
-
-	client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{
-		Id:       pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(),
-		Workload: pb.Workload_builder{Pods: []*pb.PodState{}}.Build(),
-	}.Build())
-
-	// 1. Wake Up
-	ts := clk.Now().Unix()
-	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-		ClusterName:   new("default"),
-		Timestamp:     timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new(ns), Name: new(policyName), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new(""), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("queue"), Gauge: new(float64(50)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build()}}.Build()},
-	}.Build())
-
-	memStore.CalculateAll()
-	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
-		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("act_queue"),
-		Recommendation: pb.Recommendation_builder{IsActive: new(true)}.Build(),
-	}.Build())
-	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
-		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("target"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(5)), IsActive: new(true)}.Build(),
-	}.Build())
-
-	memStore.CalculateAll()
-	resp, _ := client.GetArbitratedRecommendation(ctx, pb.GetArbitratedRecommendationRequest_builder{Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build()}.Build())
-
-	wantWakeUp := pb.ArbitratedRecommendation_builder{
-		Recommendation: pb.Recommendation_builder{
-			Replicas: new(int32(5)),
-		}.Build(),
-		Explanation: []*pb.RecommenderStatus{
-			pb.RecommenderStatus_builder{Replicas: new(int32(5)), IsActive: new(true), Phase: new("Scaling"), Name: new("target"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1000, 0))}.Build(),
-			pb.RecommenderStatus_builder{IsActive: new(true), Phase: new("Activation"), Name: new("act_queue"), Type: new("Threshold"), LastUpdated: timestamppb.New(time.Unix(1000, 0))}.Build(),
-		},
-		MetricStatuses: resp.GetMetricStatuses(),
-	}.Build()
-	opts := []cmp.Option{
-		protocmp.Transform(), protocmp.IgnoreDefaultScalars(),
-		protocmp.SortRepeated(func(a, b *pb.RecommenderStatus) bool { return a.GetPhase() < b.GetPhase() }),
-	}
-	if diff := cmp.Diff(wantWakeUp, resp, opts...); diff != "" {
-		t.Errorf("WakeUp mismatch (-want +got):\n%s", diff)
-	}
-
-	// 2. Cooldown
-	clk.Advance(3 * time.Second)
-	ts = clk.Now().Unix()
-	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-		ClusterName:   new("default"),
-		Timestamp:     timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new(ns), Name: new(policyName), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new(""), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("queue"), Gauge: new(float64(0)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build()}}.Build()},
-	}.Build())
-
-	memStore.CalculateAll()
-	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
-		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("act_queue"),
-		Recommendation: pb.Recommendation_builder{IsActive: new(false)}.Build(),
-	}.Build())
-	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
-		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("target"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(0)), IsActive: new(true)}.Build(),
-	}.Build())
-
-	memStore.CalculateAll()
-	resp, _ = client.GetArbitratedRecommendation(ctx, pb.GetArbitratedRecommendationRequest_builder{Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build()}.Build())
-
-	wantCooldown := pb.ArbitratedRecommendation_builder{
-		Recommendation: pb.Recommendation_builder{
-			Replicas: new(int32(1)), // MinReplicas (Server kept active due to window)
-		}.Build(),
-		Explanation: []*pb.RecommenderStatus{
-			pb.RecommenderStatus_builder{Replicas: new(int32(0)), IsActive: new(true), Phase: new("Scaling"), Name: new("target"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1003, 0))}.Build(),
-			pb.RecommenderStatus_builder{IsActive: new(false), Phase: new("Activation"), Name: new("act_queue"), Type: new("Threshold"), LastUpdated: timestamppb.New(time.Unix(1003, 0))}.Build(),
-		},
-		MetricStatuses: resp.GetMetricStatuses(),
-	}.Build()
-	if diff := cmp.Diff(wantCooldown, resp, opts...); diff != "" {
-		t.Errorf("Cooldown mismatch (-want +got):\n%s", diff)
-	}
-
-	// 3. Scale Down
-	clk.Advance(6 * time.Second)
-	ts = clk.Now().Unix()
-	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-		ClusterName:   new("default"),
-		Timestamp:     timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new(ns), Name: new(policyName), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new(""), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("queue"), Gauge: new(float64(0)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build()}}.Build()},
-	}.Build())
-	memStore.CalculateAll()
-	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
-		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("act_queue"),
-		Recommendation: pb.Recommendation_builder{IsActive: new(false)}.Build(),
-	}.Build())
-	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
-		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("target"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(0)), IsActive: new(true)}.Build(),
-	}.Build())
-
-	memStore.CalculateAll()
-	resp, _ = client.GetArbitratedRecommendation(ctx, pb.GetArbitratedRecommendationRequest_builder{Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build()}.Build())
-
-	wantScaleDown := pb.ArbitratedRecommendation_builder{
-		Recommendation: pb.Recommendation_builder{
-			Replicas: new(int32(0)),
-		}.Build(),
-		Explanation: []*pb.RecommenderStatus{
-			pb.RecommenderStatus_builder{IsActive: new(false), Phase: new("Activation"), Name: new("act_queue"), Type: new("Threshold"), LastUpdated: timestamppb.New(time.Unix(1009, 0))}.Build(),
-		},
-		MetricStatuses: resp.GetMetricStatuses(),
-	}.Build()
-	if diff := cmp.Diff(wantScaleDown, resp, opts...); diff != "" {
-		t.Errorf("ScaleDown mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -652,11 +508,11 @@ func TestDryRunGRPC(t *testing.T) {
 
 	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("active_obj"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(10)), IsActive: new(true)}.Build(),
+		Recommendation: pb.Recommendation_builder{Replicas: new(int32(10))}.Build(),
 	}.Build())
 	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("dry_obj"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(100)), IsActive: new(true)}.Build(),
+		Recommendation: pb.Recommendation_builder{Replicas: new(int32(100))}.Build(),
 	}.Build())
 
 	memStore.CalculateAll()
@@ -667,8 +523,8 @@ func TestDryRunGRPC(t *testing.T) {
 			Replicas: new(int32(10)),
 		}.Build(),
 		Explanation: []*pb.RecommenderStatus{
-			pb.RecommenderStatus_builder{Replicas: new(int32(10)), IsActive: new(true), Phase: new("Scaling"), Mode: new("Active"), Name: new("active_obj"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1000, 0))}.Build(),
-			pb.RecommenderStatus_builder{Replicas: new(int32(100)), IsActive: new(true), Phase: new("Scaling"), Mode: new("DryRun"), Name: new("dry_obj"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1000, 0))}.Build(),
+			pb.RecommenderStatus_builder{Replicas: new(int32(10)), Mode: new("Active"), Name: new("active_obj"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1000, 0))}.Build(),
+			pb.RecommenderStatus_builder{Replicas: new(int32(100)), Mode: new("DryRun"), Name: new("dry_obj"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1000, 0))}.Build(),
 		},
 		MetricStatuses: resp.GetMetricStatuses(),
 	}.Build()
@@ -847,7 +703,7 @@ func TestHistogramLatencyScalingGRPC(t *testing.T) {
 
 	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("latency_obj"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(2)), IsActive: new(true)}.Build(),
+		Recommendation: pb.Recommendation_builder{Replicas: new(int32(2))}.Build(),
 	}.Build())
 
 	memStore.CalculateAll()
@@ -857,7 +713,7 @@ func TestHistogramLatencyScalingGRPC(t *testing.T) {
 		Recommendation: pb.Recommendation_builder{
 			Replicas: new(int32(2)),
 		}.Build(),
-		Explanation:    []*pb.RecommenderStatus{pb.RecommenderStatus_builder{Replicas: new(int32(2)), IsActive: new(true), Phase: new("Scaling"), Name: new("latency_obj"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1010, 0))}.Build()},
+		Explanation:    []*pb.RecommenderStatus{pb.RecommenderStatus_builder{Replicas: new(int32(2)), Name: new("latency_obj"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1010, 0))}.Build()},
 		MetricStatuses: resp.GetMetricStatuses(),
 	}.Build()
 	if diff := cmp.Diff(wantResp, resp, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
@@ -1314,70 +1170,6 @@ func TestMetricAggregationGRPC(t *testing.T) {
 	}
 }
 
-// TestRecommenderInactiveGRPC ensures inactive recommenders do not influence the arbitrated recommendation.
-// Scenario: Two recommenders, one Active (recommends 5) and one Inactive (recommends 100).
-// Steps:
-// 1. Create Policy.
-// 2. Set Recommender states.
-// 3. Verify Final Recommendation is 5. If the Inactive recommender were counted, it would be 100 (since we take the max).
-func TestRecommenderInactiveGRPC(t *testing.T) {
-	start := time.Unix(1000, 0)
-	clk := &clock.FakeClock{CurrentTime: start}
-	memStore, client, cleanup := setupGRPCServer(t, clk)
-	defer cleanup()
-	ctx := context.Background()
-
-	policyName := "inactive-rec-policy"
-	ns := "default"
-
-	client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
-		Policy: pb.Policy_builder{
-			Id:       pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(),
-			Workload: pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new(ns)}.Build(),
-			Metrics:  []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
-			Scaling: []*pb.RecommenderDefinition{
-				pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("r_active"), Type: new("Linear"), Params: map[string]string{"target": "5"}}.Build(),
-				pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("r_inactive"), Type: new("Linear"), Params: map[string]string{"target": "100"}}.Build(),
-			},
-			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
-		}.Build(),
-	}.Build())
-
-	memStore.CalculateAll()
-
-	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
-		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("r_active"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(5)), IsActive: new(true)}.Build(),
-	}.Build())
-	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
-		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("r_inactive"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(100)), IsActive: new(false)}.Build(),
-	}.Build())
-
-	memStore.CalculateAll()
-
-	resp, _ := client.GetArbitratedRecommendation(ctx, pb.GetArbitratedRecommendationRequest_builder{Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build()}.Build())
-
-	wantResp := pb.ArbitratedRecommendation_builder{
-		Recommendation: pb.Recommendation_builder{
-			Replicas: new(int32(5)),
-		}.Build(),
-		Explanation: []*pb.RecommenderStatus{
-			pb.RecommenderStatus_builder{Replicas: new(int32(5)), IsActive: new(true), Phase: new("Scaling"), Name: new("r_active"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1000, 0))}.Build(),
-			pb.RecommenderStatus_builder{Replicas: new(int32(100)), IsActive: new(false), Phase: new("Scaling"), Name: new("r_inactive"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1000, 0))}.Build(),
-		},
-		MetricStatuses: resp.GetMetricStatuses(),
-	}.Build()
-
-	opts := []cmp.Option{
-		protocmp.Transform(), protocmp.IgnoreDefaultScalars(),
-		protocmp.SortRepeated(func(a, b *pb.RecommenderStatus) bool { return a.GetName() < b.GetName() }),
-	}
-	if diff := cmp.Diff(wantResp, resp, opts...); diff != "" {
-		t.Errorf("Recommendation mismatch (-want +got):\n%s", diff)
-	}
-}
-
 // TestDecayingHistogramLifecycleGRPC validates the decaying histogram behavior over time.
 // Scenario: Use a DecayingHistogram with a short half-life (10s) to verify decay and accumulation.
 // Steps:
@@ -1547,7 +1339,7 @@ func TestRemoveScalingSectionGRPC(t *testing.T) {
 	// 2. Simulate Recommender
 	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
 		Id: id, RecommenderName: new("r1"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(10)), IsActive: new(true)}.Build(),
+		Recommendation: pb.Recommendation_builder{Replicas: new(int32(10))}.Build(),
 	}.Build())
 
 	// 3. Calc Recommendation
@@ -1728,11 +1520,11 @@ func TestRecommenderArbitrationGRPC(t *testing.T) {
 	// Simulate Recommender States
 	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("r_low"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(5)), IsActive: new(true)}.Build(),
+		Recommendation: pb.Recommendation_builder{Replicas: new(int32(5))}.Build(),
 	}.Build())
 	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("r_high"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(20)), IsActive: new(true)}.Build(),
+		Recommendation: pb.Recommendation_builder{Replicas: new(int32(20))}.Build(),
 	}.Build())
 
 	memStore.CalculateAll()
@@ -2205,8 +1997,8 @@ func TestWatchControlMetricsGRPC(t *testing.T) {
 
 // TestWatchRecommendationsGRPC validates the WatchArbitratedRecommendations stream.
 // Steps:
-//  1. Create a policy with an activation and a scaling recommender, activate
-//     it and calculate: there is no arbitrated recommendation yet.
+//  1. Create a policy with a scaling recommender and calculate: there is no
+//     arbitrated recommendation yet.
 //  2. Open a watch and recalculate: the current state of the policy is
 //     streamed. Recalculating again streams nothing: only the timestamps of
 //     the metric statuses changed.
@@ -2214,13 +2006,11 @@ func TestWatchControlMetricsGRPC(t *testing.T) {
 //     streamed, with its explanation and metric statuses.
 //  4. Push the same recommendation again: nothing is streamed, only its
 //     last_updated changed.
-//  5. Deactivate: the workload stays active for the window, so only the
-//     explanation changes, which is streamed on its own.
-//  6. Let the window expire and recalculate: the scale to zero is streamed,
-//     although no recommender pushed anything.
-//  7. Clear the activation recommender: the change is streamed.
-//  8. A new watcher is primed with the last event.
-//  9. Validation: a request without cluster must be rejected.
+//  5. Push the same replica count with a new message: only the explanation
+//     changes, which is streamed on its own.
+//  6. Clear the scaling recommender: the change is streamed.
+//  7. A new watcher is primed with the last event.
+//  8. Validation: a request without cluster must be rejected.
 //
 // The steps that publish must stay within the notification burst of the
 // policy (see store.notifyBurst): the fake clock does not refill the limiter.
@@ -2235,13 +2025,12 @@ func TestWatchRecommendationsGRPC(t *testing.T) {
 	ns, policyName := "default", "watch-rec-policy"
 	id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build()
 
-	// 1. Policy, activated, calculated.
+	// 1. Policy, calculated.
 	if _, err := client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
 		Policy: pb.Policy_builder{
 			Id:          id,
 			Workload:    pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("web-app"), Namespace: new(ns)}.Build(),
 			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("prometheus"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
-			Activation:  []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Threshold"), Name: new("act"), Type: new("Threshold"), Params: map[string]string{"metric": "m", "threshold": "0", "window": "5"}}.Build()},
 			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("lin"), Type: new("Linear"), Params: map[string]string{"metric": "m", "target": "10"}}.Build()},
 			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
 		}.Build(),
@@ -2256,7 +2045,6 @@ func TestWatchRecommendationsGRPC(t *testing.T) {
 			t.Fatalf("UpdateRecommenderState(%s): %v", recommender, err)
 		}
 	}
-	push("act", pb.Recommendation_builder{IsActive: new(true)}.Build())
 	// The control metrics, hence the metric statuses, are calculated on
 	// ingestion: ingest an empty batch so that they are reported.
 	if _, err := client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
@@ -2298,9 +2086,8 @@ func TestWatchRecommendationsGRPC(t *testing.T) {
 			MetricStatuses: []*pb.MetricStatus{pb.MetricStatus_builder{Name: new("m"), Error: new("No data available")}.Build()},
 		}.Build()
 	}
-	actActive := pb.RecommenderStatus_builder{Name: new("act"), Type: new("Threshold"), Phase: new("Activation"), IsActive: new(true)}.Build()
-	actInactive := pb.RecommenderStatus_builder{Name: new("act"), Type: new("Threshold"), Phase: new("Activation"), IsActive: new(false)}.Build()
-	lin3 := pb.RecommenderStatus_builder{Name: new("lin"), Type: new("Linear"), Phase: new("Scaling"), IsActive: new(true), Replicas: new(int32(3))}.Build()
+	lin3 := pb.RecommenderStatus_builder{Name: new("lin"), Type: new("Linear"), Replicas: new(int32(3))}.Build()
+	lin3Updated := pb.RecommenderStatus_builder{Name: new("lin"), Type: new("Linear"), Replicas: new(int32(3)), Message: new("updated")}.Build()
 	replicas := func(n int32) *pb.Recommendation { return pb.Recommendation_builder{Replicas: new(n)}.Build() }
 	// The timestamps are not part of the comparison: they are checked by
 	// other tests, and the stream ignores them when dropping duplicates.
@@ -2324,44 +2111,30 @@ func TestWatchRecommendationsGRPC(t *testing.T) {
 	memStore.CalculateAll()
 
 	// 3. A scaling recommendation is arbitrated and streamed right away.
-	push("lin", pb.Recommendation_builder{Replicas: new(int32(3)), IsActive: new(true)}.Build())
-	if diff := cmp.Diff(wantResponse(replicas(3), actActive, lin3), recv(), opts...); diff != "" {
+	push("lin", pb.Recommendation_builder{Replicas: new(int32(3))}.Build())
+	if diff := cmp.Diff(wantResponse(replicas(3), lin3), recv(), opts...); diff != "" {
 		t.Errorf("recommendation mismatch (-want +got):\n%s", diff)
 	}
 
 	// 4. The same recommendation pushed later only moves its last_updated:
 	// nothing is streamed, so the next message received must be the one
-	// with the deactivation below.
+	// with the updated explanation below.
 	clk.Advance(time.Second)
-	push("lin", pb.Recommendation_builder{Replicas: new(int32(3)), IsActive: new(true)}.Build())
+	push("lin", pb.Recommendation_builder{Replicas: new(int32(3))}.Build())
 
-	// 5. Deactivating within the window keeps the workload active: only the
-	// explanation changes, which is streamed on its own.
-	push("act", pb.Recommendation_builder{IsActive: new(false)}.Build())
-	if diff := cmp.Diff(wantResponse(replicas(3), actInactive, lin3), recv(), opts...); diff != "" {
+	// 5. Changing only the recommender message streams the explanation change.
+	push("lin", pb.Recommendation_builder{Replicas: new(int32(3)), Message: new("updated")}.Build())
+	if diff := cmp.Diff(wantResponse(replicas(3), lin3Updated), recv(), opts...); diff != "" {
 		t.Errorf("explanation change mismatch (-want +got):\n%s", diff)
 	}
 
-	// 6. Once the window expires, the recalculation scales to zero without
-	// any recommender pushing anything, and streams it.
-	clk.Advance(6 * time.Second)
-	memStore.CalculateAll()
-	got := recv()
-	if diff := cmp.Diff(wantResponse(replicas(0), actInactive), got, opts...); diff != "" {
-		t.Errorf("scale to zero mismatch (-want +got):\n%s", diff)
-	}
-	// Zero is indistinguishable from unset under the comparison options.
-	if !got.GetRecommendation().HasReplicas() {
-		t.Errorf("scale to zero: replicas not set, want 0")
-	}
-
-	// 7. Clearing a recommender re-arbitrates and streams the change.
-	push("act", nil)
-	if diff := cmp.Diff(wantResponse(replicas(0)), recv(), opts...); diff != "" {
+	// 6. Clearing a recommender re-arbitrates and streams the change.
+	push("lin", nil)
+	if diff := cmp.Diff(wantResponse(nil), recv(), opts...); diff != "" {
 		t.Errorf("clearing mismatch (-want +got):\n%s", diff)
 	}
 
-	// 8. A new watcher starts from the last event of every policy.
+	// 7. A new watcher starts from the last event of every policy.
 	late, err := client.WatchArbitratedRecommendations(ctx, pb.WatchArbitratedRecommendationsRequest_builder{
 		ClusterName: new("default"),
 	}.Build())
@@ -2372,11 +2145,11 @@ func TestWatchRecommendationsGRPC(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Recv: %v", err)
 	}
-	if diff := cmp.Diff(wantResponse(replicas(0)), primed, opts...); diff != "" {
+	if diff := cmp.Diff(wantResponse(nil), primed, opts...); diff != "" {
 		t.Errorf("primed event mismatch (-want +got):\n%s", diff)
 	}
 
-	// 9. Validation.
+	// 8. Validation.
 	bad, err := client.WatchArbitratedRecommendations(ctx, pb.WatchArbitratedRecommendationsRequest_builder{}.Build())
 	if err != nil {
 		t.Fatalf("WatchArbitratedRecommendations: %v", err)

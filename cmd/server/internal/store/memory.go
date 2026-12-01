@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strconv"
 	"sync"
 	"time"
 
@@ -69,7 +68,6 @@ type PolicyState struct {
 	Metrics                  *MetricStore
 	ArbitratedRecommendation *pb.Recommendation
 	Explanation              []*pb.RecommenderStatus
-	LastActive               time.Time
 	RecommenderStatuses      map[string]*pb.RecommenderStatus
 	// ControlMetrics holds the control metrics of the policy as of its last
 	// calculation (see calculatePolicyControlMetrics), nil until then.
@@ -315,27 +313,17 @@ func (s *MemoryStore) UpdateRecommenderState(req *pb.UpdateRecommenderStateReque
 
 	if !req.HasRecommendation() {
 		delete(ps.RecommenderStatuses, req.GetRecommenderName())
-		s.calculateArbitratedRecommendation(ps, s.clock.Now())
+		s.calculateArbitratedRecommendation(ps)
 		s.notifyRecommendation(key, ps)
 		return nil
 	}
 
 	// Validate that the recommender exists in the current policy
 	var def *pb.RecommenderDefinition
-	isActivation := false
 	for _, r := range ps.Policy.GetScaling() {
 		if r.GetName() == req.GetRecommenderName() {
 			def = r
 			break
-		}
-	}
-	if def == nil {
-		for _, r := range ps.Policy.GetActivation() {
-			if r.GetName() == req.GetRecommenderName() {
-				def = r
-				isActivation = true
-				break
-			}
 		}
 	}
 	if def == nil {
@@ -347,19 +335,12 @@ func (s *MemoryStore) UpdateRecommenderState(req *pb.UpdateRecommenderStateReque
 		return fmt.Errorf("desired replicas cannot be negative")
 	}
 
-	phase := "Scaling"
-	if isActivation {
-		phase = "Activation"
-	}
-
 	// Create enriched status
 	status := pb.RecommenderStatus_builder{
 		Name:              new(req.GetRecommenderName()),
 		Type:              new(def.GetType()),
-		Phase:             new(phase),
 		Mode:              new(def.GetMode()),
 		Replicas:          proto.ValueOrNil(req.GetRecommendation().HasReplicas(), req.GetRecommendation().GetReplicas),
-		IsActive:          new(req.GetRecommendation().GetIsActive()),
 		Message:           new(req.GetRecommendation().GetMessage()),
 		LastUpdated:       timestamppb.New(s.clock.Now()),
 		WorkloadResources: req.GetRecommendation().GetWorkloadResources(),
@@ -369,7 +350,7 @@ func (s *MemoryStore) UpdateRecommenderState(req *pb.UpdateRecommenderStateReque
 	if err := s.updateRecommenderStatus(ps, req.GetRecommenderName(), status); err != nil {
 		return err
 	}
-	s.calculateArbitratedRecommendation(ps, s.clock.Now())
+	s.calculateArbitratedRecommendation(ps)
 	s.notifyRecommendation(key, ps)
 	return nil
 }
@@ -513,14 +494,11 @@ func (s *MemoryStore) CalculateAll() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	now := s.clock.Now()
 	for key, ps := range s.state {
 		if ps.Policy == nil {
 			continue
 		}
-		// Arbitration depends on time (see the activation window), so it's
-		// periodically refreshed.
-		s.calculateArbitratedRecommendation(ps, now)
+		s.calculateArbitratedRecommendation(ps)
 		s.notifyRecommendation(key, ps)
 	}
 }
@@ -573,65 +551,23 @@ func dropOrphanedRecommenderMetrics(p *pb.Policy) {
 	}
 }
 
-// recommenderNames returns the names of the Scaling and Activation
-// recommenders of the policy.
+// recommenderNames returns the names of the Scaling recommenders of the policy.
 func recommenderNames(p *pb.Policy) map[string]bool {
-	names := make(map[string]bool, len(p.GetScaling())+len(p.GetActivation()))
+	names := make(map[string]bool, len(p.GetScaling()))
 	for _, r := range p.GetScaling() {
-		names[r.GetName()] = true
-	}
-	for _, r := range p.GetActivation() {
 		names[r.GetName()] = true
 	}
 	return names
 }
 
-func (s *MemoryStore) calculateArbitratedRecommendation(ps *PolicyState, now time.Time) {
+func (s *MemoryStore) calculateArbitratedRecommendation(ps *PolicyState) {
 	policy := ps.Policy
-	isActive := false
-	var activationStatuses []*pb.RecommenderStatus
-
-	if len(policy.GetActivation()) == 0 {
-		isActive = true
-	} else {
-		for _, recDef := range policy.GetActivation() {
-			if d, ok := ps.RecommenderStatuses[recDef.GetName()]; ok {
-				activationStatuses = append(activationStatuses, d)
-				if recDef.GetMode() == "DryRun" {
-					continue
-				}
-				if d.GetIsActive() {
-					isActive = true
-				}
-			}
-		}
-	}
-
-	if isActive {
-		ps.LastActive = now
-	}
-
-	window := 5 * time.Minute
-	for _, recDef := range policy.GetActivation() {
-		if val, ok := recDef.GetParams()["window"]; ok {
-			if w, err := strconv.ParseInt(val, 10, 64); err == nil {
-				window = time.Duration(w) * time.Second
-			}
-		}
-	}
-
-	if !isActive {
-		last := ps.LastActive
-		if now.Sub(last) <= window {
-			isActive = true
-		}
-	}
 
 	// Arbitrate the horizontal and vertical recommendations. replicas is nil
 	// if no recommender has decided on a number of replicas yet.
-	scalingStatuses := s.scalingRecommenderStatuses(ps, isActive)
-	replicas := s.calculateArbitratedReplicas(ps, isActive, scalingStatuses)
-	workloadRes, podRes := s.calculateArbitratedResources(ps, isActive)
+	scalingStatuses := s.scalingRecommenderStatuses(ps)
+	replicas := s.calculateArbitratedReplicas(ps, scalingStatuses)
+	workloadRes, podRes := s.calculateArbitratedResources(ps)
 
 	if replicas == nil && len(workloadRes) == 0 && len(podRes) == 0 && len(scalingStatuses) == 0 {
 		ps.ArbitratedRecommendation = nil
@@ -644,35 +580,28 @@ func (s *MemoryStore) calculateArbitratedRecommendation(ps *PolicyState, now tim
 		WorkloadResources:     workloadRes,
 		PodContainerResources: podRes,
 	}.Build()
-	ps.Explanation = append(activationStatuses, scalingStatuses...)
+	ps.Explanation = scalingStatuses
 
-	if policy.HasWorkload() {
-		if replicas != nil {
-			metrics.RecordRecommendation(policy.GetId().GetClusterName(), policy.GetId().GetNamespace(), policy.GetId().GetName(), policy.GetWorkload().GetGroup(), policy.GetWorkload().GetVersion(), policy.GetWorkload().GetKind(), policy.GetWorkload().GetName(), *replicas)
-		}
-		metrics.RecordActive(policy.GetId().GetClusterName(), policy.GetId().GetNamespace(), policy.GetId().GetName(), policy.GetWorkload().GetGroup(), policy.GetWorkload().GetVersion(), policy.GetWorkload().GetKind(), policy.GetWorkload().GetName(), isActive)
+	if policy.HasWorkload() && replicas != nil {
+		metrics.RecordRecommendation(policy.GetId().GetClusterName(), policy.GetId().GetNamespace(), policy.GetId().GetName(), policy.GetWorkload().GetGroup(), policy.GetWorkload().GetVersion(), policy.GetWorkload().GetKind(), policy.GetWorkload().GetName(), *replicas)
 	}
 }
 
 // calculateArbitratedResources combines workload-level and pod-level vertical resource
-// recommendations across all active, non-dry-run scaling recommenders.
+// recommendations across all non-dry-run scaling recommenders.
 //
 // For workload-level recommendations (WorkloadResources):
 //   - Recommendations are grouped by "containerName".
-//   - If multiple active recommenders specify resources for the same container,
+//   - If multiple recommenders specify resources for the same container,
 //     their requests and limits are arbitrated by taking the maximum quantity for each resource.
 //
 // For pod-level recommendations (PodResources):
 //   - Recommendations are grouped by "podName|containerName".
-//   - If multiple active recommenders specify resources for the same pod container,
+//   - If multiple recommenders specify resources for the same pod container,
 //     their requests and limits are arbitrated by taking the maximum quantity for each resource.
 //
-// Recommenders running in "DryRun" mode or reporting IsActive = false are excluded from arbitration.
-func (s *MemoryStore) calculateArbitratedResources(ps *PolicyState, isActive bool) ([]*pb.ContainerResource, []*pb.PodContainerResource) {
-	if !isActive {
-		return nil, nil
-	}
-
+// Recommenders running in "DryRun" mode are excluded from arbitration.
+func (s *MemoryStore) calculateArbitratedResources(ps *PolicyState) ([]*pb.ContainerResource, []*pb.PodContainerResource) {
 	// Map key: "containerName" -> ContainerResource
 	workloadMap := make(map[string]*pb.ContainerResource)
 	workloadKeys := []string{}
@@ -683,7 +612,7 @@ func (s *MemoryStore) calculateArbitratedResources(ps *PolicyState, isActive boo
 
 	for _, recDef := range ps.Policy.GetScaling() {
 		d, ok := ps.RecommenderStatuses[recDef.GetName()]
-		if !ok || recDef.GetMode() == "DryRun" || !d.GetIsActive() {
+		if !ok || recDef.GetMode() == "DryRun" {
 			continue
 		}
 
@@ -786,12 +715,8 @@ func arbitrateResourceMap(dest map[string]string, src map[string]string) {
 }
 
 // scalingRecommenderStatuses returns the status of every scaling recommender
-// of the policy that has reported one, in policy order. Nothing is reported
-// for an inactive workload: its replicas are decided by the activators alone.
-func (s *MemoryStore) scalingRecommenderStatuses(ps *PolicyState, isActive bool) []*pb.RecommenderStatus {
-	if !isActive {
-		return nil
-	}
+// of the policy that has reported one, in policy order.
+func (s *MemoryStore) scalingRecommenderStatuses(ps *PolicyState) []*pb.RecommenderStatus {
 	var statuses []*pb.RecommenderStatus
 	for _, recDef := range ps.Policy.GetScaling() {
 		if d, ok := ps.RecommenderStatuses[recDef.GetName()]; ok {
@@ -802,14 +727,10 @@ func (s *MemoryStore) scalingRecommenderStatuses(ps *PolicyState, isActive bool)
 }
 
 // calculateArbitratedReplicas returns the number of replicas arbitrated from
-// the given scaling recommender statuses: 0 for an inactive workload,
-// otherwise the highest active non-dry-run recommendation clamped to the
-// policy's [min, max] range, or nil if no recommender has decided yet.
-func (s *MemoryStore) calculateArbitratedReplicas(ps *PolicyState, isActive bool, statuses []*pb.RecommenderStatus) *int32 {
-	if !isActive {
-		return new(int32)
-	}
-
+// the given scaling recommender statuses: the highest non-dry-run
+// recommendation clamped to the policy's [min, max] range, or nil if no
+// recommender has decided yet.
+func (s *MemoryStore) calculateArbitratedReplicas(ps *PolicyState, statuses []*pb.RecommenderStatus) *int32 {
 	// Modes are defined on the policy, not on the status: index them by name.
 	modes := make(map[string]string, len(ps.Policy.GetScaling()))
 	for _, recDef := range ps.Policy.GetScaling() {
@@ -819,7 +740,7 @@ func (s *MemoryStore) calculateArbitratedReplicas(ps *PolicyState, isActive bool
 	var targetReplicas *int32
 	for _, d := range statuses {
 		// If multiple (non-dry-run) recommendations exist, take the highest.
-		if modes[d.GetName()] != "DryRun" && d.GetIsActive() && d.HasReplicas() && (targetReplicas == nil || d.GetReplicas() >= *targetReplicas) {
+		if modes[d.GetName()] != "DryRun" && d.HasReplicas() && (targetReplicas == nil || d.GetReplicas() >= *targetReplicas) {
 			r := d.GetReplicas()
 			targetReplicas = &r
 		}

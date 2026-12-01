@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"slices"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -45,7 +44,7 @@ func (e *Engine) syncRecommenderMetrics(pol *pb.Policy) (*pb.Policy, error) {
 	owned := make(map[string]*pb.MetricDefinitionList)
 	errs := []error{}
 
-	for _, recDef := range slices.Concat(pol.GetActivation(), pol.GetScaling()) {
+	for _, recDef := range pol.GetScaling() {
 		rec, err := e.recommenderFor(recDef.GetRecommender())
 		if err != nil {
 			continue

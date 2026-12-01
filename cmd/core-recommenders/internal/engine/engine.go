@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
-	"slices"
 	"time"
 
 	"google.golang.org/grpc"
@@ -113,7 +112,7 @@ func (e *Engine) handleControlMetricsUpdate(ctx context.Context, metric *pb.Cont
 
 	// Call each recommender to get their recommendation.
 	var recommendations []namedRecommendation
-	for _, def := range slices.Concat(policy.GetActivation(), policy.GetScaling()) {
+	for _, def := range policy.GetScaling() {
 		recName := def.GetName()
 		rec, err := e.recommenderFor(def.GetRecommender())
 		if err != nil {

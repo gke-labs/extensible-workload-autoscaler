@@ -604,13 +604,6 @@ func (in *ScalingPolicySpec) DeepCopyInto(out *ScalingPolicySpec) {
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
 	}
-	if in.Activation != nil {
-		in, out := &in.Activation, &out.Activation
-		*out = make([]RecommenderDefinition, len(*in))
-		for i := range *in {
-			(*in)[i].DeepCopyInto(&(*out)[i])
-		}
-	}
 	if in.Scaling != nil {
 		in, out := &in.Scaling, &out.Scaling
 		*out = make([]RecommenderDefinition, len(*in))

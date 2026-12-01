@@ -352,28 +352,6 @@ func TestSyncRecommenderMetricsDoesNotMutateInput(t *testing.T) {
 	}
 }
 
-// TestSyncRecommenderMetricsActivation checks that the recommenders of the
-// activation phase can own metrics too, matching the Server garbage
-// collection, which keeps the metrics of both phases.
-func TestSyncRecommenderMetricsActivation(t *testing.T) {
-	id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("prod"), Name: new("web")}.Build()
-	client := &fakeXASServerClient{}
-	e := newTestEngine(t, client,
-		map[string]string{"owning-class": "Owning"},
-		map[string]Recommender{"Owning": &owningRecommender{metrics: map[string][]*pb.MetricDefinition{
-			"gate": {cpuMetric("gate")},
-		}}},
-	)
-	pol := pb.Policy_builder{Id: id, Activation: []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("gate"), Recommender: new("owning-class")}.Build()}}.Build()
-
-	got, _ := e.syncRecommenderMetrics(pol)
-
-	want := map[string]*pb.MetricDefinitionList{"gate": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{cpuMetric("gate")}}.Build()}
-	if diff := cmp.Diff(want, got.GetRecommenderMetrics(), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
-		t.Errorf("RecommenderMetrics mismatch (-want +got):\n%s", diff)
-	}
-}
-
 // TestSyncRecommenderMetricsPassesPolicyMetrics checks that OwnedMetrics gets
 // the policy-wide metrics.
 func TestSyncRecommenderMetricsPassesPolicyMetrics(t *testing.T) {

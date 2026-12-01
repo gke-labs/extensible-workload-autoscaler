@@ -25,10 +25,8 @@ func TestRecommend(t *testing.T) {
 					"controlled-resources": "gpu", // only cpu and memory are supported
 				},
 			}.Build(),
-			state: nil, // not required here
-			want: pb.Recommendation_builder{
-				IsActive: new(false),
-			}.Build(),
+			state:           nil, // not required here
+			want:            pb.Recommendation_builder{}.Build(),
 			wantMsgContains: "Unable to parse recommender configuration",
 		},
 		{
@@ -39,10 +37,8 @@ func TestRecommend(t *testing.T) {
 					"mem-metric": "mem_p95",
 				},
 			}.Build(),
-			state: &pb.ControlMetrics{},
-			want: pb.Recommendation_builder{
-				IsActive: new(false),
-			}.Build(),
+			state:           &pb.ControlMetrics{},
+			want:            pb.Recommendation_builder{}.Build(),
 			wantMsgContains: "container is undefined",
 		},
 		{
@@ -68,9 +64,7 @@ func TestRecommend(t *testing.T) {
 					}.Build(),
 				},
 			}.Build(),
-			want: pb.Recommendation_builder{
-				IsActive: new(false),
-			}.Build(),
+			want:            pb.Recommendation_builder{}.Build(),
 			wantMsgContains: "No Recommendations generated",
 		},
 		{
@@ -88,9 +82,7 @@ func TestRecommend(t *testing.T) {
 					"cpu_p95": 0.5,
 				},
 			}.Build(),
-			want: pb.Recommendation_builder{
-				IsActive: new(false),
-			}.Build(),
+			want:            pb.Recommendation_builder{}.Build(),
 			wantMsgContains: "PodMetrics is empty",
 		},
 		{
@@ -102,10 +94,8 @@ func TestRecommend(t *testing.T) {
 					"mem-metric": "mem_p95",
 				},
 			}.Build(),
-			state: nil, //purposefully omitted here
-			want: pb.Recommendation_builder{
-				IsActive: new(false),
-			}.Build(),
+			state:           nil, //purposefully omitted here
+			want:            pb.Recommendation_builder{}.Build(),
 			wantMsgContains: "ControlMetrics is missing",
 		},
 		{
@@ -117,10 +107,8 @@ func TestRecommend(t *testing.T) {
 					"mem-metric": "mem_p95",
 				},
 			}.Build(),
-			state: &pb.ControlMetrics{},
-			want: pb.Recommendation_builder{
-				IsActive: new(false),
-			}.Build(),
+			state:           &pb.ControlMetrics{},
+			want:            pb.Recommendation_builder{}.Build(),
 			wantMsgContains: "PodMetrics is empty",
 		},
 		{
@@ -148,7 +136,6 @@ func TestRecommend(t *testing.T) {
 				},
 			}.Build(),
 			want: pb.Recommendation_builder{
-				IsActive: new(true),
 				WorkloadResources: []*pb.ContainerResource{
 					pb.ContainerResource_builder{
 						ContainerName: new("app"),
@@ -189,7 +176,6 @@ func TestRecommend(t *testing.T) {
 				},
 			}.Build(),
 			want: pb.Recommendation_builder{
-				IsActive: new(true),
 				WorkloadResources: []*pb.ContainerResource{
 					pb.ContainerResource_builder{
 						ContainerName: new("app"),
@@ -230,7 +216,6 @@ func TestRecommend(t *testing.T) {
 				},
 			}.Build(),
 			want: pb.Recommendation_builder{
-				IsActive:          new(false),
 				WorkloadResources: nil,
 			}.Build(),
 			wantMsgContains: "Unable to create recommendation as no value memory or cpu values were found",
@@ -277,7 +262,6 @@ func TestRecommend(t *testing.T) {
 				},
 			}.Build(),
 			want: pb.Recommendation_builder{
-				IsActive: new(true),
 				WorkloadResources: []*pb.ContainerResource{
 					pb.ContainerResource_builder{
 						ContainerName: new("app"),
@@ -320,7 +304,6 @@ func TestRecommend(t *testing.T) {
 				},
 			}.Build(),
 			want: pb.Recommendation_builder{
-				IsActive: new(true),
 				WorkloadResources: []*pb.ContainerResource{
 					pb.ContainerResource_builder{
 						ContainerName: new("app"),

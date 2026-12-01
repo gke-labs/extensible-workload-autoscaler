@@ -37,7 +37,6 @@ func TestCronRecommend(t *testing.T) {
 				},
 			}.Build(),
 			want: pb.Recommendation_builder{
-				IsActive: new(true),
 				Replicas: new(int32(5)),
 			}.Build(),
 		},
@@ -54,14 +53,13 @@ func TestCronRecommend(t *testing.T) {
 				},
 			}.Build(),
 			want: pb.Recommendation_builder{
-				IsActive: new(false),
 				Replicas: new(int32(0)),
 			}.Build(),
 		},
 		{
-			name: "Activation only (no replicas param)",
+			name: "Missing replicas param",
 			def: pb.RecommenderDefinition_builder{
-				Name:        new("activation_only"),
+				Name:        new("missing_replicas"),
 				Recommender: new("Cron"),
 				Params: map[string]string{
 					"start":    "0 9 * * *",
@@ -70,7 +68,7 @@ func TestCronRecommend(t *testing.T) {
 				},
 			}.Build(),
 			want: pb.Recommendation_builder{
-				IsActive: new(true),
+				Message: new("missing replicas param"),
 			}.Build(),
 		},
 		{
@@ -79,8 +77,9 @@ func TestCronRecommend(t *testing.T) {
 				Name:        new("bad"),
 				Recommender: new("Cron"),
 				Params: map[string]string{
-					"start": "invalid",
-					"end":   "* * * * *",
+					"start":    "invalid",
+					"end":      "* * * * *",
+					"replicas": "5",
 				},
 			}.Build(),
 			want: pb.Recommendation_builder{

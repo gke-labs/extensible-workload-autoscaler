@@ -67,8 +67,7 @@ See [Read-me file](README.md).
 ### ScalingPolicy
 Defines *what* to scale and *how*.
 *   **`metrics`**: List of inputs. References a `MetricProviderClass`.
-*   **`scaling`**: List of algorithms to determine replica count. References a `RecommenderClass`.
-*   **`activation`**: List of algorithms to determine if workload should be 0 or >0.
+*   **`scaling`**: List of algorithms to determine replica count and resource recommendations. References a `RecommenderClass`.
 
 ### MetricProviderClass
 Defines a reusable source of metrics.

@@ -95,7 +95,6 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 	}
 
 	return pb.Recommendation_builder{
-		IsActive:              new(true),
 		PodContainerResources: podRecs,
 	}.Build()
 }
