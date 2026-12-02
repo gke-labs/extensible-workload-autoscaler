@@ -61,8 +61,6 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: per-pod-consumer
-  minReplicas: 1
-  maxReplicas: 10
 
   metrics:
     - name: "pod_cpu_usage"

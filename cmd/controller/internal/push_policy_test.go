@@ -74,9 +74,11 @@ func TestPushPolicy(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Namespace: "prod", Name: "web"},
 		Spec: xasv1.ScalingPolicySpec{
 			ScaleTargetRef: xasv1.CrossVersionObjectReference{Kind: "Deployment", Name: "web", APIVersion: "apps/v1"},
-			MinReplicas:    &minReplicas,
-			MaxReplicas:    10,
-			Scaling:        []xasv1.RecommenderDefinition{{Name: "linear", Recommender: "linear-class"}},
+			Horizontal: &xasv1.HorizontalScaling{
+				MinReplicas: &minReplicas,
+				MaxReplicas: 10,
+			},
+			Scaling: []xasv1.RecommenderDefinition{{Name: "linear", Recommender: "linear-class"}},
 		},
 	}
 	selector := "app=web"
@@ -215,7 +217,7 @@ func TestPushPolicyRemovedRecommenderOwnedMetrics(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Namespace: "prod", Name: "web"},
 		Spec: xasv1.ScalingPolicySpec{
 			ScaleTargetRef: xasv1.CrossVersionObjectReference{Kind: "Deployment", Name: "web", APIVersion: "apps/v1"},
-			MaxReplicas:    10,
+			Horizontal:     &xasv1.HorizontalScaling{MaxReplicas: 10},
 			Scaling:        []xasv1.RecommenderDefinition{{Name: "linear", Recommender: "linear-class"}},
 		},
 	}
@@ -239,7 +241,7 @@ func TestPushPolicySyncsAggregation(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Namespace: "prod", Name: "web"},
 		Spec: xasv1.ScalingPolicySpec{
 			ScaleTargetRef: xasv1.CrossVersionObjectReference{Kind: "Deployment", Name: "web", APIVersion: "apps/v1"},
-			MaxReplicas:    10,
+			Horizontal:     &xasv1.HorizontalScaling{MaxReplicas: 10},
 			Metrics: []xasv1.MetricDefinition{
 				{
 					Name:     "cpu",
@@ -286,5 +288,76 @@ func TestPushPolicySyncsAggregation(t *testing.T) {
 	}
 	if diff := cmp.Diff(wantMetrics, client.requests[0].GetPolicy().GetMetrics(), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
 		t.Errorf("synced Metrics mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestPushPolicyHorizontalScaling(t *testing.T) {
+	zero := int32(0)
+	three := int32(3)
+	tests := []struct {
+		name       string
+		horizontal *xasv1.HorizontalScaling
+		wantHasMin bool
+		wantMin    int32
+		wantHasMax bool
+		wantMax    int32
+	}{
+		{
+			name:       "Omitted horizontal leaves replica bounds unset",
+			horizontal: nil,
+			wantHasMin: false,
+			wantHasMax: false,
+		},
+		{
+			name:       "Horizontal without minReplicas defaults minReplicas to 1",
+			horizontal: &xasv1.HorizontalScaling{MaxReplicas: 10},
+			wantHasMin: true,
+			wantMin:    1,
+			wantHasMax: true,
+			wantMax:    10,
+		},
+		{
+			name:       "Horizontal with explicit minReplicas 0 sets minReplicas to 0",
+			horizontal: &xasv1.HorizontalScaling{MinReplicas: &zero, MaxReplicas: 5},
+			wantHasMin: true,
+			wantMin:    0,
+			wantHasMax: true,
+			wantMax:    5,
+		},
+		{
+			name:       "Horizontal with explicit minReplicas sets minReplicas",
+			horizontal: &xasv1.HorizontalScaling{MinReplicas: &three, MaxReplicas: 12},
+			wantHasMin: true,
+			wantMin:    3,
+			wantHasMax: true,
+			wantMax:    12,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			sp := &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "prod", Name: "web"},
+				Spec: xasv1.ScalingPolicySpec{
+					ScaleTargetRef: xasv1.CrossVersionObjectReference{Kind: "Deployment", Name: "web", APIVersion: "apps/v1"},
+					Horizontal:     tc.horizontal,
+				},
+			}
+			client := &fakePolicyClient{}
+			c := newPushPolicyController(t, client)
+			if err := c.pushPolicy(sp, "app=web"); err != nil {
+				t.Fatalf("pushPolicy() error = %v", err)
+			}
+			if len(client.requests) != 1 {
+				t.Fatalf("got %d UpdatePolicy requests, want 1", len(client.requests))
+			}
+			got := client.requests[0].GetPolicy()
+			if got.HasMinReplicas() != tc.wantHasMin || got.GetMinReplicas() != tc.wantMin {
+				t.Errorf("MinReplicas = (%v, %d), want (%v, %d)", got.HasMinReplicas(), got.GetMinReplicas(), tc.wantHasMin, tc.wantMin)
+			}
+			if got.HasMaxReplicas() != tc.wantHasMax || got.GetMaxReplicas() != tc.wantMax {
+				t.Errorf("MaxReplicas = (%v, %d), want (%v, %d)", got.HasMaxReplicas(), got.GetMaxReplicas(), tc.wantHasMax, tc.wantMax)
+			}
+		})
 	}
 }

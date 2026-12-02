@@ -31,11 +31,13 @@ type ScalingPolicySpec struct {
 	// ScaleTargetRef points to the target resource to scale
 	ScaleTargetRef CrossVersionObjectReference `json:"scaleTargetRef"`
 
-	// MinReplicas is the lower limit for the number of replicas
-	MinReplicas *int32 `json:"minReplicas,omitempty"`
+	// Horizontal defines configuration for horizontal scaling.
+	// Optional.
+	Horizontal *HorizontalScaling `json:"horizontal,omitempty"`
 
-	// MaxReplicas is the upper limit for the number of replicas
-	MaxReplicas int32 `json:"maxReplicas"`
+	// Vertical defines configuration for vertical scaling.
+	// Optional.
+	Vertical *VerticalScaling `json:"vertical,omitempty"`
 
 	// Metrics defines how to process the collected raw data into useful control metrics.
 	// Optional.
@@ -44,7 +46,19 @@ type ScalingPolicySpec struct {
 	// Scaling defines the list of recommenders that determine the desired replica count.
 	// Logic: Desired = Max(Recommender1.Replicas, Recommender2.Replicas ...)
 	Scaling []RecommenderDefinition `json:"scaling,omitempty"`
+}
 
+// HorizontalScaling defines configuration for horizontal scaling.
+type HorizontalScaling struct {
+	// MinReplicas is the lower limit for the number of replicas
+	MinReplicas *int32 `json:"minReplicas,omitempty"`
+
+	// MaxReplicas is the upper limit for the number of replicas
+	MaxReplicas int32 `json:"maxReplicas"`
+}
+
+// VerticalScaling defines configuration for vertical scaling.
+type VerticalScaling struct {
 	// ActuationPolicy defines how the controller should apply resource updates.
 	ActuationPolicy *ActuationPolicy `json:"actuationPolicy,omitempty"`
 }

@@ -39,20 +39,24 @@ spec:
           spec:
             description: ScalingPolicySpec defines the desired state of ScalingPolicy
             properties:
-              actuationPolicy:
-                description: ActuationPolicy defines how the controller should apply
-                  resource updates.
+              horizontal:
+                description: |-
+                  Horizontal defines configuration for horizontal scaling.
+                  Optional.
                 properties:
-                  inPlaceFallback:
-                    description: |-
-                      InPlaceFallback defines the action to take if an in-place pod resize fails or is infeasible.
-                      Supported: "Ignore", "EvictOnFailure". Default: "Ignore".
-                    type: string
+                  maxReplicas:
+                    description: MaxReplicas is the upper limit for the number of
+                      replicas
+                    format: int32
+                    type: integer
+                  minReplicas:
+                    description: MinReplicas is the lower limit for the number of
+                      replicas
+                    format: int32
+                    type: integer
+                required:
+                - maxReplicas
                 type: object
-              maxReplicas:
-                description: MaxReplicas is the upper limit for the number of replicas
-                format: int32
-                type: integer
               metrics:
                 description: |-
                   Metrics defines how to process the collected raw data into useful control metrics.
@@ -223,10 +227,6 @@ spec:
                   - provider
                   type: object
                 type: array
-              minReplicas:
-                description: MinReplicas is the lower limit for the number of replicas
-                format: int32
-                type: integer
               scaleTargetRef:
                 description: ScaleTargetRef points to the target resource to scale
                 properties:
@@ -271,8 +271,23 @@ spec:
                   - recommender
                   type: object
                 type: array
+              vertical:
+                description: |-
+                  Vertical defines configuration for vertical scaling.
+                  Optional.
+                properties:
+                  actuationPolicy:
+                    description: ActuationPolicy defines how the controller should
+                      apply resource updates.
+                    properties:
+                      inPlaceFallback:
+                        description: |-
+                          InPlaceFallback defines the action to take if an in-place pod resize fails or is infeasible.
+                          Supported: "Ignore", "EvictOnFailure". Default: "Ignore".
+                        type: string
+                    type: object
+                type: object
             required:
-            - maxReplicas
             - scaleTargetRef
             type: object
           status:

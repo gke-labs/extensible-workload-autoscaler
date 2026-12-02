@@ -16,7 +16,8 @@ objects, one starts by defining the autoscaling *target*, i.e. an object with a
 [`scale` subresource](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#scale-subresource)
 whose `replicas` field will be updated by the autoscaler.
 
-The policy can also specify the target's minimum and maximum number of replicas.
+For horizontal scaling, the policy can also specify the target's minimum and
+maximum number of replicas under `spec.horizontal`.
 
 ### Defining Autoscaling Metrics
 
@@ -89,8 +90,9 @@ spec:
   scaleTargetRef:
     kind: Deployment
     name: my-app
-  minReplicas: 1
-  maxReplicas: 10
+  horizontal:
+    minReplicas: 1
+    maxReplicas: 10
 
   metrics:
     - name: "cpu-utilization"
@@ -133,8 +135,9 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: prometheus-rate
-  minReplicas: 1
-  maxReplicas: 10
+  horizontal:
+    minReplicas: 1
+    maxReplicas: 10
 
   metrics:
     - name: "qps"
