@@ -51,6 +51,7 @@ type ScalingPolicySpec struct {
 // HorizontalScaling defines configuration for horizontal scaling.
 type HorizontalScaling struct {
 	// MinReplicas is the lower limit for the number of replicas
+	// +kubebuilder:default=1
 	MinReplicas *int32 `json:"minReplicas,omitempty"`
 
 	// MaxReplicas is the upper limit for the number of replicas
@@ -74,6 +75,8 @@ type RecommenderDefinition struct {
 	Recommender string `json:"recommender"`
 
 	// Name is the unique identifier for this recommender instance within the policy.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z]([a-z0-9-_]*[a-z0-9])?$`
 	Name string `json:"name"`
 
 	// Mode defines if this recommender is "Active" (enforced) or "DryRun" (observed only).
@@ -227,14 +230,14 @@ type TemporalAggregation struct {
 // temporal aggregation.
 //
 // For example, the following removes the label 'location', only keeping the
-// value with the maximum value.
+// entry with the maximum value.
 //
 //	aggregation:
 //	  series:
 //	  - label: "location"
 //	    op: "Max"
 //
-// It turns metrics:
+// It turns timeseries:
 //
 //	foo{pod='a', location='us-west'} 3
 //	foo{pod='a', location='us-east'} 4
@@ -248,6 +251,8 @@ type TemporalAggregation struct {
 type SeriesAggregation struct {
 	// Op is the cross-series aggregation operator. One of 'Min', 'Max', 'Sum',
 	// or 'Avg'.
+	// +kubebuilder:validation:Enum=Sum;Avg;Min;Max
+	// +kubebuilder:default="Sum"
 	Op string `json:"op,omitempty"`
 	// Label is a label to aggregate and remove. An empty string or "*"
 	// aggregates and removes all remaining labels.

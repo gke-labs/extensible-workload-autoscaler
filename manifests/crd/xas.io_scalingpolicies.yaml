@@ -50,6 +50,7 @@ spec:
                     format: int32
                     type: integer
                   minReplicas:
+                    default: 1
                     description: MinReplicas is the lower limit for the number of
                       replicas
                     format: int32
@@ -75,9 +76,9 @@ spec:
                             description: "SeriesAggregation defines aggregation across
                               timeseries. It is applied after\ntemporal aggregation.\n\nFor
                               example, the following removes the label 'location',
-                              only keeping the\nvalue with the maximum value.\n\n\taggregation:\n\t
+                              only keeping the\nentry with the maximum value.\n\n\taggregation:\n\t
                               \ series:\n\t  - label: \"location\"\n\t    op: \"Max\"\n\nIt
-                              turns metrics:\n\n\tfoo{pod='a', location='us-west'}
+                              turns timeseries:\n\n\tfoo{pod='a', location='us-west'}
                               3\n\tfoo{pod='a', location='us-east'} 4\n\tfoo{pod='b',
                               location='us-west'} 2\n\tfoo{pod='b', location='us-east'}
                               5\n\ninto:\n\n\tfoo{pod='a'} 4\n\tfoo{pod='b'} 5"
@@ -88,9 +89,15 @@ spec:
                                   aggregates and removes all remaining labels.
                                 type: string
                               op:
+                                default: Sum
                                 description: |-
                                   Op is the cross-series aggregation operator. One of 'Min', 'Max', 'Sum',
                                   or 'Avg'.
+                                enum:
+                                - Sum
+                                - Avg
+                                - Min
+                                - Max
                                 type: string
                             type: object
                           type: array
@@ -257,6 +264,8 @@ spec:
                     name:
                       description: Name is the unique identifier for this recommender
                         instance within the policy.
+                      maxLength: 63
+                      pattern: ^[a-z]([a-z0-9-_]*[a-z0-9])?$
                       type: string
                     params:
                       additionalProperties:
