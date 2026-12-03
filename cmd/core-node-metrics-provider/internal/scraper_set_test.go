@@ -4,8 +4,15 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
+
+// The tests run in a synctest bubble, whose fake clock only advances when
+// every goroutine of the bubble is blocked: time.Sleep(testInterval) makes each
+// scraper tick exactly once, and synctest.Wait() waits until the scrapers are
+// done scraping.
+const testInterval = time.Second
 
 // recordingScrapes records the scrapes of a scraperSet.
 type recordingScrapes struct {
@@ -34,133 +41,167 @@ func (r *recordingScrapes) scrape(ctx context.Context, t target) {
 	r.goroutines[t][ctx] = true
 }
 
-func (r *recordingScrapes) snapshot(t target) (scrapes, goroutines int) {
+// count returns the number of scrapes of a target.
+func (r *recordingScrapes) count(t target) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.scrapes[t], len(r.goroutines[t])
+	return r.scrapes[t]
 }
 
-// waitFor polls cond until it holds or the test times out.
-func waitFor(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(time.Millisecond)
-	}
+// starts returns the number of times the scraper of a target was started.
+func (r *recordingScrapes) starts(t target) int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return len(r.goroutines[t])
 }
 
-var (
-	targetA        = target{exporter: exporterPrometheus, url: "http://a"}
-	targetB        = target{exporter: exporterPrometheus, url: "http://b"}
-	targetKubeletA = target{exporter: exporterKubelet, url: "http://a"}
-)
-
-// newTestScraperSet returns a scraperSet that scrapes every millisecond and
+// newTestScraperSet returns a scraperSet that scrapes every testInterval and
 // records its scrapes. It is stopped at the end of the test.
 func newTestScraperSet(t *testing.T) (*scraperSet, *recordingScrapes) {
-	t.Helper()
 	rec := newRecordingScrapes()
-	s := newScraperSet(time.Millisecond, rec.scrape)
+	s := newScraperSet(testInterval, rec.scrape)
 	t.Cleanup(s.stop)
 	return s, rec
 }
 
-// waitForScrapes waits until the target has been scraped at least n times.
-func waitForScrapes(t *testing.T, rec *recordingScrapes, tg target, n int) {
-	t.Helper()
-	waitFor(t, "scrapes of "+tg.url, func() bool {
-		got, _ := rec.snapshot(tg)
-		return got >= n
+func TestScraperSetScrapesNewTargets(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, rec := newTestScraperSet(t)
+		a := target{exporter: exporterPrometheus, url: "http://a"}
+		b := target{exporter: exporterPrometheus, url: "http://b"}
+
+		s.sync(t.Context(), []target{a, b})
+		synctest.Wait()
+		// A new target is scraped right away...
+		if got := rec.count(a); got != 1 {
+			t.Errorf("target a scraped %d times right after sync, want 1", got)
+		}
+		if got := rec.count(b); got != 1 {
+			t.Errorf("target b scraped %d times right after sync, want 1", got)
+		}
+
+		// ...then every interval.
+		time.Sleep(2 * testInterval)
+		synctest.Wait()
+		if got := rec.count(a); got != 3 {
+			t.Errorf("target a scraped %d times after 2 intervals, want 3", got)
+		}
+		if got := rec.count(b); got != 3 {
+			t.Errorf("target b scraped %d times after 2 intervals, want 3", got)
+		}
 	})
 }
 
-// assertNotScraped checks that the target isn't scraped anymore.
-func assertNotScraped(t *testing.T, rec *recordingScrapes, tg target) {
-	t.Helper()
-	before, _ := rec.snapshot(tg)
-	time.Sleep(20 * time.Millisecond)
-	if after, _ := rec.snapshot(tg); after != before {
-		t.Errorf("target %v was scraped %d more times, want 0", tg, after-before)
-	}
-}
-
-func TestScraperSetScrapesNewTargets(t *testing.T) {
-	s, rec := newTestScraperSet(t)
-
-	s.sync(t.Context(), []target{targetA, targetB})
-
-	waitForScrapes(t, rec, targetA, 3)
-	waitForScrapes(t, rec, targetB, 3)
-}
-
 func TestScraperSetSameURLDifferentExporters(t *testing.T) {
-	s, rec := newTestScraperSet(t)
+	synctest.Test(t, func(t *testing.T) {
+		s, rec := newTestScraperSet(t)
+		prometheus := target{exporter: exporterPrometheus, url: "http://a"}
+		kubelet := target{exporter: exporterKubelet, url: "http://a"}
 
-	s.sync(t.Context(), []target{targetA, targetKubeletA})
+		s.sync(t.Context(), []target{prometheus, kubelet})
+		synctest.Wait()
 
-	waitForScrapes(t, rec, targetA, 1)
-	waitForScrapes(t, rec, targetKubeletA, 1)
-	if len(s.running) != 2 {
-		t.Errorf("%d scrapers running, want 2", len(s.running))
-	}
+		if len(s.running) != 2 {
+			t.Errorf("%d scrapers running, want 2", len(s.running))
+		}
+		if got := rec.count(prometheus); got != 1 {
+			t.Errorf("Prometheus target scraped %d times, want 1", got)
+		}
+		if got := rec.count(kubelet); got != 1 {
+			t.Errorf("kubelet target scraped %d times, want 1", got)
+		}
+	})
 }
 
 func TestScraperSetKeepsUnchangedTarget(t *testing.T) {
-	s, rec := newTestScraperSet(t)
-	s.sync(t.Context(), []target{targetA})
-	waitForScrapes(t, rec, targetA, 1)
+	synctest.Test(t, func(t *testing.T) {
+		s, rec := newTestScraperSet(t)
+		a := target{exporter: exporterPrometheus, url: "http://a"}
+		s.sync(t.Context(), []target{a})
+		synctest.Wait()
 
-	s.sync(t.Context(), []target{targetA})
-	waitForScrapes(t, rec, targetA, 3)
+		s.sync(t.Context(), []target{a})
+		time.Sleep(testInterval)
+		synctest.Wait()
 
-	if _, goroutines := rec.snapshot(targetA); goroutines != 1 {
-		t.Errorf("target scraped by %d goroutines, want 1", goroutines)
-	}
+		// A restarted scraper would have scraped once more, right away.
+		if got := rec.count(a); got != 2 {
+			t.Errorf("target scraped %d times, want 2", got)
+		}
+		if got := rec.starts(a); got != 1 {
+			t.Errorf("scraper started %d times, want 1", got)
+		}
+	})
 }
 
 func TestScraperSetRestartsChangedTarget(t *testing.T) {
-	s, rec := newTestScraperSet(t)
-	s.sync(t.Context(), []target{targetA})
-	waitForScrapes(t, rec, targetA, 1)
+	synctest.Test(t, func(t *testing.T) {
+		s, rec := newTestScraperSet(t)
+		old := target{exporter: exporterPrometheus, url: "http://a", token: "old"}
+		changed := target{exporter: exporterPrometheus, url: "http://a", token: "new"}
+		s.sync(t.Context(), []target{old})
+		synctest.Wait()
 
-	changed := targetA
-	changed.token = "new"
-	s.sync(t.Context(), []target{changed})
+		s.sync(t.Context(), []target{changed})
+		time.Sleep(testInterval)
+		synctest.Wait()
 
-	if _, ok := s.running[targetA]; ok {
-		t.Errorf("the scraper of the previous target is still running")
-	}
-	assertNotScraped(t, rec, targetA)
-	waitForScrapes(t, rec, changed, 1)
+		if _, ok := s.running[old]; ok {
+			t.Errorf("the scraper of the previous target is still running")
+		}
+		if got := rec.count(old); got != 1 {
+			t.Errorf("previous target scraped %d times, want 1", got)
+		}
+		if got := rec.count(changed); got != 2 {
+			t.Errorf("changed target scraped %d times, want 2", got)
+		}
+	})
 }
 
 func TestScraperSetStopsRemovedTarget(t *testing.T) {
-	s, rec := newTestScraperSet(t)
-	s.sync(t.Context(), []target{targetA, targetB})
-	waitForScrapes(t, rec, targetB, 1)
+	synctest.Test(t, func(t *testing.T) {
+		s, rec := newTestScraperSet(t)
+		a := target{exporter: exporterPrometheus, url: "http://a"}
+		b := target{exporter: exporterPrometheus, url: "http://b"}
+		s.sync(t.Context(), []target{a, b})
+		synctest.Wait()
 
-	s.sync(t.Context(), []target{targetA})
+		s.sync(t.Context(), []target{a})
+		time.Sleep(testInterval)
+		synctest.Wait()
 
-	if _, ok := s.running[targetB]; ok {
-		t.Errorf("the scraper of the removed target is still running")
-	}
-	assertNotScraped(t, rec, targetB)
+		if _, ok := s.running[b]; ok {
+			t.Errorf("the scraper of the removed target is still running")
+		}
+		if got := rec.count(b); got != 1 {
+			t.Errorf("removed target scraped %d times, want 1", got)
+		}
+		if got := rec.count(a); got != 2 {
+			t.Errorf("kept target scraped %d times, want 2", got)
+		}
+	})
 }
 
 func TestScraperSetStopStopsAll(t *testing.T) {
-	s, rec := newTestScraperSet(t)
-	s.sync(t.Context(), []target{targetA, targetB})
-	waitForScrapes(t, rec, targetA, 1)
-	waitForScrapes(t, rec, targetB, 1)
+	synctest.Test(t, func(t *testing.T) {
+		s, rec := newTestScraperSet(t)
+		a := target{exporter: exporterPrometheus, url: "http://a"}
+		b := target{exporter: exporterPrometheus, url: "http://b"}
+		s.sync(t.Context(), []target{a, b})
+		synctest.Wait()
 
-	s.stop()
+		s.stop()
+		time.Sleep(testInterval)
+		synctest.Wait()
 
-	if len(s.running) != 0 {
-		t.Errorf("%d scrapers still registered after stop", len(s.running))
-	}
-	assertNotScraped(t, rec, targetA)
-	assertNotScraped(t, rec, targetB)
+		if len(s.running) != 0 {
+			t.Errorf("%d scrapers still registered after stop", len(s.running))
+		}
+		if got := rec.count(a); got != 1 {
+			t.Errorf("target a scraped %d times, want 1", got)
+		}
+		if got := rec.count(b); got != 1 {
+			t.Errorf("target b scraped %d times, want 1", got)
+		}
+	})
 }
