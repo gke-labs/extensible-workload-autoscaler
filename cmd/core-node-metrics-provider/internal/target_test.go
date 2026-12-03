@@ -146,3 +146,24 @@ func scrapeAll(t *testing.T, p *CoreNodeMetricsProvider, policies []*groupedPoli
 	}
 	return all
 }
+
+// TestScrapeTargetUnknownExporter checks that a target with an unknown (or
+// unset) exporter isn't scraped.
+func TestScrapeTargetUnknownExporter(t *testing.T) {
+	transport := &countingTransport{mockTransport: mockTransport{body: "# TYPE a gauge\na 1\n"}}
+	client := &http.Client{Transport: transport}
+	p := &CoreNodeMetricsProvider{httpClient: client, kubeletClient: client, kubelet: newKubeletExporter()}
+	pol := &groupedPolicy{Name: "a", Pods: []corev1.Pod{testPod("pod-1", "1.1.1.1")}}
+	use := metricUse{policy: pol, def: metricDef("metric-a", "prometheus", map[string]string{"metric": "a"}), pods: pol.Pods}
+
+	for _, tg := range []target{{url: "http://1.1.1.1:8080/metrics"}, {exporter: "other", url: "http://1.1.1.1:8080/metrics"}} {
+		rcv := receivers{tg: {use}}
+		p.receivers.Store(&rcv)
+		if got := p.scrapeTarget(t.Context(), tg); got != nil {
+			t.Errorf("scrapeTarget(%v) = %v, want nil", tg, got)
+		}
+	}
+	if n := transport.requests.Load(); n != 0 {
+		t.Errorf("scraped %d times, want 0", n)
+	}
+}

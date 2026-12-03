@@ -199,9 +199,12 @@ func (a *CoreNodeMetricsProvider) listPods(ctx context.Context, pol *groupedPoli
 	return scrapable
 }
 
+// exporterKind is the exporter that reads a scrape target.
+type exporterKind string
+
 const (
-	exporterKubelet    = "kubelet"
-	exporterPrometheus = "prometheus"
+	exporterKubelet    exporterKind = "kubelet"
+	exporterPrometheus exporterKind = "prometheus"
 )
 
 // target is an endpoint to scrape and how to scrape it. It identifies its
@@ -209,7 +212,7 @@ const (
 // previous one. It must stay comparable, and hold only what changes rarely:
 // what changes often (policies, pods) goes in its receivers.
 type target struct {
-	exporter string // exporterKubelet or exporterPrometheus.
+	exporter exporterKind
 	url      string
 	token    string // Bearer token, if the endpoint requires one.
 }
@@ -294,9 +297,12 @@ func (a *CoreNodeMetricsProvider) scrapeTarget(ctx context.Context, t target) ma
 	case exporterKubelet:
 		client = a.kubeletClient
 		exporter = a.kubelet
-	default:
+	case exporterPrometheus:
 		client = a.httpClient
 		exporter = prometheusExporter{}
+	default:
+		slog.Error("Unknown exporter for scrape target", "exporter", t.exporter, "url", t.url)
+		return nil
 	}
 
 	families, err := scrapeEndpoint(ctx, client, t.url, t.token)
