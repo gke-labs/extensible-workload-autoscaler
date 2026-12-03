@@ -8,7 +8,7 @@ import (
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 // +kubebuilder:subresource:status
 
-// ScalingPolicy is the Schema for the scalingpolicies API
+// ScalingPolicy is the Schema for the scalingpolicies API.
 type ScalingPolicy struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
@@ -19,16 +19,16 @@ type ScalingPolicy struct {
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 
-// ScalingPolicyList contains a list of ScalingPolicy
+// ScalingPolicyList contains a list of ScalingPolicy.
 type ScalingPolicyList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
 	Items           []ScalingPolicy `json:"items"`
 }
 
-// ScalingPolicySpec defines the desired state of ScalingPolicy
+// ScalingPolicySpec defines the desired state of ScalingPolicy.
 type ScalingPolicySpec struct {
-	// ScaleTargetRef points to the target resource to scale
+	// ScaleTargetRef points to the target resource to scale.
 	ScaleTargetRef CrossVersionObjectReference `json:"scaleTargetRef"`
 
 	// Horizontal defines configuration for horizontal scaling.
@@ -44,17 +44,17 @@ type ScalingPolicySpec struct {
 	Metrics []MetricDefinition `json:"metrics,omitempty"`
 
 	// Scaling defines the list of recommenders that determine the desired replica count.
-	// Logic: Desired = Max(Recommender1.Replicas, Recommender2.Replicas ...)
+	// Logic: Desired = Max(Recommender1.Replicas, Recommender2.Replicas ...).
 	Scaling []RecommenderDefinition `json:"scaling,omitempty"`
 }
 
 // HorizontalScaling defines configuration for horizontal scaling.
 type HorizontalScaling struct {
-	// MinReplicas is the lower limit for the number of replicas
+	// MinReplicas is the lower limit for the number of replicas.
 	// +kubebuilder:default=1
 	MinReplicas *int32 `json:"minReplicas,omitempty"`
 
-	// MaxReplicas is the upper limit for the number of replicas
+	// MaxReplicas is the upper limit for the number of replicas.
 	MaxReplicas int32 `json:"maxReplicas"`
 }
 
@@ -90,19 +90,19 @@ type RecommenderDefinition struct {
 // CrossVersionObjectReference contains enough information to let you identify the referred resource.
 // The target resource MUST implement the /scale subresource (e.g. Deployment, StatefulSet, ReplicaSet).
 type CrossVersionObjectReference struct {
-	// Kind of the referent; e.g. Deployment, StatefulSet
+	// Kind is the kind of the referent (e.g. Deployment, StatefulSet).
 	Kind string `json:"kind"`
 
-	// Name of the referent; e.g. my-app
+	// Name is the name of the referent (e.g. my-app).
 	Name string `json:"name"`
 
-	// APIVersion of the referent; e.g. apps/v1
+	// APIVersion is the API version of the referent (e.g. apps/v1).
 	APIVersion string `json:"apiVersion,omitempty"`
 }
 
-// MetricDefinition defines how to transform raw scraped data into a single control metric value
+// MetricDefinition defines how to transform raw scraped data into a single control metric value.
 type MetricDefinition struct {
-	// Name is the unique identifier for this control metric (e.g. "total_rps")
+	// Name is the unique identifier for this control metric (e.g. "total_rps").
 	Name string `json:"name"`
 
 	// Provider points to a MetricProviderClass by name.
@@ -171,7 +171,7 @@ type Rate struct {
 }
 
 type Distribution struct {
-	// Percentile to calculate (e.g. "p99", "p95").
+	// Percentile is the percentile to calculate (e.g. "p99", "p95").
 	Percentile string `json:"percentile"`
 
 	// Aggregation defines how to combine percentiles from multiple pods.
@@ -188,7 +188,7 @@ type DecayingDistribution struct {
 	// Example: "0.1" (for CPU cores) or "100Mi" (for Memory).
 	BucketSize string `json:"bucketSize"`
 
-	// Percentile to calculate (e.g. "p100", "p99").
+	// Percentile is the percentile to calculate (e.g. "p100", "p99").
 	Percentile string `json:"percentile"`
 
 	// Rate calculates a rate over the specified window before sampling.
@@ -219,7 +219,7 @@ type Aggregation struct {
 //	    op: "Max"
 //	    window: "1m"
 type TemporalAggregation struct {
-	// The time window aggregation operator. One of 'Avg', 'Last', or 'Max'.
+	// Op is the time window aggregation operator. One of 'Avg', 'Last', or 'Max'.
 	Op string `json:"op,omitempty"`
 	// Window is the duration of the aggregation temporal window.
 	// Example: "30s", "1m".
@@ -259,7 +259,7 @@ type SeriesAggregation struct {
 	Label string `json:"label,omitempty"`
 }
 
-// ScalingPolicyStatus defines the observed state of ScalingPolicy
+// ScalingPolicyStatus defines the observed state of ScalingPolicy.
 type ScalingPolicyStatus struct {
 	// CurrentReplicas is the current number of replicas of the target workload.
 	CurrentReplicas int32 `json:"currentReplicas"`
@@ -272,7 +272,7 @@ type ScalingPolicyStatus struct {
 	Selector string `json:"selector,omitempty"`
 
 	// LastUpdated is the timestamp of the last recommendation calculation (ISO8601).
-	LastUpdated string `json:"lastUpdated"` // ISO8601
+	LastUpdated string `json:"lastUpdated"`
 
 	// Recommendations lists the latest recommendation of each recommender.
 	Recommendations []RecommendationStatus `json:"recommendations,omitempty"`
@@ -282,10 +282,12 @@ type ScalingPolicyStatus struct {
 }
 
 type MetricStatus struct {
-	Name        string `json:"name"`
-	LastUpdated string `json:"lastUpdated"` // ISO8601
-	Value       string `json:"value"`       // Float as string
-	Error       string `json:"error,omitempty"`
+	Name string `json:"name"`
+	// LastUpdated is the timestamp of the last update (ISO8601).
+	LastUpdated string `json:"lastUpdated"`
+	// Value is the float value represented as a string.
+	Value string `json:"value"`
+	Error string `json:"error,omitempty"`
 }
 
 type RecommendationStatus struct {
@@ -312,8 +314,8 @@ type ResourceRecommendation struct {
 // PodResourceRecommendation targets a specific pod.
 type PodResourceRecommendation struct {
 	PodName string `json:"podName"`
-	// Resources for a container of the pod, or for the pod itself when
-	// ContainerName is empty.
+	// Resources holds recommendations for a container of the pod, or for the pod
+	// itself when ContainerName is empty.
 	Resources *ResourceRecommendation `json:"resources,omitempty"`
 }
 
@@ -332,7 +334,7 @@ type MetricProviderClass struct {
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 
-// MetricProviderClassList contains a list of MetricProviderClass
+// MetricProviderClassList contains a list of MetricProviderClass.
 type MetricProviderClassList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
@@ -362,7 +364,7 @@ type RecommenderClass struct {
 
 // +k8s:deepcopy-gen:interfaces=k8s.io/apimachinery/pkg/runtime.Object
 
-// RecommenderClassList contains a list of RecommenderClass
+// RecommenderClassList contains a list of RecommenderClass.
 type RecommenderClassList struct {
 	metav1.TypeMeta `json:",inline"`
 	metav1.ListMeta `json:"metadata,omitempty"`
