@@ -254,8 +254,8 @@ type SeriesAggregation struct {
 	// +kubebuilder:validation:Enum=Sum;Avg;Min;Max
 	// +kubebuilder:default="Sum"
 	Op string `json:"op,omitempty"`
-	// Label is a label to aggregate and remove. An empty string or "*"
-	// aggregates and removes all remaining labels.
+	// Label is a label to aggregate and remove. Optional: if empty, aggregates
+	// and removes all remaining labels.
 	Label string `json:"label,omitempty"`
 }
 

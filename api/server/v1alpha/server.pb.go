@@ -2414,7 +2414,8 @@ type SeriesAggregation_builder struct {
 
 	// The cross-series aggregation operator: "Min", "Max", "Sum", or "Avg".
 	Op *string
-	// The label to aggregate and remove. Empty or "*" removes all remaining labels.
+	// The label to aggregate and remove.  Optional: if empty, aggregates and
+	// removes all remaining labels.
 	Label *string
 }
 

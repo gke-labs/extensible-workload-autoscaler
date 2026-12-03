@@ -85,8 +85,8 @@ spec:
                             properties:
                               label:
                                 description: |-
-                                  Label is a label to aggregate and remove. An empty string or "*"
-                                  aggregates and removes all remaining labels.
+                                  Label is a label to aggregate and remove. Optional: if empty, aggregates
+                                  and removes all remaining labels.
                                 type: string
                               op:
                                 default: Sum

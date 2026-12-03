@@ -376,25 +376,23 @@ func TestPipelineSeriesAggregation(t *testing.T) {
 		}
 	})
 
-	t.Run("wildcard and empty label drop all remaining labels", func(t *testing.T) {
-		for _, lbl := range []string{"", "*"} {
-			def := pb.MetricDefinition_builder{
-				Name: new("reqs"),
-				Aggregation: pb.Aggregation_builder{
-					Series: []*pb.SeriesAggregation{
-						pb.SeriesAggregation_builder{Op: new("Sum"), Label: new(lbl)}.Build(),
-					},
-				}.Build(),
-			}.Build()
+	t.Run("empty label drops all remaining labels", func(t *testing.T) {
+		def := pb.MetricDefinition_builder{
+			Name: new("reqs"),
+			Aggregation: pb.Aggregation_builder{
+				Series: []*pb.SeriesAggregation{
+					pb.SeriesAggregation_builder{Op: new("Sum")}.Build(),
+				},
+			}.Build(),
+		}.Build()
 
-			agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "", nil)
-			s1 := newSeries(agg, def, map[string]string{label.Pod: "p1", "method": "GET"}, model.Sample{Timestamp: t0, Value: 10})
-			s2 := newSeries(agg, def, map[string]string{label.Pod: "p2", "method": "POST"}, model.Sample{Timestamp: t0, Value: 25})
+		agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "", nil)
+		s1 := newSeries(agg, def, map[string]string{label.Pod: "p1", "method": "GET"}, model.Sample{Timestamp: t0, Value: 10})
+		s2 := newSeries(agg, def, map[string]string{label.Pod: "p2", "method": "POST"}, model.Sample{Timestamp: t0, Value: 25})
 
-			res := agg.Reduce(slices.Values([]*model.Series{s1, s2}), workload, t0)
-			if len(res) != 1 || len(res[0].labels) != 0 || res[0].sample.Value != 35 {
-				t.Errorf("label=%q: got %+v, want global value 35", lbl, res)
-			}
+		res := agg.Reduce(slices.Values([]*model.Series{s1, s2}), workload, t0)
+		if len(res) != 1 || len(res[0].labels) != 0 || res[0].sample.Value != 35 {
+			t.Errorf("got %+v, want global value 35", res)
 		}
 	})
 }
