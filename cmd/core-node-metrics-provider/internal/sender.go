@@ -6,24 +6,54 @@ import (
 	"sync/atomic"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+	"k8s.io/apimachinery/pkg/util/wait"
+
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 )
+
+// defaultRetryBackoff is the backoff of the retries of a failed send: the
+// delay doubles from 500 ms, plus up to 20% jitter, and a request is given up
+// after 5 sends (Steps), i.e. after about 8 s of retries.
+var defaultRetryBackoff = wait.Backoff{
+	Duration: 500 * time.Millisecond,
+	Factor:   2,
+	Jitter:   0.2,
+	Steps:    5,
+}
+
+// retryable reports whether a failed send may succeed if retried: the
+// Server is unavailable or overloaded, or the send timed out. Other errors,
+// e.g. an unknown policy, would fail again.
+func retryable(err error) bool {
+	switch status.Code(err) {
+	case codes.Unavailable, codes.DeadlineExceeded, codes.ResourceExhausted:
+		return true
+	}
+	return false
+}
 
 // sender sends the IngestMetrics requests of the scrapers from a single
 // goroutine, so that scraping never waits on the Server. The requests wait in
 // a bounded queue: when it's full, the oldest request is dropped.
+//
+// A send that fails with a retryable error is retried with exponential
+// backoff, up to a number of attempts.
 type sender struct {
-	send         func(ctx context.Context, req *pb.IngestMetricsRequest)
+	send         func(ctx context.Context, req *pb.IngestMetricsRequest) error
 	queue        chan *pb.IngestMetricsRequest
 	flushTimeout time.Duration
+	backoff      wait.Backoff
 	dropped      atomic.Int64
 }
 
-func newSender(queueSize int, flushTimeout time.Duration, send func(ctx context.Context, req *pb.IngestMetricsRequest)) *sender {
+func newSender(queueSize int, flushTimeout time.Duration, send func(ctx context.Context, req *pb.IngestMetricsRequest) error) *sender {
 	return &sender{
 		send:         send,
 		queue:        make(chan *pb.IngestMetricsRequest, queueSize),
 		flushTimeout: flushTimeout,
+		backoff:      defaultRetryBackoff,
 	}
 }
 
@@ -60,8 +90,30 @@ func (s *sender) run(ctx context.Context) {
 				s.flush(req)
 				return
 			}
-			s.send(ctx, req)
+			s.sendWithRetry(ctx, req)
 		}
+	}
+}
+
+// sendWithRetry sends a request, retrying it with s.backoff while the error
+// is retryable, until the last attempt or until the context is done.
+func (s *sender) sendWithRetry(ctx context.Context, req *pb.IngestMetricsRequest) {
+	attempts := 0
+	err := wait.ExponentialBackoffWithContext(ctx, s.backoff, func(ctx context.Context) (bool, error) {
+		attempts++
+		err := s.send(ctx, req)
+		switch {
+		case err == nil:
+			return true, nil
+		case retryable(err):
+			slog.Debug("Send failed with a retryable error", "attempt", attempts, "error", err)
+			return false, nil
+		default:
+			return false, err
+		}
+	})
+	if err != nil {
+		slog.Error("Failed to send batch", "attempts", attempts, "error", err)
 	}
 }
 
@@ -71,12 +123,12 @@ func (s *sender) flush(first ...*pb.IngestMetricsRequest) {
 	ctx, cancel := context.WithTimeout(context.Background(), s.flushTimeout)
 	defer cancel()
 	for _, req := range first {
-		s.send(ctx, req)
+		s.sendWithRetry(ctx, req)
 	}
 	for ctx.Err() == nil {
 		select {
 		case req := <-s.queue:
-			s.send(ctx, req)
+			s.sendWithRetry(ctx, req)
 		default:
 			return
 		}

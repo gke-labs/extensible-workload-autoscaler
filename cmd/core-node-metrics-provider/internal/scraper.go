@@ -372,7 +372,8 @@ func (a *CoreNodeMetricsProvider) scrapeAndSend(ctx context.Context, t target) {
 	}
 }
 
-func (a *CoreNodeMetricsProvider) sendBatch(ctx context.Context, pbReq *pb.IngestMetricsRequest) {
+// sendBatch sends a request to the Server, with a 5 s timeout.
+func (a *CoreNodeMetricsProvider) sendBatch(ctx context.Context, pbReq *pb.IngestMetricsRequest) error {
 	pbReq.SetClusterName(a.clusterName)
 
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -381,10 +382,10 @@ func (a *CoreNodeMetricsProvider) sendBatch(ctx context.Context, pbReq *pb.Inges
 	slog.Debug("Sending metrics batch", "policies", len(pbReq.GetPolicyMetrics()))
 	resp, err := a.grpcClient.IngestMetrics(ctx, pbReq)
 	if err != nil {
-		slog.Error("Failed to send batch", "error", err)
-		return
+		return err
 	}
 	slog.Debug("Batch sent", "success", resp.GetSuccess())
+	return nil
 }
 
 // shouldScrape reports whether the metrics of a pod can be scraped: only a

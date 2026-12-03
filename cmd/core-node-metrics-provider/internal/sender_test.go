@@ -8,6 +8,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 )
 
@@ -23,7 +26,7 @@ type recordingSend struct {
 	block chan struct{}
 }
 
-func (r *recordingSend) send(ctx context.Context, req *pb.IngestMetricsRequest) {
+func (r *recordingSend) send(ctx context.Context, req *pb.IngestMetricsRequest) error {
 	if r.block != nil {
 		select {
 		case <-r.block:
@@ -33,6 +36,7 @@ func (r *recordingSend) send(ctx context.Context, req *pb.IngestMetricsRequest) 
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.names = append(r.names, req.GetClusterName())
+	return nil
 }
 
 func (r *recordingSend) sent() []string {
@@ -97,10 +101,12 @@ func TestSenderSendsInOrder(t *testing.T) {
 func TestSenderSendsQueuedOnShutdown(t *testing.T) {
 	for range 100 {
 		sent := 0
-		s := newSender(1, time.Second, func(ctx context.Context, _ *pb.IngestMetricsRequest) {
-			if ctx.Err() == nil {
-				sent++
+		s := newSender(1, time.Second, func(ctx context.Context, _ *pb.IngestMetricsRequest) error {
+			if err := ctx.Err(); err != nil {
+				return status.FromContextError(err).Err()
 			}
+			sent++
+			return nil
 		})
 		s.enqueue(testRequest("a"))
 		ctx, cancel := context.WithCancel(t.Context())
@@ -110,4 +116,63 @@ func TestSenderSendsQueuedOnShutdown(t *testing.T) {
 			t.Fatalf("sent %d requests, want 1", sent)
 		}
 	}
+}
+
+// TestSenderRetries checks which errors are retried, and how many times. It
+// runs in a synctest bubble, whose fake clock makes the backoff delays
+// instant.
+func TestSenderRetries(t *testing.T) {
+	unavailable := status.Error(codes.Unavailable, "")
+	tests := []struct {
+		name      string
+		errs      []error // The error of each send; nil once exhausted.
+		wantSends int
+	}{
+		{name: "success", wantSends: 1},
+		{name: "unavailable, then success", errs: []error{unavailable, unavailable}, wantSends: 3},
+		{name: "deadline exceeded, then success", errs: []error{status.Error(codes.DeadlineExceeded, "")}, wantSends: 2},
+		{name: "not found is not retried", errs: []error{status.Error(codes.NotFound, "policy not found")}, wantSends: 1},
+		{name: "invalid argument is not retried", errs: []error{status.Error(codes.InvalidArgument, "")}, wantSends: 1},
+		{
+			name:      "gives up after the last attempt",
+			errs:      []error{unavailable, unavailable, unavailable, unavailable, unavailable, unavailable},
+			wantSends: defaultRetryBackoff.Steps,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				sends := 0
+				s := newSender(1, time.Second, func(ctx context.Context, req *pb.IngestMetricsRequest) error {
+					sends++
+					if sends <= len(tc.errs) {
+						return tc.errs[sends-1]
+					}
+					return nil
+				})
+				s.sendWithRetry(t.Context(), testRequest("a"))
+				if sends != tc.wantSends {
+					t.Errorf("sent %d times, want %d", sends, tc.wantSends)
+				}
+			})
+		})
+	}
+}
+
+// TestSenderRetryStopsOnCancel checks that retries stop when the context is
+// cancelled.
+func TestSenderRetryStopsOnCancel(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		sends := 0
+		s := newSender(1, time.Second, func(context.Context, *pb.IngestMetricsRequest) error {
+			sends++
+			cancel()
+			return status.Error(codes.Unavailable, "")
+		})
+		s.sendWithRetry(ctx, testRequest("a"))
+		if sends != 1 {
+			t.Errorf("sent %d times, want 1", sends)
+		}
+	})
 }
