@@ -53,8 +53,6 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: sample-vpa-custom-app
-  minReplicas: 1
-  maxReplicas: 5
 
   # The CPU target is the P95 of the usage, with a shorter half-life. VPA
   # creates the other metrics it needs: the CPU bounds (P50 and P99) with the

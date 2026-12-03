@@ -53,8 +53,6 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: sample-vpa-app
-  minReplicas: 1
-  maxReplicas: 5
 
   # VPA creates the metrics it needs: for CPU and memory, the P90 of the usage
   # as the target, and the P50 and P99 as the bounds. Pods whose requests fall

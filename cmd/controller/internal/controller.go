@@ -442,7 +442,7 @@ func (c *Controller) actuate(policy *xasv1.ScalingPolicy, targetResource schema.
 	}
 
 	// Actuation Policy & Fallback
-	if policy.Spec.ActuationPolicy != nil && policy.Spec.ActuationPolicy.InPlaceFallback == "EvictOnFailure" && selector != "" {
+	if policy.Spec.Vertical != nil && policy.Spec.Vertical.ActuationPolicy != nil && policy.Spec.Vertical.ActuationPolicy.InPlaceFallback == "EvictOnFailure" && selector != "" {
 		pods, err := c.kubeclientset.CoreV1().Pods(policy.Namespace).List(context.TODO(), metav1.ListOptions{LabelSelector: selector})
 		if err == nil {
 			for _, pod := range pods.Items {
@@ -648,18 +648,21 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 			Name:      new(p.Spec.ScaleTargetRef.Name),
 			Namespace: new(p.Namespace),
 		}.Build(),
-		MinReplicas: new(int32(1)),
-		MaxReplicas: new(p.Spec.MaxReplicas),
-		Metrics:     metrics,
-		Scaling:     scaling,
-		Selector:    new(selector),
+		Metrics:  metrics,
+		Scaling:  scaling,
+		Selector: new(selector),
 	}.Build()
 	if err == nil {
 		pol.SetEtag(sp.GetEtag())
 		pol.SetRecommenderMetrics(sp.GetRecommenderMetrics())
 	}
-	if p.Spec.MinReplicas != nil {
-		pol.SetMinReplicas(*p.Spec.MinReplicas)
+	if p.Spec.Horizontal != nil {
+		if p.Spec.Horizontal.MinReplicas != nil {
+			pol.SetMinReplicas(*p.Spec.Horizontal.MinReplicas)
+		} else {
+			pol.SetMinReplicas(1)
+		}
+		pol.SetMaxReplicas(p.Spec.Horizontal.MaxReplicas)
 	}
 
 	updatePolicyRequest := pb.UpdatePolicyRequest_builder{

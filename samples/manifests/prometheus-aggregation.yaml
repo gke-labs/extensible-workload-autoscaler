@@ -55,8 +55,9 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: prometheus-aggregation
-  minReplicas: 1
-  maxReplicas: 10
+  horizontal:
+    minReplicas: 1
+    maxReplicas: 10
 
   metrics:
     - name: "requests_total"

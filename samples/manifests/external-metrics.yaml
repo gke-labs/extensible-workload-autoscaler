@@ -41,8 +41,9 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: external-metrics-consumer
-  minReplicas: 1
-  maxReplicas: 10
+  horizontal:
+    minReplicas: 1
+    maxReplicas: 10
 
   metrics:
     - name: "queue_depth"
