@@ -17,7 +17,7 @@ spec:
   - name: v1
     schema:
       openAPIV3Schema:
-        description: ScalingPolicy is the Schema for the scalingpolicies API
+        description: ScalingPolicy is the Schema for the scalingpolicies API.
         properties:
           apiVersion:
             description: |-
@@ -37,7 +37,7 @@ spec:
           metadata:
             type: object
           spec:
-            description: ScalingPolicySpec defines the desired state of ScalingPolicy
+            description: ScalingPolicySpec defines the desired state of ScalingPolicy.
             properties:
               horizontal:
                 description: |-
@@ -46,12 +46,13 @@ spec:
                 properties:
                   maxReplicas:
                     description: MaxReplicas is the upper limit for the number of
-                      replicas
+                      replicas.
                     format: int32
                     type: integer
                   minReplicas:
+                    default: 1
                     description: MinReplicas is the lower limit for the number of
-                      replicas
+                      replicas.
                     format: int32
                     type: integer
                 required:
@@ -63,7 +64,7 @@ spec:
                   Optional.
                 items:
                   description: MetricDefinition defines how to transform raw scraped
-                    data into a single control metric value
+                    data into a single control metric value.
                   properties:
                     aggregation:
                       description: Aggregation defines custom temporal and cross-series
@@ -75,22 +76,28 @@ spec:
                             description: "SeriesAggregation defines aggregation across
                               timeseries. It is applied after\ntemporal aggregation.\n\nFor
                               example, the following removes the label 'location',
-                              only keeping the\nvalue with the maximum value.\n\n\taggregation:\n\t
+                              only keeping the\nentry with the maximum value.\n\n\taggregation:\n\t
                               \ series:\n\t  - label: \"location\"\n\t    op: \"Max\"\n\nIt
-                              turns metrics:\n\n\tfoo{pod='a', location='us-west'}
+                              turns timeseries:\n\n\tfoo{pod='a', location='us-west'}
                               3\n\tfoo{pod='a', location='us-east'} 4\n\tfoo{pod='b',
                               location='us-west'} 2\n\tfoo{pod='b', location='us-east'}
                               5\n\ninto:\n\n\tfoo{pod='a'} 4\n\tfoo{pod='b'} 5"
                             properties:
                               label:
                                 description: |-
-                                  Label is a label to aggregate and remove. An empty string or "*"
-                                  aggregates and removes all remaining labels.
+                                  Label is a label to aggregate and remove. Optional: if empty, aggregates
+                                  and removes all remaining labels.
                                 type: string
                               op:
+                                default: Sum
                                 description: |-
                                   Op is the cross-series aggregation operator. One of 'Min', 'Max', 'Sum',
                                   or 'Avg'.
+                                enum:
+                                - Sum
+                                - Avg
+                                - Min
+                                - Max
                                 type: string
                             type: object
                           type: array
@@ -98,8 +105,8 @@ spec:
                           description: Temporal defines aggregation over a time window.
                           properties:
                             op:
-                              description: The time window aggregation operator. One
-                                of 'Avg', 'Last', or 'Max'.
+                              description: Op is the time window aggregation operator.
+                                One of 'Avg', 'Last', or 'Max'.
                               type: string
                             window:
                               description: |-
@@ -123,7 +130,8 @@ spec:
                             Example: "24h".
                           type: string
                         percentile:
-                          description: Percentile to calculate (e.g. "p100", "p99").
+                          description: Percentile is the percentile to calculate (e.g.
+                            "p100", "p99").
                           type: string
                         rate:
                           description: |-
@@ -146,7 +154,8 @@ spec:
                             Supported: "Avg", "Sum", "Max", "Min". Default: "Max".
                           type: string
                         percentile:
-                          description: Percentile to calculate (e.g. "p99", "p95").
+                          description: Percentile is the percentile to calculate (e.g.
+                            "p99", "p95").
                           type: string
                       required:
                       - percentile
@@ -185,7 +194,7 @@ spec:
                       type: object
                     name:
                       description: Name is the unique identifier for this control
-                        metric (e.g. "total_rps")
+                        metric (e.g. "total_rps").
                       type: string
                     params:
                       additionalProperties:
@@ -228,16 +237,18 @@ spec:
                   type: object
                 type: array
               scaleTargetRef:
-                description: ScaleTargetRef points to the target resource to scale
+                description: ScaleTargetRef points to the target resource to scale.
                 properties:
                   apiVersion:
-                    description: APIVersion of the referent; e.g. apps/v1
+                    description: APIVersion is the API version of the referent (e.g.
+                      apps/v1).
                     type: string
                   kind:
-                    description: Kind of the referent; e.g. Deployment, StatefulSet
+                    description: Kind is the kind of the referent (e.g. Deployment,
+                      StatefulSet).
                     type: string
                   name:
-                    description: Name of the referent; e.g. my-app
+                    description: Name is the name of the referent (e.g. my-app).
                     type: string
                 required:
                 - kind
@@ -246,7 +257,7 @@ spec:
               scaling:
                 description: |-
                   Scaling defines the list of recommenders that determine the desired replica count.
-                  Logic: Desired = Max(Recommender1.Replicas, Recommender2.Replicas ...)
+                  Logic: Desired = Max(Recommender1.Replicas, Recommender2.Replicas ...).
                 items:
                   properties:
                     mode:
@@ -257,6 +268,8 @@ spec:
                     name:
                       description: Name is the unique identifier for this recommender
                         instance within the policy.
+                      maxLength: 63
+                      pattern: ^[a-z]([a-z0-9-_]*[a-z0-9])?$
                       type: string
                     params:
                       additionalProperties:
@@ -291,7 +304,7 @@ spec:
             - scaleTargetRef
             type: object
           status:
-            description: ScalingPolicyStatus defines the observed state of ScalingPolicy
+            description: ScalingPolicyStatus defines the observed state of ScalingPolicy.
             properties:
               currentReplicas:
                 description: CurrentReplicas is the current number of replicas of
@@ -315,10 +328,13 @@ spec:
                     error:
                       type: string
                     lastUpdated:
+                      description: LastUpdated is the timestamp of the last update
+                        (ISO8601).
                       type: string
                     name:
                       type: string
                     value:
+                      description: Value is the float value represented as a string.
                       type: string
                   required:
                   - lastUpdated
@@ -344,8 +360,8 @@ spec:
                             type: string
                           resources:
                             description: |-
-                              Resources for a container of the pod, or for the pod itself when
-                              ContainerName is empty.
+                              Resources holds recommendations for a container of the pod, or for the pod
+                              itself when ContainerName is empty.
                             properties:
                               containerName:
                                 description: |-

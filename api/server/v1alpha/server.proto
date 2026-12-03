@@ -286,7 +286,8 @@ message TemporalAggregation {
 message SeriesAggregation {
   // The cross-series aggregation operator: "Min", "Max", "Sum", or "Avg".
   string op = 1 [(google.api.field_behavior) = REQUIRED];
-  // The label to aggregate and remove. Empty or "*" removes all remaining labels.
+  // The label to aggregate and remove.  Optional: if empty, aggregates and
+	// removes all remaining labels.
   string label = 2 [(google.api.field_behavior) = OPTIONAL];
 }
 

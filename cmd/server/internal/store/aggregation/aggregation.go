@@ -124,7 +124,7 @@ func (a *DimensionalSeriesAggregation) Reduce(series iter.Seq[*model.Series], wo
 }
 
 // SeriesAggregationStep drops Label (or all remaining labels when Label is
-// empty or "*") and merges aggregates that share the remaining labels using
+// empty) and merges aggregates that share the remaining labels using
 // Reducer.
 type SeriesAggregationStep struct {
 	Label   string
@@ -155,7 +155,7 @@ func (a *PipelineSeriesAggregation) Reduce(series iter.Seq[*model.Series], workl
 	}
 
 	for _, step := range a.Steps {
-		if step.Label == "" || step.Label == "*" {
+		if step.Label == "" {
 			for _, agg := range aggregates {
 				agg.labels = nil
 			}
