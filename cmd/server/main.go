@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"log/slog"
 	"net"
@@ -84,7 +85,9 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
-		encoder.Encode(state)
+		if err := encoder.Encode(state); err != nil {
+			slog.Error("Failed to encode store state", "error", err)
+		}
 	})
 
 	httpServer := &http.Server{
@@ -94,7 +97,7 @@ func main() {
 
 	slog.Info("xAS Metrics starting", "port", metricsPort)
 	go func() {
-		if err := httpServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			slog.Error("Metrics server failed", "error", err)
 			os.Exit(1)
 		}

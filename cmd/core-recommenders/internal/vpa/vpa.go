@@ -1,6 +1,7 @@
 package vpa
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math"
@@ -423,7 +424,7 @@ func getMaxVal(podMetrics map[string]*pb.ContainerMetrics, containerName, metric
 func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 	container := strings.TrimSpace(def.GetParams()["container"])
 	if container == "" {
-		return nil, fmt.Errorf("container is undefined. For VPA to work, one container needs to be defined.")
+		return nil, errors.New("container is undefined: one container needs to be defined for VPA")
 	}
 
 	// The metrics configured by the user, per resource and slot.
@@ -460,7 +461,7 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 		if s := def.GetParams()[marginParam]; s != "" {
 			margin, err = strconv.ParseFloat(strings.TrimSpace(s), 64)
 			if err != nil {
-				return nil, fmt.Errorf("invalid %s provided %s. The value needs to represent a float64. err: %w", marginParam, s, err)
+				return nil, fmt.Errorf("invalid %s %q: must be a float64: %w", marginParam, s, err)
 			}
 		}
 		var limitRatio *big.Rat

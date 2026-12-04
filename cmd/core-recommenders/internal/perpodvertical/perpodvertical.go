@@ -270,7 +270,7 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 	if minCpuStr := getParam(def.GetParams(), "minCpu", "min_cpu"); minCpuStr != "" {
 		q, err := resource.ParseQuantity(minCpuStr)
 		if err != nil {
-			return nil, fmt.Errorf("invalid minCpu quantity: %v", err)
+			return nil, fmt.Errorf("invalid minCpu quantity: %w", err)
 		}
 		cfg.minCpu = q.MilliValue()
 	}
@@ -278,7 +278,7 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 	if maxCpuStr := getParam(def.GetParams(), "maxCpu", "max_cpu"); maxCpuStr != "" {
 		q, err := resource.ParseQuantity(maxCpuStr)
 		if err != nil {
-			return nil, fmt.Errorf("invalid maxCpu quantity: %v", err)
+			return nil, fmt.Errorf("invalid maxCpu quantity: %w", err)
 		}
 		cfg.maxCpu = q.MilliValue()
 	}
@@ -286,7 +286,7 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 	if minMemStr := getParam(def.GetParams(), "minMemory", "min_memory"); minMemStr != "" {
 		q, err := resource.ParseQuantity(minMemStr)
 		if err != nil {
-			return nil, fmt.Errorf("invalid minMemory quantity: %v", err)
+			return nil, fmt.Errorf("invalid minMemory quantity: %w", err)
 		}
 		cfg.minMemory = q.Value()
 	}
@@ -294,7 +294,7 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 	if maxMemStr := getParam(def.GetParams(), "maxMemory", "max_memory"); maxMemStr != "" {
 		q, err := resource.ParseQuantity(maxMemStr)
 		if err != nil {
-			return nil, fmt.Errorf("invalid maxMemory quantity: %v", err)
+			return nil, fmt.Errorf("invalid maxMemory quantity: %w", err)
 		}
 		cfg.maxMemory = q.Value()
 	}
