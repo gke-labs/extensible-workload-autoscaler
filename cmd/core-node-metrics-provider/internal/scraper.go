@@ -27,6 +27,19 @@ import (
 	listers "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/listers/xas/v1"
 )
 
+const (
+	// reconcileInterval is the interval between two reconciliations of the
+	// scrape targets with the policies and their pods.
+	reconcileInterval = 5 * time.Second
+	// scrapeInterval is the interval between two scrapes of an endpoint.
+	scrapeInterval = 5 * time.Second
+	// sendQueueSize is the maximum number of requests waiting to be sent.
+	sendQueueSize = 500
+	// sendFlushTimeout bounds the time spent sending the queued requests on
+	// shutdown.
+	sendFlushTimeout = 5 * time.Second
+)
+
 type SampleState struct {
 	Timestamp int64
 	Value     float64
@@ -57,14 +70,6 @@ type CoreNodeMetricsProvider struct {
 	// sender sends the requests of the scrapers to the Server.
 	sender *sender
 }
-
-const (
-	// sendQueueSize is the maximum number of requests waiting to be sent.
-	sendQueueSize = 500
-	// sendFlushTimeout bounds the time spent sending the queued requests on
-	// shutdown.
-	sendFlushTimeout = 5 * time.Second
-)
 
 func NewCoreNodeMetricsProvider(kubeClient kubernetes.Interface, providerLister listers.MetricProviderClassLister, serverAddress, nodeName, hostIP, clusterName string) (*CoreNodeMetricsProvider, error) {
 	token, _ := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/token")
@@ -97,13 +102,6 @@ func NewCoreNodeMetricsProvider(kubeClient kubernetes.Interface, providerLister 
 	return a, nil
 }
 
-// reconcileInterval is the interval between two reconciliations of the
-// scrape targets with the policies and their pods.
-const reconcileInterval = 5 * time.Second
-
-// scrapeInterval is the interval between two scrapes of an endpoint.
-const scrapeInterval = 5 * time.Second
-
 // Run runs one goroutine per scrape target, and reconciles the scrape targets
 // with the policies and their pods every reconcileInterval, until the context
 // is cancelled.
@@ -123,7 +121,7 @@ func (a *CoreNodeMetricsProvider) Run(ctx context.Context) {
 		<-sendingDone
 	}()
 
-	scrapers := newScraperSet(scrapeInterval, a.scrapeAndSend)
+	scrapers := newScraperSet(a.scrapeAndSend)
 	defer scrapers.stop()
 
 	ticker := time.NewTicker(reconcileInterval)
@@ -241,7 +239,8 @@ const (
 type target struct {
 	exporter exporterKind
 	url      string
-	token    string // Bearer token, if the endpoint requires one.
+	token    string        // Bearer token, if the endpoint requires one.
+	interval time.Duration // Interval between two scrapes of the endpoint.
 }
 
 // receivers maps each target to the metrics that read it.
@@ -279,6 +278,7 @@ func (a *CoreNodeMetricsProvider) buildReceivers(policies []*groupedPolicy) rece
 					exporter: exporterKubelet,
 					url:      endpointURL("https", a.hostIP, param(m, class, "port"), param(m, class, "path"), "10250", "/metrics/resource"),
 					token:    a.token,
+					interval: scrapeInterval,
 				}
 				rcv[t] = append(rcv[t], metricUse{policy: pol, def: m, class: class, pods: pol.Pods})
 
@@ -294,6 +294,7 @@ func (a *CoreNodeMetricsProvider) buildReceivers(policies []*groupedPolicy) rece
 					t := target{
 						exporter: exporterPrometheus,
 						url:      endpointURL("http", pod.Status.PodIP, param(m, class, "port"), param(m, class, "path"), "8080", "/metrics"),
+						interval: scrapeInterval,
 					}
 					rcv[t] = append(rcv[t], metricUse{policy: pol, def: m, class: class, pods: []corev1.Pod{pod}})
 				}
