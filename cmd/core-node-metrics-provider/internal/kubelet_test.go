@@ -245,7 +245,7 @@ func TestProcessKubeletMetric(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			e := newKubeletExporter()
+			e := newKubeletExporter("")
 
 			// T0: a previous scrape, which a rate (utilization) needs. The
 			// samples it reports are not checked.
@@ -263,6 +263,40 @@ func TestProcessKubeletMetric(t *testing.T) {
 
 			if diff := cmp.Diff(tc.want, got, protocmp.Transform(), protocmp.IgnoreDefaultScalars(), cmpopts.EquateApprox(0, 0.0001)); diff != "" {
 				t.Errorf("Mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// TestKubeletNodeLabel checks that the kubelet samples are labelled with the
+// node name, unless it's unknown.
+func TestKubeletNodeLabel(t *testing.T) {
+	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"}}
+	def := pb.MetricDefinition_builder{
+		Name:     new("mem_bytes"),
+		Provider: new("kubelet"),
+		Params:   map[string]string{"type": "memory"},
+	}.Build()
+	metrics := map[string]*KubeletPodMetrics{"default/test-pod": {Containers: map[string]*KubeletContainerMetrics{
+		"main": {MemoryBytes: new(1024.0)},
+	}}}
+
+	tests := []struct {
+		name     string
+		nodeName string
+		want     map[string]string
+	}{
+		{name: "node_name", nodeName: "node-1", want: map[string]string{"kubernetes.io/hostname": "node-1"}},
+		{name: "no_node_name", nodeName: "", want: nil},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			batches := newKubeletExporter(tc.nodeName).processKubeletMetric(pod, def, metrics, nil)
+			if len(batches) != 1 || len(batches[0].GetSamples()) != 1 {
+				t.Fatalf("processKubeletMetric() = %v, want 1 batch of 1 sample", batches)
+			}
+			if diff := cmp.Diff(tc.want, batches[0].GetSamples()[0].GetLabels(), cmpopts.EquateEmpty()); diff != "" {
+				t.Errorf("sample labels mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

@@ -413,7 +413,7 @@ func exportPrometheus(t *testing.T, client *http.Client, pod corev1.Pod, def *pb
 	p := &CoreNodeMetricsProvider{
 		httpClient:     client,
 		providerLister: testClassLister(t, c),
-		kubelet:        newKubeletExporter(),
+		kubelet:        newKubeletExporter(""),
 	}
 	pol := &groupedPolicy{Pods: []corev1.Pod{pod}, Metrics: []*pb.MetricDefinition{def}}
 	return scrapeAll(t, p, []*groupedPolicy{pol})[pol]
