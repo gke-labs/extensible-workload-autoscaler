@@ -1,8 +1,11 @@
 package internal
 
 import (
+	"bytes"
 	"context"
+	"log/slog"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -175,4 +178,43 @@ func TestSenderRetryStopsOnCancel(t *testing.T) {
 			t.Errorf("sent %d times, want 1", sends)
 		}
 	})
+}
+
+// TestSenderShutdownLogs checks that a request dropped on shutdown isn't
+// logged as an error, while a failed send is.
+func TestSenderShutdownLogs(t *testing.T) {
+	tests := []struct {
+		name      string
+		shutdown  bool // Whether the send cancels the context, as a shutdown would.
+		err       error
+		wantError bool
+	}{
+		{name: "shutdown_during_retries", shutdown: true, err: status.Error(codes.Unavailable, "")},
+		{name: "send_canceled_by_shutdown", shutdown: true, err: status.Error(codes.Canceled, "")},
+		{name: "non_retryable_error", err: status.Error(codes.InvalidArgument, ""), wantError: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				var logs bytes.Buffer
+				prev := slog.Default()
+				slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+				t.Cleanup(func() { slog.SetDefault(prev) })
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				s := newSender(1, time.Second, func(context.Context, *pb.IngestMetricsRequest) error {
+					if tc.shutdown {
+						cancel()
+					}
+					return tc.err
+				})
+
+				s.sendWithRetry(ctx, testRequest("a"))
+
+				if got := strings.Contains(logs.String(), "level=ERROR"); got != tc.wantError {
+					t.Errorf("logged an error: %v, want %v; logs: %q", got, tc.wantError, logs.String())
+				}
+			})
+		})
+	}
 }
