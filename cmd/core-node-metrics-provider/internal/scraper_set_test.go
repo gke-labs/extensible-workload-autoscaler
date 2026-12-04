@@ -55,11 +55,11 @@ func (r *recordingScrapes) starts(t target) int {
 	return len(r.goroutines[t])
 }
 
-// newTestScraperSet returns a scraperSet that scrapes every testInterval and
-// records its scrapes. It is stopped at the end of the test.
+// newTestScraperSet returns a scraperSet that records its scrapes; the test
+// targets are scraped every testInterval. It is stopped at the end of the test.
 func newTestScraperSet(t *testing.T) (*scraperSet, *recordingScrapes) {
 	rec := newRecordingScrapes()
-	s := newScraperSet(testInterval, rec.scrape)
+	s := newScraperSet(rec.scrape)
 	t.Cleanup(s.stop)
 	return s, rec
 }
@@ -67,8 +67,8 @@ func newTestScraperSet(t *testing.T) (*scraperSet, *recordingScrapes) {
 func TestScraperSetScrapesNewTargets(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, rec := newTestScraperSet(t)
-		a := target{exporter: exporterPrometheus, url: "http://a"}
-		b := target{exporter: exporterPrometheus, url: "http://b"}
+		a := target{exporter: exporterPrometheus, url: "http://a", interval: testInterval}
+		b := target{exporter: exporterPrometheus, url: "http://b", interval: testInterval}
 
 		s.sync(t.Context(), []target{a, b})
 		synctest.Wait()
@@ -95,8 +95,8 @@ func TestScraperSetScrapesNewTargets(t *testing.T) {
 func TestScraperSetSameURLDifferentExporters(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, rec := newTestScraperSet(t)
-		prometheus := target{exporter: exporterPrometheus, url: "http://a"}
-		kubelet := target{exporter: exporterKubelet, url: "http://a"}
+		prometheus := target{exporter: exporterPrometheus, url: "http://a", interval: testInterval}
+		kubelet := target{exporter: exporterKubelet, url: "http://a", interval: testInterval}
 
 		s.sync(t.Context(), []target{prometheus, kubelet})
 		synctest.Wait()
@@ -116,7 +116,7 @@ func TestScraperSetSameURLDifferentExporters(t *testing.T) {
 func TestScraperSetKeepsUnchangedTarget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, rec := newTestScraperSet(t)
-		a := target{exporter: exporterPrometheus, url: "http://a"}
+		a := target{exporter: exporterPrometheus, url: "http://a", interval: testInterval}
 		s.sync(t.Context(), []target{a})
 		synctest.Wait()
 
@@ -137,8 +137,8 @@ func TestScraperSetKeepsUnchangedTarget(t *testing.T) {
 func TestScraperSetRestartsChangedTarget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, rec := newTestScraperSet(t)
-		old := target{exporter: exporterPrometheus, url: "http://a", token: "old"}
-		changed := target{exporter: exporterPrometheus, url: "http://a", token: "new"}
+		old := target{exporter: exporterPrometheus, url: "http://a", token: "old", interval: testInterval}
+		changed := target{exporter: exporterPrometheus, url: "http://a", token: "new", interval: testInterval}
 		s.sync(t.Context(), []target{old})
 		synctest.Wait()
 
@@ -161,8 +161,8 @@ func TestScraperSetRestartsChangedTarget(t *testing.T) {
 func TestScraperSetStopsRemovedTarget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, rec := newTestScraperSet(t)
-		a := target{exporter: exporterPrometheus, url: "http://a"}
-		b := target{exporter: exporterPrometheus, url: "http://b"}
+		a := target{exporter: exporterPrometheus, url: "http://a", interval: testInterval}
+		b := target{exporter: exporterPrometheus, url: "http://b", interval: testInterval}
 		s.sync(t.Context(), []target{a, b})
 		synctest.Wait()
 
@@ -185,8 +185,8 @@ func TestScraperSetStopsRemovedTarget(t *testing.T) {
 func TestScraperSetStopStopsAll(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, rec := newTestScraperSet(t)
-		a := target{exporter: exporterPrometheus, url: "http://a"}
-		b := target{exporter: exporterPrometheus, url: "http://b"}
+		a := target{exporter: exporterPrometheus, url: "http://a", interval: testInterval}
+		b := target{exporter: exporterPrometheus, url: "http://b", interval: testInterval}
 		s.sync(t.Context(), []target{a, b})
 		synctest.Wait()
 
