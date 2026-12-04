@@ -96,7 +96,7 @@ func NewCoreNodeMetricsProvider(kubeClient kubernetes.Interface, providerLister 
 				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 			},
 		},
-		kubelet: newKubeletExporter(),
+		kubelet: newKubeletExporter(nodeName),
 	}
 	a.sender = newSender(sendQueueSize, sendFlushTimeout, a.sendBatch)
 	return a, nil
