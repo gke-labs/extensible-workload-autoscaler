@@ -55,14 +55,13 @@ func (c *Connection[T]) Recv(ctx context.Context) (*T, error) {
 	}
 	resp, err := c.streamClient.Recv()
 	if err != nil {
-		defer c.terminateStream()
-		if err == io.EOF {
+		c.terminateStream()
+		if errors.Is(err, io.EOF) {
 			return nil, errors.New("stream has been gracefully closed by server")
 		}
 		return nil, fmt.Errorf("error reading stream: %w", err)
-	} else {
-		return resp, nil
 	}
+	return resp, nil
 }
 
 // initializeStream creates a new steam. Once created, it can be closed using

@@ -69,7 +69,7 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 	if tz := def.GetParams()["timezone"]; tz != "" {
 		l, err := time.LoadLocation(tz)
 		if err != nil {
-			return nil, fmt.Errorf("invalid timezone: %v", err)
+			return nil, fmt.Errorf("invalid timezone: %w", err)
 		}
 		loc = l
 	}

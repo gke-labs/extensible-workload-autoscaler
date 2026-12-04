@@ -260,7 +260,7 @@ func (s *MemoryStore) UpdateWorkload(req *pb.UpdateWorkloadRequest) error {
 	key := newPolicyID(req.GetId())
 	ps, ok := s.state[key]
 	if !ok || ps.Policy == nil {
-		return fmt.Errorf("policy not found")
+		return ErrUnknownPolicy
 	}
 
 	newWorkload := make(map[string]*pb.PodState)
@@ -279,7 +279,7 @@ func (s *MemoryStore) AddBatch(req *pb.IngestMetricsRequest) error {
 		key := policyID{cluster: req.GetClusterName(), ns: pBatch.GetNamespace(), name: pBatch.GetName()}
 		ps, ok := s.state[key]
 		if !ok || ps.Policy == nil {
-			return fmt.Errorf("policy not found: %s", key)
+			return fmt.Errorf("%w: %v", ErrUnknownPolicy, key)
 		}
 
 		if err := ps.Metrics.IngestMetrics(ps.Policy, ps.Workload, pBatch.GetBatches(), req.GetTimestamp().AsTime()); err != nil {
@@ -308,7 +308,7 @@ func (s *MemoryStore) UpdateRecommenderState(req *pb.UpdateRecommenderStateReque
 	key := newPolicyID(req.GetId())
 	ps, ok := s.state[key]
 	if !ok || ps.Policy == nil {
-		return fmt.Errorf("policy not found")
+		return ErrUnknownPolicy
 	}
 
 	if !req.HasRecommendation() {

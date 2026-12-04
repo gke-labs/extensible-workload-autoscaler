@@ -5,7 +5,6 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
-	"strings"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -129,7 +128,10 @@ func (s *Server) UpdateWorkload(ctx context.Context, req *pb.UpdateWorkloadReque
 	}
 
 	if err := s.store.UpdateWorkload(req); err != nil {
-		return nil, status.Errorf(codes.NotFound, "policy not found")
+		if errors.Is(err, store.ErrUnknownPolicy) {
+			return nil, status.Error(codes.NotFound, err.Error())
+		}
+		return nil, status.Errorf(codes.Internal, "%v", err)
 	}
 	return req.GetWorkload(), nil
 }
@@ -248,8 +250,8 @@ func (s *Server) UpdateRecommenderState(ctx context.Context, req *pb.UpdateRecom
 		slog.Debug("UpdateRecommenderState: Clearing", "cluster", req.GetId().GetClusterName(), "policy", req.GetId().GetName(), "recommender", req.GetRecommenderName())
 	}
 	if err := s.store.UpdateRecommenderState(req); err != nil {
-		if err.Error() == "policy not found" {
-			return nil, status.Errorf(codes.NotFound, "policy not found")
+		if errors.Is(err, store.ErrUnknownPolicy) {
+			return nil, status.Error(codes.NotFound, err.Error())
 		}
 		return nil, status.Errorf(codes.InvalidArgument, "%v", err)
 	}
@@ -283,7 +285,7 @@ func (s *Server) IngestMetrics(ctx context.Context, req *pb.IngestMetricsRequest
 	}
 	slog.Debug("IngestMetrics", "cluster", req.GetClusterName(), "policies", len(req.GetPolicyMetrics()))
 	if err := s.store.AddBatch(req); err != nil {
-		if strings.Contains(err.Error(), "policy not found") {
+		if errors.Is(err, store.ErrUnknownPolicy) {
 			return nil, status.Errorf(codes.NotFound, "%v", err)
 		}
 		return nil, status.Errorf(codes.InvalidArgument, "%v", err)

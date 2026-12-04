@@ -28,7 +28,7 @@ func NewDecayingHistogram(now time.Time, halfLife time.Duration, bucketSizeStr s
 	// For now, simple float parsing. TODO: Add resource quantity parsing.
 	bucketSize, err := strconv.ParseFloat(bucketSizeStr, 64)
 	if err != nil {
-		return nil, fmt.Errorf("invalid bucket size: %v", err)
+		return nil, fmt.Errorf("invalid bucket size: %w", err)
 	}
 
 	return &DecayingHistogram{
