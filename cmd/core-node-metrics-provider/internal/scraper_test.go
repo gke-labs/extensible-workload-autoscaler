@@ -18,12 +18,12 @@ func TestShouldScrape(t *testing.T) {
 		want bool
 	}{
 		{
-			name: "running and ready",
+			name: "running_and_ready",
 			pod:  corev1.Pod{Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionTrue}}}},
 			want: true,
 		},
 		{
-			name: "running, not ready",
+			name: "running_not_ready",
 			pod:  corev1.Pod{Status: corev1.PodStatus{Phase: corev1.PodRunning, Conditions: []corev1.PodCondition{{Type: corev1.PodReady, Status: corev1.ConditionFalse}}}},
 			want: true,
 		},
@@ -38,7 +38,7 @@ func TestShouldScrape(t *testing.T) {
 			want: false,
 		},
 		{
-			name: "running, terminating",
+			name: "running_terminating",
 			pod:  corev1.Pod{ObjectMeta: metav1.ObjectMeta{DeletionTimestamp: &now}, Status: corev1.PodStatus{Phase: corev1.PodRunning}},
 			want: true,
 		},
