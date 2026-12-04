@@ -75,7 +75,6 @@ spec:
           image: ko://github.com/gke-labs/extensible-workload-autoscaler/cmd/core-node-metrics-provider
           args:
             - "--server-address=xas-server.xas-system.svc.cluster.local:80"
-            - "--node-name=$(NODE_NAME)"
             - "--cluster-name=default"
             - "--debug"
           env:
