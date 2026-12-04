@@ -31,8 +31,16 @@ const (
 	// reconcileInterval is the interval between two reconciliations of the
 	// scrape targets with the policies and their pods.
 	reconcileInterval = 5 * time.Second
-	// scrapeInterval is the interval between two scrapes of an endpoint.
-	scrapeInterval = 5 * time.Second
+	// scrapeIntervalKey is the MetricProviderClass config key of the interval
+	// between two scrapes of the endpoints of the class, as a Go duration
+	// (e.g. "10s"). It is a class setting, not a metric param: every metric
+	// of a class reads the same endpoints.
+	scrapeIntervalKey = "scrapeInterval"
+	// defaultScrapeInterval is the scrape interval of a class that doesn't
+	// set one, or sets an invalid one.
+	defaultScrapeInterval = 5 * time.Second
+	// minScrapeInterval is the shortest scrape interval a class can set.
+	minScrapeInterval = time.Second
 	// sendQueueSize is the maximum number of requests waiting to be sent.
 	sendQueueSize = 500
 	// sendFlushTimeout bounds the time spent sending the queued requests on
@@ -243,6 +251,24 @@ type target struct {
 	interval time.Duration // Interval between two scrapes of the endpoint.
 }
 
+// classScrapeInterval returns the scrape interval of a class.
+func classScrapeInterval(class *xasv1.MetricProviderClass) time.Duration {
+	val, ok := class.Spec.Config[scrapeIntervalKey]
+	if !ok {
+		return defaultScrapeInterval
+	}
+	d, err := time.ParseDuration(val)
+	if err != nil {
+		slog.Warn("Invalid scrape interval of MetricProviderClass, using the default", "class", class.Name, "value", val, "default", defaultScrapeInterval, "error", err)
+		return defaultScrapeInterval
+	}
+	if d < minScrapeInterval {
+		slog.Warn("Scrape interval of MetricProviderClass below the minimum, using the minimum", "class", class.Name, "value", val, "minimum", minScrapeInterval)
+		return minScrapeInterval
+	}
+	return d
+}
+
 // receivers maps each target to the metrics that read it.
 type receivers map[target][]metricUse
 
@@ -258,10 +284,27 @@ type metricUse struct {
 // buildReceivers returns the targets to scrape for the metrics of the
 // policies, the kubelet endpoint of this node and the Prometheus endpoint of
 // each pod, along with the metrics that read each. An endpoint read by
-// several metrics of the same exporter, of one or several policies, is a
-// single target.
+// several metrics of the same exporter, of one or several policies and
+// classes, is a single target, scraped at the shortest scrape interval of
+// their classes.
 func (a *CoreNodeMetricsProvider) buildReceivers(policies []*groupedPolicy) receivers {
-	rcv := make(receivers)
+	// Group the uses by endpoint (a target without its interval) first, and
+	// keep the shortest interval of each.
+	uses := make(map[target][]metricUse)
+	intervals := make(map[target]time.Duration)
+	classIntervals := make(map[string]time.Duration) // Parsed once per class.
+	add := func(endpoint target, use metricUse) {
+		uses[endpoint] = append(uses[endpoint], use)
+		interval, ok := classIntervals[use.class.Name]
+		if !ok {
+			interval = classScrapeInterval(use.class)
+			classIntervals[use.class.Name] = interval
+		}
+		if cur, ok := intervals[endpoint]; !ok || interval < cur {
+			intervals[endpoint] = interval
+		}
+	}
+
 	for _, pol := range policies {
 		for _, m := range pol.Metrics {
 			class, err := a.providerLister.Get(m.GetProvider())
@@ -274,13 +317,12 @@ func (a *CoreNodeMetricsProvider) buildReceivers(policies []*groupedPolicy) rece
 				if a.hostIP == "" {
 					continue
 				}
-				t := target{
+				endpoint := target{
 					exporter: exporterKubelet,
 					url:      endpointURL("https", a.hostIP, param(m, class, "port"), param(m, class, "path"), "10250", "/metrics/resource"),
 					token:    a.token,
-					interval: scrapeInterval,
 				}
-				rcv[t] = append(rcv[t], metricUse{policy: pol, def: m, class: class, pods: pol.Pods})
+				add(endpoint, metricUse{policy: pol, def: m, class: class, pods: pol.Pods})
 
 			case "Prometheus":
 				if param(m, class, "metric") == "" {
@@ -291,18 +333,24 @@ func (a *CoreNodeMetricsProvider) buildReceivers(policies []*groupedPolicy) rece
 						// The pod has no IP yet: there is nothing to scrape.
 						continue
 					}
-					t := target{
+					endpoint := target{
 						exporter: exporterPrometheus,
 						url:      endpointURL("http", pod.Status.PodIP, param(m, class, "port"), param(m, class, "path"), "8080", "/metrics"),
-						interval: scrapeInterval,
 					}
-					rcv[t] = append(rcv[t], metricUse{policy: pol, def: m, class: class, pods: []corev1.Pod{pod}})
+					add(endpoint, metricUse{policy: pol, def: m, class: class, pods: []corev1.Pod{pod}})
 				}
 
 			default:
 				slog.Warn("Unknown provider type for metric", "type", class.Spec.Type, "metric", m.GetName())
 			}
 		}
+	}
+
+	rcv := make(receivers, len(uses))
+	for endpoint, u := range uses {
+		t := endpoint
+		t.interval = intervals[endpoint]
+		rcv[t] = u
 	}
 	return rcv
 }

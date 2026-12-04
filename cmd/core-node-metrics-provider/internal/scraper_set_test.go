@@ -158,6 +158,29 @@ func TestScraperSetRestartsChangedTarget(t *testing.T) {
 	})
 }
 
+func TestScraperSetRestartsTargetWithChangedInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s, rec := newTestScraperSet(t)
+		old := target{exporter: exporterPrometheus, url: "http://a", interval: testInterval}
+		changed := target{exporter: exporterPrometheus, url: "http://a", interval: 2 * testInterval}
+		s.sync(t.Context(), []target{old})
+		synctest.Wait()
+
+		s.sync(t.Context(), []target{changed})
+		time.Sleep(2 * testInterval)
+		synctest.Wait()
+
+		if got := rec.count(old); got != 1 {
+			t.Errorf("previous target scraped %d times, want 1", got)
+		}
+		// Scraped right away, then once at the new interval (twice at the
+		// previous one).
+		if got := rec.count(changed); got != 2 {
+			t.Errorf("changed target scraped %d times, want 2", got)
+		}
+	})
+}
+
 func TestScraperSetStopsRemovedTarget(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		s, rec := newTestScraperSet(t)
