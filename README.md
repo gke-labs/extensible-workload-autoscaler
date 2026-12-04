@@ -87,14 +87,14 @@ To cleanup and delete the cluster, run `hack/delete-kind-cluster.sh`.
 
 See the [user guide](docs/user-guide.md) to learn how to use xAS.
 
-The [architecture document](docs/architecture.md) explains how xAS is designed
+The [architecture document](docs/design/architecture.md) explains how xAS is designed
 and defines the key concepts.
 
 ## Contributing
 
 This project is licensed under the [Apache 2.0 License](LICENSE).
 
-Please check our [contribution guidelines](docs/contributing.md) to get started.
+Please check our [contribution guidelines](docs/developer-guide/contributing.md) to get started.
 While we welcome all types of contributions, note that this project is in its
 early stages, our current focus is on establishing the core architecture,
 identifying suitable use cases, and refining our API definitions.

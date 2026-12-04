@@ -57,4 +57,4 @@ The xAS prototype has four main components:
     updates as they happen, which preserves the requirement that recommenders
     have no network connectivity to user workloads.
 
-![Life of a Recommendation](assets/life-of-a-query.svg)
+![Life of a Recommendation](../assets/life-of-a-query.svg)
