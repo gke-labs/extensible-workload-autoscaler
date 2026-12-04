@@ -1,94 +1,40 @@
-# xAS (Extensible Workload Autoscaler)
+# xAS (Extensible Workload Autoscaler) repository
 
-xAS is a decoupled, model-based autoscaling system for Kubernetes. It separates metric collection, decision making, and actuation into distinct microservices, allowing for greater flexibility and extensibility compared to the standard Horizontal Pod Autoscaler (HPA).
+This is the repository for xAS, a decoupled, model-based autoscaling system for Kubernetes. It separates metric collection, decision making, and actuation into distinct microservices, allowing for greater flexibility and extensibility compared to the standard Horizontal Pod Autoscaler (HPA) and Vertical Pod Autoscaler (VPA).
 
-## Project Overview
+## Rules to follow when updating the repository
 
-The system architecture follows a Hub-and-Spoke model:
+Follow the guidelines under `docs/developer-guide` and `docs/design`.
 
-*   **Server:** The central brain. Aggregates metrics, stores history in memory, and makes scaling decisions.
-*   **Controller (Actuator):** The Kubernetes Operator. Syncs `ScalingPolicy` CRDs to the Server and applies scaling recommendations to Deployments.
-*   **Core Node Metrics Provider (Agent):** Runs as a DaemonSet. Scrapes metrics from Pods (Prometheus) and Nodes (Kubelet) and pushes them to the Server.
-*   **Core Recommenders (Engine):** Runs as a Deployment. Executes advanced scaling algorithms (like Linear Regression) and pushes recommendations to the Server.
+In particular, abide to the
+[coding style guide](docs/developer-guide/coding-style.md). Ignore
+[contributing](docs/developer-guide/contributing.md).
 
-## Key Technologies
+Before considering a non-trivial code update done, run tests. Only run unit
+tests (`make test`) for simpler changes that only touch a limited, related set
+of Go files, and a more complete test suite (`make verify`) for complex updates
+(e.g. non-trivially touching API files).
 
-*   **Language:** Go (1.25+)
-*   **Protocol:** gRPC (Internal communication)
-*   **Kubernetes:** Custom Resource Definitions (CRDs) for configuration.
-*   **Metrics:** Prometheus text format support.
+### Reading designs
 
-## Building and Running
-
-### Prerequisites
-*   Go 1.25+
-*   Docker
-
-### Commands
-
-*   **Build Binaries:**
-    ```bash
-    make build
-    ```
-    Builds all components into the `bin/` directory.
-
-*   **Run Tests:**
-    ```bash
-    make test
-    ```
-    Runs unit tests for all packages.
-
-*   **Build Docker Image:**
-    ```bash
-    make docker-build
-    ```
-    Builds the unified `xas:latest` image containing all binaries.
-
-*   **Code Generation:**
-    ```bash
-    make codegen
-    ```
-    Regenerates Kubernetes clientsets, listers, informers, and Protobuf code. Run this after modifying `api/xas` or `.proto` files.
-
-*   **Verification:**
-    ```bash
-    make verify
-    ```
-    Runs formatting, vet, build, test, and codegen checks.
-
-### Local Deployment
-
-## Deployment & Usage
-
-See [Read-me file](README.md).
-
-## Configuration (CRDs)
-
-### ScalingPolicy
-Defines *what* to scale and *how*.
-*   **`metrics`**: List of inputs. References a `MetricProviderClass`.
-*   **`scaling`**: List of algorithms to determine replica count and resource recommendations. References a `RecommenderClass`.
-
-### MetricProviderClass
-Defines a reusable source of metrics.
-*   **`type`**: `Kubelet`, `Prometheus`.
-*   **`config`**: Provider-specific settings (e.g., port, path).
-
-### RecommenderClass
-Defines a reusable scaling strategy.
-*   **`type`**: `Linear`, `Threshold`, `Cron`, `ClusterProportional`.
-*   **`config`**: Default parameters for the algorithm.
+The `docs/design` folder contains design documents. Ensure any code update
+follows the related designs. Each file is related to a particular subject: only
+consider the files related to the code being updated.
 
 ## Directory Structure
 
-*   `api/server`: gRPC service definitions.
-*   `cmd/`: Main entrypoints for each component.
-*   `manifests/`: Kubernetes manifests (CRDs, RBAC, Install).
-*   `internal/`: Private implementation code.
-    *   `server/`: Server logic.
-    *   `controller/`: K8s Operator logic.
-    *   `core-node-metrics-provider/`: Scraper logic.
-    *   `recommenders/`: Scaling algorithms.
-*   `api/xas`: Kubernetes API types (CRDs).
-*   `pkg/client`: Generated K8s clients.
-*   `test/e2e`: End-to-end test scenarios and example policies.
+*   `api/server/`: xAS Server gRPC service definitions.
+*   `api/xas/`: Kubernetes API types (CRDs).
+*   `cmd/`: Main entrypoints for each component (e.g. xAS Server,
+    controller,...).
+*   `cmd/<component>/internal`: Logic for a specific component.
+*   `docs/`: End-user and developer documentation.
+*   `docs/design/`: xAS design documents.
+*   `docs/developer-guide/`: Guidelines useful to contributors.
+*   `hack/`: A collection of scripts and utilities used to build, test, and run
+     xAs.
+*   `manifests/crd/`: Autogenerated CRD yaml files from `api/xas/`.
+*   `internal/`: Private implementation code, not shared outside of xAS.
+    Only contains logic shared between multiple components (logic only
+    used by one component must be under `cmd/<component>/internal/`).
+*   `pkg/client/`: Generated K8s clients.
