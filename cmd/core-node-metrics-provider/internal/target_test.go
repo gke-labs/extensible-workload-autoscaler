@@ -5,6 +5,7 @@ import (
 	"sort"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	corev1 "k8s.io/api/core/v1"
@@ -85,6 +86,55 @@ func TestBuildReceivers(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("buildReceivers() mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestClassScrapeInterval(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		config map[string]string
+		want   time.Duration
+	}{
+		{name: "unset", config: nil, want: defaultScrapeInterval},
+		{name: "valid", config: map[string]string{"scrapeInterval": "10s"}, want: 10 * time.Second},
+		{name: "minimum", config: map[string]string{"scrapeInterval": "1s"}, want: time.Second},
+		{name: "invalid", config: map[string]string{"scrapeInterval": "often"}, want: defaultScrapeInterval},
+		{name: "below_minimum", config: map[string]string{"scrapeInterval": "100ms"}, want: minScrapeInterval},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classScrapeInterval(testClass("c", "Prometheus", tc.config)); got != tc.want {
+				t.Errorf("classScrapeInterval() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestBuildReceiversInterval checks that each target is scraped at the scrape
+// interval of its class.
+func TestBuildReceiversInterval(t *testing.T) {
+	p := &CoreNodeMetricsProvider{
+		hostIP: "10.0.0.1",
+		providerLister: testClassLister(t,
+			testClass("kubelet", "Kubelet", nil),
+			testClass("prometheus", "Prometheus", map[string]string{"scrapeInterval": "10s"}),
+		),
+		kubelet: newKubeletExporter(),
+	}
+	pol := &groupedPolicy{Name: "a", Pods: []corev1.Pod{testPod("pod-1", "1.1.1.1")}, Metrics: []*pb.MetricDefinition{
+		metricDef("cpu", "kubelet", map[string]string{"type": "cpu"}),
+		metricDef("qps", "prometheus", map[string]string{"metric": "http_requests_total"}),
+	}}
+
+	got := make(map[string]time.Duration) // URL -> interval
+	for tg := range p.buildReceivers([]*groupedPolicy{pol}) {
+		got[tg.url] = tg.interval
+	}
+	want := map[string]time.Duration{
+		"https://10.0.0.1:10250/metrics/resource": defaultScrapeInterval,
+		"http://1.1.1.1:8080/metrics":             10 * time.Second,
+	}
+	if diff := cmp.Diff(want, got); diff != "" {
+		t.Errorf("target intervals mismatch (-want +got):\n%s", diff)
 	}
 }
 

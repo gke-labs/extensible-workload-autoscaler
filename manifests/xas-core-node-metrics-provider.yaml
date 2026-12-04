@@ -44,6 +44,8 @@ spec:
   config:
     port: "10250"
     path: "/metrics/resource"
+    # Interval between two scrapes of the endpoint (Go duration, minimum 1s).
+    scrapeInterval: "5s"
 ---
 apiVersion: xas.io/v1
 kind: MetricProviderClass
@@ -54,6 +56,8 @@ spec:
   config:
     port: "8080"
     path: "/metrics"
+    # Interval between two scrapes of each endpoint (Go duration, minimum 1s).
+    scrapeInterval: "5s"
 ---
 apiVersion: apps/v1
 kind: DaemonSet

@@ -50,7 +50,7 @@ func (s *scraperSet) sync(ctx context.Context, targets []target) {
 		if _, ok := s.running[t]; ok {
 			continue
 		}
-		slog.Info("Starting scraper", "exporter", t.exporter, "url", t.url)
+		slog.Info("Starting scraper", "exporter", t.exporter, "url", t.url, "interval", t.interval)
 		s.start(ctx, t)
 	}
 }
