@@ -7,6 +7,13 @@ This repository follows Golang coding guidelines from
 [Go style](https://google.github.io/styleguide/go/guide) and
 [best practices](https://google.github.io/styleguide/go/best-practices).
 
+### Packages
+
+This repository leans towards isolating conceptually distinct logic in
+independent packages. This allows a reader to understand the purpose of the
+whole package by only looking at a (limited) number of exported symbols, and
+tends to make refactoring easier.
+
 ## Comments
 
 Non-trivial functions should be commented, and trivial functions should not.
