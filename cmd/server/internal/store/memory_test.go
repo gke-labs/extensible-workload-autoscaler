@@ -157,19 +157,6 @@ func TestMetricCalculations(t *testing.T) {
 			want: map[string]float64{"hist": 0.42},
 		},
 		{
-			name: "Filter: By Label (DEPRECATED - now Gauge)",
-			metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{
-					Name: new("filtered_gauge"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build(),
-				}.Build(),
-			},
-			workload: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build()},
-			ingest: func(s *MemoryStore, clk *clock.FakeClock, ns, pol string) {
-				ingest(s, clk.Now().Unix(), ns, pol, "p1", "filtered_gauge", 100)
-			},
-			want: map[string]float64{"filtered_gauge": 100},
-		},
-		{
 			name: "Counters: Rapid Updates (Same Timestamp)",
 			metrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{Name: new("reqs"), Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Sum")}.Build()}.Build(),

@@ -62,96 +62,100 @@ func newPolicy(name string) *pb.Policy {
 	}.Build()
 }
 
-func TestListAllPages_MultiplePages(t *testing.T) {
+func TestListAllPages(t *testing.T) {
 	a, b, c, d, e := newPolicy("a"), newPolicy("b"), newPolicy("c"), newPolicy("d"), newPolicy("e")
-	f := &fakePager{
-		pages:  [][]*pb.Policy{{a, b}, {c}, {d, e}},
-		failAt: -1,
-	}
-	req := pb.ListPoliciesRequest_builder{
-		ClusterName: new("c1"),
-		PageSize:    new(int32(2)),
-		PageToken:   new("stale-initial"),
-	}.Build()
+	anError := errors.New("an error")
 
-	got, err := xasgrpc.ListAllPages(context.Background(), req, f.listPolicies, (*pb.ListPoliciesResponse).GetPolicies)
-	if err != nil {
-		t.Fatalf("ListAllPages() failed: %v", err)
-	}
-	if diff := cmp.Diff([]*pb.Policy{a, b, c, d, e}, got, protocmp.Transform()); diff != "" {
-		t.Errorf("ListAllPages() mismatch (-want +got):\n%s", diff)
+	tests := []struct {
+		name      string
+		pages     [][]*pb.Policy
+		failAt    int
+		failErr   error
+		req       *pb.ListPoliciesRequest
+		want      []*pb.Policy
+		wantErr   error
+		wantCalls []recordedCall
+	}{
+		{
+			name:   "multiple_pages",
+			pages:  [][]*pb.Policy{{a, b}, {c}, {d, e}},
+			failAt: -1,
+			req: pb.ListPoliciesRequest_builder{
+				ClusterName: new("c1"),
+				PageSize:    new(int32(2)),
+				PageToken:   new("stale-initial"),
+			}.Build(),
+			want: []*pb.Policy{a, b, c, d, e},
+			wantCalls: []recordedCall{
+				{clusterName: "c1", pageSize: 2, pageToken: ""},
+				{clusterName: "c1", pageSize: 2, pageToken: "1"},
+				{clusterName: "c1", pageSize: 2, pageToken: "2"},
+			},
+		},
+		{
+			name:   "single_page",
+			pages:  [][]*pb.Policy{{a}},
+			failAt: -1,
+			req:    pb.ListPoliciesRequest_builder{ClusterName: new("c1")}.Build(),
+			want:   []*pb.Policy{a},
+			wantCalls: []recordedCall{
+				{clusterName: "c1", pageToken: ""},
+			},
+		},
+		{
+			name:   "empty_response",
+			pages:  [][]*pb.Policy{{}},
+			failAt: -1,
+			req:    pb.ListPoliciesRequest_builder{ClusterName: new("c1")}.Build(),
+			want:   nil,
+			wantCalls: []recordedCall{
+				{clusterName: "c1", pageToken: ""},
+			},
+		},
+		{
+			name:    "error_discards_partial_results",
+			pages:   [][]*pb.Policy{{a}, {b}},
+			failAt:  1,
+			failErr: anError,
+			req:     pb.ListPoliciesRequest_builder{ClusterName: new("c1")}.Build(),
+			wantErr: anError,
+			wantCalls: []recordedCall{
+				{clusterName: "c1", pageToken: ""},
+				{clusterName: "c1", pageToken: "1"},
+			},
+		},
 	}
 
-	var tokens []string
-	for i, call := range f.calls {
-		if call.clusterName != "c1" {
-			t.Errorf("call %d cluster_name = %q, want %q", i, call.clusterName, "c1")
-		}
-		if call.pageSize != 2 {
-			t.Errorf("call %d page_size = %d, want 2", i, call.pageSize)
-		}
-		tokens = append(tokens, call.pageToken)
-	}
-	if diff := cmp.Diff([]string{"", "1", "2"}, tokens); diff != "" {
-		t.Errorf("page tokens mismatch (-want +got):\n%s", diff)
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakePager{
+				pages:  tc.pages,
+				failAt: tc.failAt,
+				err:    tc.failErr,
+			}
+
+			got, err := xasgrpc.ListAllPages(context.Background(), tc.req, f.listPolicies, (*pb.ListPoliciesResponse).GetPolicies)
+			if tc.wantErr != nil {
+				if !errors.Is(err, tc.wantErr) || got != nil {
+					t.Errorf("ListAllPages() = %v, %v; want nil, %v", got, err, tc.wantErr)
+				}
+			} else {
+				if err != nil {
+					t.Fatalf("ListAllPages() failed: %v", err)
+				}
+				if diff := cmp.Diff(tc.want, got, protocmp.Transform()); diff != "" {
+					t.Errorf("ListAllPages() mismatch (-want +got):\n%s", diff)
+				}
+			}
+
+			if diff := cmp.Diff(tc.wantCalls, f.calls, cmp.AllowUnexported(recordedCall{})); diff != "" {
+				t.Errorf("recorded calls mismatch (-want +got):\n%s", diff)
+			}
+		})
 	}
 }
 
-func TestListAllPages_SinglePage(t *testing.T) {
-	a := newPolicy("a")
-	f := &fakePager{
-		pages:  [][]*pb.Policy{{a}},
-		failAt: -1,
-	}
-	req := pb.ListPoliciesRequest_builder{ClusterName: new("c1")}.Build()
-
-	got, err := xasgrpc.ListAllPages(context.Background(), req, f.listPolicies, (*pb.ListPoliciesResponse).GetPolicies)
-	if err != nil {
-		t.Fatalf("ListAllPages() failed: %v", err)
-	}
-	if diff := cmp.Diff([]*pb.Policy{a}, got, protocmp.Transform()); diff != "" {
-		t.Errorf("ListAllPages() mismatch (-want +got):\n%s", diff)
-	}
-	if len(f.calls) != 1 || f.calls[0].pageToken != "" {
-		t.Errorf("calls = %+v, want 1 call with empty page_token", f.calls)
-	}
-}
-
-func TestListAllPages_EmptyResponse(t *testing.T) {
-	f := &fakePager{
-		pages:  [][]*pb.Policy{{}},
-		failAt: -1,
-	}
-	req := pb.ListPoliciesRequest_builder{ClusterName: new("c1")}.Build()
-
-	got, err := xasgrpc.ListAllPages(context.Background(), req, f.listPolicies, (*pb.ListPoliciesResponse).GetPolicies)
-	if err != nil {
-		t.Fatalf("ListAllPages() failed: %v", err)
-	}
-	if len(got) != 0 {
-		t.Errorf("ListAllPages() = %v, want empty slice", got)
-	}
-	if len(f.calls) != 1 {
-		t.Errorf("len(calls) = %d, want 1", len(f.calls))
-	}
-}
-
-func TestListAllPages_ErrorDiscardsPartialResults(t *testing.T) {
-	wantErr := errors.New("boom")
-	f := &fakePager{
-		pages:  [][]*pb.Policy{{newPolicy("a")}, {newPolicy("b")}},
-		failAt: 1,
-		err:    wantErr,
-	}
-	req := pb.ListPoliciesRequest_builder{ClusterName: new("c1")}.Build()
-
-	got, err := xasgrpc.ListAllPages(context.Background(), req, f.listPolicies, (*pb.ListPoliciesResponse).GetPolicies)
-	if !errors.Is(err, wantErr) || got != nil {
-		t.Errorf("ListAllPages() = %v, %v; want nil, %v", got, err, wantErr)
-	}
-}
-
-func TestListAllPages_ForwardsCallOptions(t *testing.T) {
+func TestListAllPagesForwardsCallOptions(t *testing.T) {
 	f := &fakePager{
 		pages:  [][]*pb.Policy{{newPolicy("a")}, {newPolicy("b")}},
 		failAt: -1,

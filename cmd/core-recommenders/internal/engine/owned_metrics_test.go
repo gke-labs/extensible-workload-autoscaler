@@ -264,7 +264,10 @@ func TestSyncRecommenderMetrics(t *testing.T) {
 				"Plain":  plainRecommender{},
 			})
 
-			got, _ := e.syncRecommenderMetrics(tc.policy)
+			got, err := e.syncRecommenderMetrics(tc.policy)
+			if err != nil {
+				t.Errorf("syncRecommenderMetrics() error = %v, want nil", err)
+			}
 
 			if diff := cmp.Diff(tc.wantRequests, client.requests, protocmp.Transform(), protocmp.IgnoreDefaultScalars(), cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("UpdatePolicy requests mismatch (-want +got):\n%s", diff)
@@ -406,21 +409,5 @@ func TestSyncRecommenderMetricsConfigError(t *testing.T) {
 	want := map[string]*pb.MetricDefinitionList{"ok": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{cpuMetric("ok")}}.Build()}
 	if diff := cmp.Diff(want, got.GetRecommenderMetrics(), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
 		t.Errorf("RecommenderMetrics mismatch (-want +got):\n%s", diff)
-	}
-}
-
-// TestSyncRecommenderMetricsNoConfigError checks that a nil error is returned
-// when every recommender is well configured, so that the caller can rely on
-// it to skip the policy.
-func TestSyncRecommenderMetricsNoConfigError(t *testing.T) {
-	id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("prod"), Name: new("web")}.Build()
-	e := newTestEngine(t, &fakeXASServerClient{},
-		map[string]string{"owning-class": "Owning"},
-		map[string]Recommender{"Owning": &owningRecommender{metrics: map[string][]*pb.MetricDefinition{"vpa": {cpuMetric("vpa")}}}},
-	)
-	pol := pb.Policy_builder{Id: id, Scaling: []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("vpa"), Recommender: new("owning-class")}.Build()}}.Build()
-
-	if _, err := e.syncRecommenderMetrics(pol); err != nil {
-		t.Errorf("syncRecommenderMetrics() error = %v, want nil", err)
 	}
 }

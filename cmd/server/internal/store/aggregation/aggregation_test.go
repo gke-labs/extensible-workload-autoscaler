@@ -29,72 +29,104 @@ func add(w model.TimeWindow, ts time.Time, value float64) {
 	w.AddSample(model.Sample{Timestamp: ts, Value: value})
 }
 
-// applyValue returns the scalar aggregate of w, failing if there is none.
-func applyValue(t *testing.T, w model.TimeWindow) float64 {
-	t.Helper()
-	s, ok := w.Apply()
-	if !ok {
-		t.Fatalf("Apply() reported no value")
+func TestRateAggregation(t *testing.T) {
+	type sample struct {
+		offset time.Duration
+		value  float64
 	}
-	return s.Value
-}
+	tests := []struct {
+		name       string
+		window     time.Duration
+		sampleType model.SampleType
+		samples    []sample
+		wantOK     bool
+		want       float64
+		wantLen    int
+	}{
+		{
+			name:       "empty_window",
+			window:     0,
+			sampleType: model.SampleTypeGauge,
+			wantOK:     false,
+			wantLen:    0,
+		},
+		{
+			name:       "single_sample",
+			window:     0,
+			sampleType: model.SampleTypeGauge,
+			samples:    []sample{{0, 0}},
+			wantOK:     false,
+			wantLen:    1,
+		},
+		{
+			name:       "instantaneous_rate_two_samples",
+			window:     0,
+			sampleType: model.SampleTypeGauge,
+			samples:    []sample{{0, 0}, {10 * time.Second, 100}},
+			wantOK:     true,
+			want:       10.0,
+			wantLen:    2,
+		},
+		{
+			// (500 - 100) / 20s, rather than (500 - 0) / 30s.
+			name:       "instantaneous_rate_last_two_samples",
+			window:     0,
+			sampleType: model.SampleTypeGauge,
+			samples:    []sample{{0, 0}, {10 * time.Second, 100}, {30 * time.Second, 500}},
+			wantOK:     true,
+			want:       20.0,
+			wantLen:    2,
+		},
+		{
+			// The counter resets: it grew by 20 from zero over the last 10s.
+			name:       "instantaneous_rate_counter_reset",
+			window:     0,
+			sampleType: model.SampleTypeCounter,
+			samples:    []sample{{0, 100}, {10 * time.Second, 150}, {20 * time.Second, 20}},
+			wantOK:     true,
+			want:       2.0,
+			wantLen:    2,
+		},
+		{
+			// A positive window computes the rate between its oldest and newest samples.
+			name:       "window_spans_all_samples",
+			window:     time.Minute,
+			sampleType: model.SampleTypeGauge,
+			samples:    []sample{{0, 0}, {10 * time.Second, 100}, {30 * time.Second, 500}},
+			wantOK:     true,
+			want:       500.0 / 30,
+			wantLen:    3,
+		},
+		{
+			// The first sample falls out of the 1m window.
+			name:       "window_drops_expired_sample",
+			window:     time.Minute,
+			sampleType: model.SampleTypeGauge,
+			samples:    []sample{{0, 0}, {10 * time.Second, 100}, {30 * time.Second, 500}, {70 * time.Second, 900}},
+			wantOK:     true,
+			want:       800.0 / 60,
+			wantLen:    3,
+		},
+	}
 
-func TestRateAggregation_InstantaneousRate(t *testing.T) {
-	// A zero window computes the rate between the last two samples.
-	r := NewRateAggregation(0, model.SampleTypeGauge)
-	if _, ok := r.Apply(); ok {
-		t.Errorf("Apply() reported a value for an empty window")
-	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			r := NewRateAggregation(tc.window, tc.sampleType)
+			for _, s := range tc.samples {
+				add(r, at(s.offset), s.value)
+			}
 
-	add(r, t0, 0)
-	if _, ok := r.Apply(); ok {
-		t.Errorf("Apply() reported a value for a single sample")
-	}
-
-	add(r, at(10*time.Second), 100)
-	if got, want := applyValue(t, r), 10.0; got != want {
-		t.Errorf("rate = %v, want %v", got, want)
-	}
-
-	// (500 - 100) / 20s, rather than (500 - 0) / 30s.
-	add(r, at(30*time.Second), 500)
-	if got, want := applyValue(t, r), 20.0; got != want {
-		t.Errorf("rate = %v, want %v", got, want)
-	}
-	if got, want := r.Len(), 2; got != want {
-		t.Errorf("Len() = %v, want %v", got, want)
-	}
-}
-
-func TestRateAggregation_InstantaneousRateCounterReset(t *testing.T) {
-	r := NewRateAggregation(0, model.SampleTypeCounter)
-	add(r, t0, 100)
-	add(r, at(10*time.Second), 150)
-	// The counter resets: it grew by 20 from zero over the last 10s.
-	add(r, at(20*time.Second), 20)
-	if got, want := applyValue(t, r), 2.0; got != want {
-		t.Errorf("rate = %v, want %v", got, want)
-	}
-}
-
-func TestRateAggregation_WindowSpansItsSamples(t *testing.T) {
-	// A positive window computes the rate between its oldest and its newest
-	// samples.
-	r := NewRateAggregation(time.Minute, model.SampleTypeGauge)
-	add(r, t0, 0)
-	add(r, at(10*time.Second), 100)
-	add(r, at(30*time.Second), 500)
-	if got, want := applyValue(t, r), 500.0/30; !cmp.Equal(got, want, cmpopts.EquateApprox(0, 1e-9)) {
-		t.Errorf("rate = %v, want %v", got, want)
-	}
-
-	// The first sample falls out of the window.
-	add(r, at(70*time.Second), 900)
-	if got, want := applyValue(t, r), 800.0/60; !cmp.Equal(got, want, cmpopts.EquateApprox(0, 1e-9)) {
-		t.Errorf("rate = %v, want %v", got, want)
-	}
-	if got, want := r.Len(), 3; got != want {
-		t.Errorf("Len() = %v, want %v", got, want)
+			got, ok := r.Apply()
+			if ok != tc.wantOK {
+				t.Fatalf("Apply() ok = %v, want %v", ok, tc.wantOK)
+			}
+			if tc.wantOK && !cmp.Equal(got.Value, tc.want, cmpopts.EquateApprox(0, 1e-9)) {
+				t.Errorf("Apply() value = %v, want %v", got.Value, tc.want)
+			}
+			if gotLen := r.Len(); gotLen != tc.wantLen {
+				t.Errorf("Len() = %d, want %d", gotLen, tc.wantLen)
+			}
+		})
 	}
 }
 

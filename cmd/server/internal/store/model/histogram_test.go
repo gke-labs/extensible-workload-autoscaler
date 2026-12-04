@@ -317,20 +317,6 @@ func TestDecayingHistogram_EdgeCases(t *testing.T) {
 	start := time.Unix(1000, 0)
 	halfLife := 10 * time.Second
 
-	t.Run("Zero Bucket Size", func(t *testing.T) {
-		_, err := NewDecayingHistogram(start, halfLife, "0.0")
-		// Division by zero would happen on Add.
-		// We expect New to allow it (it just parses float), but Add behavior is interesting.
-		// Actually, math.Floor(x / 0) -> +Inf. int(+Inf) is undefined/max int.
-		// Let's see if we should protect against this in New.
-		// The current implementation allows it.
-		// Let's create one and see what happens (safely).
-		// Actually, let's skip crashing the test runner if it panics, but Go shouldn't panic on div by zero float.
-		if err != nil {
-			t.Log("New rejected 0.0 bucket size")
-		}
-	})
-
 	t.Run("Negative Values", func(t *testing.T) {
 		h, _ := NewDecayingHistogram(start, halfLife, "1.0")
 		h.Add(-5.5, start)
