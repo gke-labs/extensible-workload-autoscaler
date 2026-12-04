@@ -127,7 +127,9 @@ func (a *CoreNodeMetricsProvider) Run(ctx context.Context) {
 	ticker := time.NewTicker(reconcileInterval)
 	defer ticker.Stop()
 	for {
-		a.reconcile(ctx, scrapers)
+		if err := a.reconcile(ctx, scrapers); err != nil && ctx.Err() == nil {
+			slog.Error("Failed to reconcile the scrape targets", "error", err)
+		}
 		select {
 		case <-ctx.Done():
 			return
@@ -137,8 +139,9 @@ func (a *CoreNodeMetricsProvider) Run(ctx context.Context) {
 }
 
 // reconcile computes the scrape targets of the policies and their pods on this
-// node, and makes the scrapers match them.
-func (a *CoreNodeMetricsProvider) reconcile(ctx context.Context, scrapers *scraperSet) {
+// node, and makes the scrapers match them. On error, the scrapers are left
+// unchanged.
+func (a *CoreNodeMetricsProvider) reconcile(ctx context.Context, scrapers *scraperSet) error {
 	slog.Debug("Reconciling scrape targets")
 
 	// 1. Get Policies from Server
@@ -148,8 +151,7 @@ func (a *CoreNodeMetricsProvider) reconcile(ctx context.Context, scrapers *scrap
 	req := pb.ListPoliciesRequest_builder{ClusterName: new(a.clusterName)}.Build()
 	pols, err := xasgrpc.ListAllPages(listCtx, req, a.grpcClient.ListPolicies, (*pb.ListPoliciesResponse).GetPolicies)
 	if err != nil {
-		slog.Error("Error listing policies", "error", err)
-		return
+		return fmt.Errorf("listing policies: %w", err)
 	}
 
 	slog.Debug("Found policies", "count", len(pols))
@@ -180,7 +182,11 @@ func (a *CoreNodeMetricsProvider) reconcile(ctx context.Context, scrapers *scrap
 
 	// 3. List the pods of each policy on this node.
 	for _, pol := range policies {
-		pol.Pods = a.listPods(ctx, pol)
+		pods, err := a.listPods(ctx, pol)
+		if err != nil {
+			return fmt.Errorf("listing the pods of policy %s/%s: %w", pol.Namespace, pol.Name, err)
+		}
+		pol.Pods = pods
 	}
 
 	// 4. Publish the receivers of each target, then run one goroutine per
@@ -188,6 +194,7 @@ func (a *CoreNodeMetricsProvider) reconcile(ctx context.Context, scrapers *scrap
 	rcv := a.buildReceivers(policies)
 	a.receivers.Store(&rcv)
 	scrapers.sync(ctx, slices.Collect(maps.Keys(rcv)))
+	return nil
 }
 
 type groupedPolicy struct {
@@ -200,7 +207,7 @@ type groupedPolicy struct {
 }
 
 // listPods returns the scrapable pods of a policy on this node.
-func (a *CoreNodeMetricsProvider) listPods(ctx context.Context, pol *groupedPolicy) []corev1.Pod {
+func (a *CoreNodeMetricsProvider) listPods(ctx context.Context, pol *groupedPolicy) ([]corev1.Pod, error) {
 	opts := metav1.ListOptions{
 		LabelSelector: pol.Selector,
 	}
@@ -210,8 +217,7 @@ func (a *CoreNodeMetricsProvider) listPods(ctx context.Context, pol *groupedPoli
 
 	pods, err := a.kubeClient.CoreV1().Pods(pol.Namespace).List(ctx, opts)
 	if err != nil {
-		slog.Error("Error listing pods", "error", err)
-		return nil
+		return nil, err
 	}
 	slog.Debug("Found pods for policy", "policy", pol.Name, "count", len(pods.Items))
 
@@ -221,7 +227,7 @@ func (a *CoreNodeMetricsProvider) listPods(ctx context.Context, pol *groupedPoli
 			scrapable = append(scrapable, pod)
 		}
 	}
-	return scrapable
+	return scrapable, nil
 }
 
 // exporterKind is the exporter that reads a scrape target.

@@ -112,7 +112,8 @@ func (s *sender) sendWithRetry(ctx context.Context, req *pb.IngestMetricsRequest
 			return false, err
 		}
 	})
-	if err != nil {
+	// A request dropped on shutdown isn't a failure.
+	if err != nil && ctx.Err() == nil {
 		slog.Error("Failed to send batch", "attempts", attempts, "error", err)
 	}
 }
