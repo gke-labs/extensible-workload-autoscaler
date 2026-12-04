@@ -132,12 +132,12 @@ func TestSenderRetries(t *testing.T) {
 		wantSends int
 	}{
 		{name: "success", wantSends: 1},
-		{name: "unavailable, then success", errs: []error{unavailable, unavailable}, wantSends: 3},
-		{name: "deadline exceeded, then success", errs: []error{status.Error(codes.DeadlineExceeded, "")}, wantSends: 2},
-		{name: "not found is not retried", errs: []error{status.Error(codes.NotFound, "policy not found")}, wantSends: 1},
-		{name: "invalid argument is not retried", errs: []error{status.Error(codes.InvalidArgument, "")}, wantSends: 1},
+		{name: "unavailable_then_success", errs: []error{unavailable, unavailable}, wantSends: 3},
+		{name: "deadline_exceeded_then_success", errs: []error{status.Error(codes.DeadlineExceeded, "")}, wantSends: 2},
+		{name: "not_found_not_retried", errs: []error{status.Error(codes.NotFound, "policy not found")}, wantSends: 1},
+		{name: "invalid_argument_not_retried", errs: []error{status.Error(codes.InvalidArgument, "")}, wantSends: 1},
 		{
-			name:      "gives up after the last attempt",
+			name:      "gives_up_after_last_attempt",
 			errs:      []error{unavailable, unavailable, unavailable, unavailable, unavailable, unavailable},
 			wantSends: defaultRetryBackoff.Steps,
 		},

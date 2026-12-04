@@ -52,7 +52,7 @@ func TestPrometheusExport(t *testing.T) {
 		want     []*pb.MetricBatch
 	}{
 		{
-			name: "Default Port and Path",
+			name: "default_port_and_path",
 			mockBody: `
 # TYPE http_requests_total counter
 http_requests_total 10
@@ -79,7 +79,7 @@ http_requests_total 10
 			}.Build()},
 		},
 		{
-			name: "Custom Path from Definition",
+			name: "custom_path_from_definition",
 			mockBody: `
 # TYPE custom counter
 custom 10
@@ -106,7 +106,7 @@ custom 10
 			}.Build()},
 		},
 		{
-			name: "Custom Path from Class",
+			name: "custom_path_from_class",
 			mockBody: `
 # TYPE class_path counter
 class_path 10
@@ -138,7 +138,7 @@ class_path 10
 			}.Build()},
 		},
 		{
-			name: "Definition overrides Class",
+			name: "definition_overrides_class",
 			mockBody: `
 # TYPE override counter
 override 10
@@ -170,7 +170,7 @@ override 10
 			}.Build()},
 		},
 		{
-			name: "Counter with Labels",
+			name: "counter_with_labels",
 			mockBody: `# HELP http_requests_total The total number of HTTP requests.
 # TYPE http_requests_total counter
 http_requests_total{method="post",code="200"} 1027 1395066363000
@@ -198,7 +198,7 @@ http_requests_total{method="post",code="400"}    3 1395066363000
 			}.Build()},
 		},
 		{
-			name: "Gauge",
+			name: "gauge",
 			mockBody: `# HELP queue_size Current size.
 # TYPE queue_size gauge
 queue_size 42
@@ -220,7 +220,7 @@ queue_size 42
 			}.Build()},
 		},
 		{
-			name: "Histogram (Buckets, Sum, Count)",
+			name: "histogram",
 			mockBody: `# HELP lat Latency.
 # TYPE lat histogram
 lat_bucket{le="0.1"} 10
@@ -255,7 +255,7 @@ lat_count 15
 			// The count of the observations of a histogram is cumulative: it
 			// is reported as a counter, like the "_total" of a Prometheus
 			// counter, so that a rate accounts for its resets.
-			name: "Histogram Count as Counter",
+			name: "histogram_count_as_counter",
 			mockBody: `# HELP lat Latency.
 # TYPE lat histogram
 lat_bucket{le="0.1"} 10
@@ -281,7 +281,7 @@ lat_count 15
 		},
 		{
 			// So is the sum of the observations.
-			name: "Histogram Sum as Counter",
+			name: "histogram_sum_as_counter",
 			mockBody: `# HELP lat Latency.
 # TYPE lat histogram
 lat_bucket{le="0.1"} 10
@@ -306,7 +306,7 @@ lat_count 15
 			}.Build()},
 		},
 		{
-			name: "Ignored Metrics (Not requested)",
+			name: "ignored_metrics_not_requested",
 			mockBody: `# TYPE other gauge
 other 123
 # TYPE requested gauge
@@ -358,9 +358,9 @@ func TestPrometheusNoScrape(t *testing.T) {
 		podIP  string
 		status int
 	}{
-		{name: "pod without an IP", podIP: "", status: http.StatusOK},
-		{name: "not found", podIP: "1.2.3.4", status: http.StatusNotFound},
-		{name: "server error", podIP: "1.2.3.4", status: http.StatusInternalServerError},
+		{name: "pod_without_ip", podIP: "", status: http.StatusOK},
+		{name: "not_found", podIP: "1.2.3.4", status: http.StatusNotFound},
+		{name: "server_error", podIP: "1.2.3.4", status: http.StatusInternalServerError},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -389,9 +389,9 @@ func TestEndpointURL(t *testing.T) {
 		name, host, port, path, want string
 	}{
 		{name: "defaults", host: "1.2.3.4", want: "http://1.2.3.4:8080/metrics"},
-		{name: "custom port and path", host: "1.2.3.4", port: "9090", path: "/custom", want: "http://1.2.3.4:9090/custom"},
-		{name: "path without leading slash", host: "1.2.3.4", path: "custom", want: "http://1.2.3.4:8080/custom"},
-		{name: "IPv6", host: "fd00::1", want: "http://[fd00::1]:8080/metrics"},
+		{name: "custom_port_and_path", host: "1.2.3.4", port: "9090", path: "/custom", want: "http://1.2.3.4:9090/custom"},
+		{name: "path_without_leading_slash", host: "1.2.3.4", path: "custom", want: "http://1.2.3.4:8080/custom"},
+		{name: "ipv6", host: "fd00::1", want: "http://[fd00::1]:8080/metrics"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

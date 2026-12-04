@@ -58,7 +58,7 @@ func TestProcessKubeletMetric(t *testing.T) {
 			// reported as is: the Server derives the usage rate (cores) from
 			// consecutive samples. Nothing is computed from the previous
 			// scrape: its samples were reported on their own.
-			name: "CPU Usage (Counter) - Per Container",
+			name: "cpu_usage_counter_per_container",
 			def: pb.MetricDefinition_builder{
 				Name:     new("cpu_usage"),
 				Provider: new("kubelet"),
@@ -90,7 +90,7 @@ func TestProcessKubeletMetric(t *testing.T) {
 			// reported from the very first scrape. The kubelet timestamp is
 			// kept to the millisecond, as the rate the Server derives is only
 			// as accurate as the time elapsed between two samples.
-			name: "CPU Usage (Counter) - First Scrape",
+			name: "cpu_usage_counter_first_scrape",
 			def: pb.MetricDefinition_builder{
 				Name:     new("cpu_usage"),
 				Provider: new("kubelet"),
@@ -108,7 +108,7 @@ func TestProcessKubeletMetric(t *testing.T) {
 		{
 			// A counter reset (container restart) is reported as is too: the
 			// Server accounts for it when it derives the rate.
-			name: "CPU Usage (Counter) - Reset",
+			name: "cpu_usage_counter_reset",
 			def: pb.MetricDefinition_builder{
 				Name:     new("cpu_usage"),
 				Provider: new("kubelet"),
@@ -129,7 +129,7 @@ func TestProcessKubeletMetric(t *testing.T) {
 		{
 			// The CPU utilization is unchanged: a gauge, the usage rate since
 			// the previous scrape over the container request.
-			name: "CPU Utilization (%) - First Scrape",
+			name: "cpu_utilization_first_scrape",
 			def: pb.MetricDefinition_builder{
 				Name:     new("cpu_util"),
 				Provider: new("kubelet"),
@@ -141,7 +141,7 @@ func TestProcessKubeletMetric(t *testing.T) {
 			want: nil, // A rate needs a previous sample.
 		},
 		{
-			name: "CPU Utilization (%) - From Class",
+			name: "cpu_utilization_from_class",
 			def: pb.MetricDefinition_builder{
 				Name:     new("cpu_util"),
 				Provider: new("kubelet"),
@@ -177,7 +177,7 @@ func TestProcessKubeletMetric(t *testing.T) {
 			},
 		},
 		{
-			name: "Memory Bytes",
+			name: "memory_bytes",
 			def: pb.MetricDefinition_builder{
 				Name:     new("mem_bytes"),
 				Provider: new("kubelet"),
@@ -193,7 +193,7 @@ func TestProcessKubeletMetric(t *testing.T) {
 			}.Build()},
 		},
 		{
-			name: "Memory Utilization (%)",
+			name: "memory_utilization",
 			def: pb.MetricDefinition_builder{
 				Name:     new("mem_util"),
 				Provider: new("kubelet"),
@@ -212,7 +212,7 @@ func TestProcessKubeletMetric(t *testing.T) {
 		{
 			// The utilization rate is computed per container, each against its
 			// own request.
-			name: "Uneven Per-Container Utilization",
+			name: "uneven_per_container_utilization",
 			def: pb.MetricDefinition_builder{
 				Name:     new("cpu_util_per_container"),
 				Provider: new("kubelet"),
