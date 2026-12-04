@@ -55,7 +55,7 @@ func TestBuildReceivers(t *testing.T) {
 			testClass("kubelet", "Kubelet", map[string]string{"port": "10250", "path": "/metrics/resource"}),
 			testClass("prometheus", "Prometheus", map[string]string{"port": "8080", "path": "/metrics"}),
 		),
-		kubelet: newKubeletExporter(),
+		kubelet: newKubeletExporter(""),
 	}
 
 	pod1, pod2 := testPod("pod-1", "1.1.1.1"), testPod("pod-2", "2.2.2.2")
@@ -118,7 +118,7 @@ func TestBuildReceiversInterval(t *testing.T) {
 			testClass("kubelet", "Kubelet", nil),
 			testClass("prometheus", "Prometheus", map[string]string{"scrapeInterval": "10s"}),
 		),
-		kubelet: newKubeletExporter(),
+		kubelet: newKubeletExporter(""),
 	}
 	pol := &groupedPolicy{Name: "a", Pods: []corev1.Pod{testPod("pod-1", "1.1.1.1")}, Metrics: []*pb.MetricDefinition{
 		metricDef("cpu", "kubelet", map[string]string{"type": "cpu"}),
@@ -159,7 +159,7 @@ b 2
 	p := &CoreNodeMetricsProvider{
 		httpClient:     &http.Client{Transport: transport},
 		providerLister: testClassLister(t, testClass("prometheus", "Prometheus", nil)),
-		kubelet:        newKubeletExporter(),
+		kubelet:        newKubeletExporter(""),
 	}
 	pol := &groupedPolicy{Name: "a", Pods: []corev1.Pod{testPod("pod-1", "1.1.1.1")}, Metrics: []*pb.MetricDefinition{
 		metricDef("metric-a", "prometheus", map[string]string{"metric": "a"}),
@@ -202,7 +202,7 @@ func scrapeAll(t *testing.T, p *CoreNodeMetricsProvider, policies []*groupedPoli
 func TestScrapeTargetUnknownExporter(t *testing.T) {
 	transport := &countingTransport{mockTransport: mockTransport{body: "# TYPE a gauge\na 1\n"}}
 	client := &http.Client{Transport: transport}
-	p := &CoreNodeMetricsProvider{httpClient: client, kubeletClient: client, kubelet: newKubeletExporter()}
+	p := &CoreNodeMetricsProvider{httpClient: client, kubeletClient: client, kubelet: newKubeletExporter("")}
 	pol := &groupedPolicy{Name: "a", Pods: []corev1.Pod{testPod("pod-1", "1.1.1.1")}}
 	use := metricUse{policy: pol, def: metricDef("metric-a", "prometheus", map[string]string{"metric": "a"}), pods: pol.Pods}
 
