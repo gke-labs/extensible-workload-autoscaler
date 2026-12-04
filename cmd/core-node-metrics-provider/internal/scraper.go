@@ -5,8 +5,11 @@ import (
 	"crypto/tls"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
+	"sync/atomic"
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
@@ -43,8 +46,13 @@ type CoreNodeMetricsProvider struct {
 	kubeletClient *http.Client
 	token         string
 
-	// kubelet exports the metrics scraped from the kubelet.
+	// kubelet exports the metrics scraped from the kubelet. A node has a
+	// single kubelet endpoint, so it is used by a single scraper goroutine.
 	kubelet *kubeletExporter
+
+	// receivers is the latest snapshot of the metrics that read each scrape
+	// target, stored by reconcile and read by the scrapers.
+	receivers atomic.Pointer[receivers]
 }
 
 func NewCoreNodeMetricsProvider(kubeClient kubernetes.Interface, providerLister listers.MetricProviderClassLister, serverAddress, nodeName, hostIP, clusterName string) (*CoreNodeMetricsProvider, error) {
@@ -76,24 +84,37 @@ func NewCoreNodeMetricsProvider(kubeClient kubernetes.Interface, providerLister 
 	}, nil
 }
 
-// Run scrapes and sends the metrics every 5 s until the context is cancelled.
+// reconcileInterval is the interval between two reconciliations of the
+// scrape targets with the policies and their pods.
+const reconcileInterval = 5 * time.Second
+
+// scrapeInterval is the interval between two scrapes of an endpoint.
+const scrapeInterval = 5 * time.Second
+
+// Run runs one goroutine per scrape target, and reconciles the scrape targets
+// with the policies and their pods every reconcileInterval, until the context
+// is cancelled.
 func (a *CoreNodeMetricsProvider) Run(ctx context.Context) {
 	defer a.grpcConn.Close()
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
+	scrapers := newScraperSet(scrapeInterval, a.scrapeAndSend)
+	defer scrapers.stop()
 
+	ticker := time.NewTicker(reconcileInterval)
+	defer ticker.Stop()
 	for {
+		a.reconcile(ctx, scrapers)
 		select {
-		case <-ticker.C:
-			a.scrapeAndSend(ctx)
 		case <-ctx.Done():
 			return
+		case <-ticker.C:
 		}
 	}
 }
 
-func (a *CoreNodeMetricsProvider) scrapeAndSend(ctx context.Context) {
-	slog.Info("Scrape cycle starting...")
+// reconcile computes the scrape targets of the policies and their pods on this
+// node, and makes the scrapers match them.
+func (a *CoreNodeMetricsProvider) reconcile(ctx context.Context, scrapers *scraperSet) {
+	slog.Debug("Reconciling scrape targets")
 
 	// 1. Get Policies from Server
 	listCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -106,7 +127,7 @@ func (a *CoreNodeMetricsProvider) scrapeAndSend(ctx context.Context) {
 		return
 	}
 
-	slog.Info("Found policies", "count", len(pols))
+	slog.Debug("Found policies", "count", len(pols))
 
 	// 2. Group the metrics of the providers this binary implements by policy.
 	var policies []*groupedPolicy
@@ -137,25 +158,11 @@ func (a *CoreNodeMetricsProvider) scrapeAndSend(ctx context.Context) {
 		pol.Pods = a.listPods(ctx, pol)
 	}
 
-	// 4. Scrape each endpoint once, for all the metrics that read it.
-	batches := a.scrapeTargets(ctx, a.buildTargets(policies))
-
-	// 5. Send the batches of each policy.
-	for _, pol := range policies {
-		if len(batches[pol]) == 0 {
-			continue
-		}
-		a.sendBatch(ctx, pb.IngestMetricsRequest_builder{
-			Timestamp: timestamppb.Now(),
-			PolicyMetrics: []*pb.PolicyMetricBatch{
-				pb.PolicyMetricBatch_builder{
-					Namespace: new(pol.Namespace),
-					Name:      new(pol.Name),
-					Batches:   batches[pol],
-				}.Build(),
-			},
-		}.Build())
-	}
+	// 4. Publish the receivers of each target, then run one goroutine per
+	// target.
+	rcv := a.buildReceivers(policies)
+	a.receivers.Store(&rcv)
+	scrapers.sync(ctx, slices.Collect(maps.Keys(rcv)))
 }
 
 type groupedPolicy struct {
@@ -192,14 +199,26 @@ func (a *CoreNodeMetricsProvider) listPods(ctx context.Context, pol *groupedPoli
 	return scrapable
 }
 
-// target is an endpoint to scrape, along with the metrics that read it.
+// exporterKind is the exporter that reads a scrape target.
+type exporterKind string
+
+const (
+	exporterKubelet    exporterKind = "kubelet"
+	exporterPrometheus exporterKind = "prometheus"
+)
+
+// target is an endpoint to scrape and how to scrape it. It identifies its
+// scraper: a changed target is a different target, whose scraper replaces the
+// previous one. It must stay comparable, and hold only what changes rarely:
+// what changes often (policies, pods) goes in its receivers.
 type target struct {
+	exporter exporterKind
 	url      string
-	client   *http.Client
 	token    string // Bearer token, if the endpoint requires one.
-	exporter Exporter
-	uses     []metricUse
 }
+
+// receivers maps each target to the metrics that read it.
+type receivers map[target][]metricUse
 
 // metricUse is a metric of a policy that reads an endpoint, along with the
 // pods of the policy whose samples it reports.
@@ -210,24 +229,13 @@ type metricUse struct {
 	pods   []corev1.Pod
 }
 
-// buildTargets returns the endpoints to scrape for the metrics of the
-// policies: the kubelet endpoint(s) of this node and the Prometheus endpoint
-// of each pod. An endpoint read by several metrics, of one or several
-// policies, is a single target.
-func (a *CoreNodeMetricsProvider) buildTargets(policies []*groupedPolicy) []*target {
-	var targets []*target
-	byURL := make(map[string]*target)
-	addUse := func(url string, newTarget func() *target, use metricUse) {
-		t, ok := byURL[url]
-		if !ok {
-			t = newTarget()
-			t.url = url
-			byURL[url] = t
-			targets = append(targets, t)
-		}
-		t.uses = append(t.uses, use)
-	}
-
+// buildReceivers returns the targets to scrape for the metrics of the
+// policies, the kubelet endpoint of this node and the Prometheus endpoint of
+// each pod, along with the metrics that read each. An endpoint read by
+// several metrics of the same exporter, of one or several policies, is a
+// single target.
+func (a *CoreNodeMetricsProvider) buildReceivers(policies []*groupedPolicy) receivers {
+	rcv := make(receivers)
 	for _, pol := range policies {
 		for _, m := range pol.Metrics {
 			class, err := a.providerLister.Get(m.GetProvider())
@@ -240,10 +248,12 @@ func (a *CoreNodeMetricsProvider) buildTargets(policies []*groupedPolicy) []*tar
 				if a.hostIP == "" {
 					continue
 				}
-				url := endpointURL("https", a.hostIP, param(m, class, "port"), param(m, class, "path"), "10250", "/metrics/resource")
-				addUse(url, func() *target {
-					return &target{client: a.kubeletClient, token: a.token, exporter: a.kubelet}
-				}, metricUse{policy: pol, def: m, class: class, pods: pol.Pods})
+				t := target{
+					exporter: exporterKubelet,
+					url:      endpointURL("https", a.hostIP, param(m, class, "port"), param(m, class, "path"), "10250", "/metrics/resource"),
+					token:    a.token,
+				}
+				rcv[t] = append(rcv[t], metricUse{policy: pol, def: m, class: class, pods: pol.Pods})
 
 			case "Prometheus":
 				if param(m, class, "metric") == "" {
@@ -254,10 +264,11 @@ func (a *CoreNodeMetricsProvider) buildTargets(policies []*groupedPolicy) []*tar
 						// The pod has no IP yet: there is nothing to scrape.
 						continue
 					}
-					url := endpointURL("http", pod.Status.PodIP, param(m, class, "port"), param(m, class, "path"), "8080", "/metrics")
-					addUse(url, func() *target {
-						return &target{client: a.httpClient, exporter: prometheusExporter{}}
-					}, metricUse{policy: pol, def: m, class: class, pods: []corev1.Pod{pod}})
+					t := target{
+						exporter: exporterPrometheus,
+						url:      endpointURL("http", pod.Status.PodIP, param(m, class, "port"), param(m, class, "path"), "8080", "/metrics"),
+					}
+					rcv[t] = append(rcv[t], metricUse{policy: pol, def: m, class: class, pods: []corev1.Pod{pod}})
 				}
 
 			default:
@@ -265,27 +276,72 @@ func (a *CoreNodeMetricsProvider) buildTargets(policies []*groupedPolicy) []*tar
 			}
 		}
 	}
-	return targets
+	return rcv
 }
 
-// scrapeTargets scrapes each target once and exports the metrics that read
-// it, returning the batches of each policy.
-func (a *CoreNodeMetricsProvider) scrapeTargets(ctx context.Context, targets []*target) map[*groupedPolicy][]*pb.MetricBatch {
-	batches := make(map[*groupedPolicy][]*pb.MetricBatch)
-	for _, t := range targets {
-		families, err := scrapeEndpoint(ctx, t.client, t.url, t.token)
-		if err != nil {
-			slog.Error("Failed to scrape endpoint", "url", t.url, "error", err)
-			continue
+// scrapeTarget scrapes the endpoint of a target once and exports every metric
+// that reads it in the latest receivers, returning the batches of each policy.
+func (a *CoreNodeMetricsProvider) scrapeTarget(ctx context.Context, t target) map[*groupedPolicy][]*pb.MetricBatch {
+	var uses []metricUse
+	if rcv := a.receivers.Load(); rcv != nil {
+		uses = (*rcv)[t]
+	}
+	if len(uses) == 0 {
+		// The target was just removed: its scraper is being stopped.
+		return nil
+	}
+
+	var client *http.Client
+	var exporter Exporter
+	switch t.exporter {
+	case exporterKubelet:
+		client = a.kubeletClient
+		exporter = a.kubelet
+	case exporterPrometheus:
+		client = a.httpClient
+		exporter = prometheusExporter{}
+	default:
+		slog.Error("Unknown exporter for scrape target", "exporter", t.exporter, "url", t.url)
+		return nil
+	}
+
+	families, err := scrapeEndpoint(ctx, client, t.url, t.token)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Error("Failed to scrape endpoint", "exporter", t.exporter, "url", t.url, "error", err)
 		}
-		for _, u := range t.uses {
-			for _, pod := range u.pods {
-				batches[u.policy] = append(batches[u.policy], t.exporter.Export(families, pod, u.def, u.class)...)
-			}
+		return nil
+	}
+	batches := make(map[*groupedPolicy][]*pb.MetricBatch)
+	for _, u := range uses {
+		for _, pod := range u.pods {
+			batches[u.policy] = append(batches[u.policy], exporter.Export(families, pod, u.def, u.class)...)
 		}
 	}
-	a.kubelet.forgetUnseen()
+	if t.exporter == exporterKubelet {
+		a.kubelet.forgetUnseen()
+	}
 	return batches
+}
+
+// scrapeAndSend scrapes the endpoint of a target once and sends the batches
+// of each policy.
+func (a *CoreNodeMetricsProvider) scrapeAndSend(ctx context.Context, t target) {
+	for pol, batches := range a.scrapeTarget(ctx, t) {
+		if len(batches) == 0 {
+			continue
+		}
+		a.sendBatch(ctx, pb.IngestMetricsRequest_builder{
+			Timestamp: timestamppb.Now(),
+			PolicyMetrics: []*pb.PolicyMetricBatch{
+				pb.PolicyMetricBatch_builder{
+					Namespace: new(pol.Namespace),
+					Name:      new(pol.Name),
+					Batches:   batches,
+				}.Build(),
+			},
+		}.Build())
+	}
 }
 
 func (a *CoreNodeMetricsProvider) sendBatch(ctx context.Context, pbReq *pb.IngestMetricsRequest) {
@@ -300,7 +356,7 @@ func (a *CoreNodeMetricsProvider) sendBatch(ctx context.Context, pbReq *pb.Inges
 		slog.Error("Failed to send batch", "error", err)
 		return
 	}
-	slog.Info("Batch sent", "success", resp.GetSuccess())
+	slog.Debug("Batch sent", "success", resp.GetSuccess())
 }
 
 // shouldScrape reports whether the metrics of a pod can be scraped: only a

@@ -45,9 +45,9 @@ func metricDef(name, provider string, params map[string]string) *pb.MetricDefini
 	return pb.MetricDefinition_builder{Name: new(name), Provider: new(provider), Params: params}.Build()
 }
 
-// TestBuildTargets checks that an endpoint read by several metrics, of one or
+// TestBuildReceivers checks that an endpoint read by several metrics, of one or
 // several policies, is a single target.
-func TestBuildTargets(t *testing.T) {
+func TestBuildReceivers(t *testing.T) {
 	p := &CoreNodeMetricsProvider{
 		hostIP: "10.0.0.1",
 		providerLister: testClassLister(t,
@@ -70,8 +70,8 @@ func TestBuildTargets(t *testing.T) {
 	}}
 
 	got := make(map[string][]string) // URL -> "policy/metric" of each use
-	for _, tg := range p.buildTargets([]*groupedPolicy{polA, polB}) {
-		for _, u := range tg.uses {
+	for tg, uses := range p.buildReceivers([]*groupedPolicy{polA, polB}) {
+		for _, u := range uses {
 			got[tg.url] = append(got[tg.url], u.policy.Name+"/"+u.def.GetName())
 		}
 		sort.Strings(got[tg.url])
@@ -84,7 +84,7 @@ func TestBuildTargets(t *testing.T) {
 		"http://2.2.2.2:9090/metrics":             {"b/other-port"},
 	}
 	if diff := cmp.Diff(want, got); diff != "" {
-		t.Errorf("buildTargets() mismatch (-want +got):\n%s", diff)
+		t.Errorf("buildReceivers() mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -116,7 +116,7 @@ b 2
 		metricDef("metric-b", "prometheus", map[string]string{"metric": "b"}),
 	}}
 
-	batches := p.scrapeTargets(t.Context(), p.buildTargets([]*groupedPolicy{pol}))[pol]
+	batches := scrapeAll(t, p, []*groupedPolicy{pol})[pol]
 
 	if n := transport.requests.Load(); n != 1 {
 		t.Errorf("endpoint scraped %d times, want 1", n)
@@ -130,5 +130,40 @@ b 2
 	sort.Strings(names)
 	if diff := cmp.Diff([]string{"metric-a", "metric-b"}, names); diff != "" {
 		t.Errorf("exported samples mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// scrapeAll builds the receivers of the policies and scrapes each target once,
+// as their goroutines do on a tick, returning the batches of each policy.
+func scrapeAll(t *testing.T, p *CoreNodeMetricsProvider, policies []*groupedPolicy) map[*groupedPolicy][]*pb.MetricBatch {
+	rcv := p.buildReceivers(policies)
+	p.receivers.Store(&rcv)
+	all := make(map[*groupedPolicy][]*pb.MetricBatch)
+	for tg := range rcv {
+		for pol, b := range p.scrapeTarget(t.Context(), tg) {
+			all[pol] = append(all[pol], b...)
+		}
+	}
+	return all
+}
+
+// TestScrapeTargetUnknownExporter checks that a target with an unknown (or
+// unset) exporter isn't scraped.
+func TestScrapeTargetUnknownExporter(t *testing.T) {
+	transport := &countingTransport{mockTransport: mockTransport{body: "# TYPE a gauge\na 1\n"}}
+	client := &http.Client{Transport: transport}
+	p := &CoreNodeMetricsProvider{httpClient: client, kubeletClient: client, kubelet: newKubeletExporter()}
+	pol := &groupedPolicy{Name: "a", Pods: []corev1.Pod{testPod("pod-1", "1.1.1.1")}}
+	use := metricUse{policy: pol, def: metricDef("metric-a", "prometheus", map[string]string{"metric": "a"}), pods: pol.Pods}
+
+	for _, tg := range []target{{url: "http://1.1.1.1:8080/metrics"}, {exporter: "other", url: "http://1.1.1.1:8080/metrics"}} {
+		rcv := receivers{tg: {use}}
+		p.receivers.Store(&rcv)
+		if got := p.scrapeTarget(t.Context(), tg); got != nil {
+			t.Errorf("scrapeTarget(%v) = %v, want nil", tg, got)
+		}
+	}
+	if n := transport.requests.Load(); n != 0 {
+		t.Errorf("scraped %d times, want 0", n)
 	}
 }
