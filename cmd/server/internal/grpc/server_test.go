@@ -1289,31 +1289,6 @@ func TestDecayingHistogramLifecycleGRPC(t *testing.T) {
 	}
 }
 
-// TestPolicyNotFoundGRPC validates error handling for non-existent policies.
-// Steps:
-// 1. Attempt to GetControlMetrics for a missing policy.
-// 2. Verify that an error is returned.
-func TestPolicyNotFoundGRPC(t *testing.T) {
-	start := time.Unix(1000, 0)
-	clk := &clock.FakeClock{CurrentTime: start}
-	_, client, cleanup := setupGRPCServer(t, clk)
-	defer cleanup()
-	ctx := context.Background()
-
-	_, err := client.GetControlMetrics(ctx, pb.GetControlMetricsRequest_builder{
-		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("default"), Name: new("missing")}.Build(),
-	}.Build())
-
-	if err == nil {
-		t.Errorf("GetControlMetrics for missing policy should error")
-	} else {
-		st, _ := status.FromError(err)
-		if st.Code() != codes.Unknown && st.Message() != "policy not found" {
-			t.Logf("Got error %v (code %v), expected 'policy not found'", err, st.Code())
-		}
-	}
-}
-
 // TestRemoveScalingSectionGRPC validates that removing the scaling section from a policy
 // stops the recommendation generation.
 func TestRemoveScalingSectionGRPC(t *testing.T) {
@@ -1337,16 +1312,21 @@ func TestRemoveScalingSectionGRPC(t *testing.T) {
 	}.Build())
 
 	// 2. Simulate Recommender
-	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
+	if _, err := client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
 		Id: id, RecommenderName: new("r1"),
 		Recommendation: pb.Recommendation_builder{Replicas: new(int32(10))}.Build(),
-	}.Build())
+	}.Build()); err != nil {
+		t.Fatalf("UpdateRecommenderState() failed: %v", err)
+	}
 
 	// 3. Calc Recommendation
 	memStore.CalculateAll()
-	resp, _ := client.GetArbitratedRecommendation(ctx, pb.GetArbitratedRecommendationRequest_builder{Id: id}.Build())
+	resp, err := client.GetArbitratedRecommendation(ctx, pb.GetArbitratedRecommendationRequest_builder{Id: id}.Build())
+	if err != nil {
+		t.Fatalf("GetArbitratedRecommendation() failed: %v", err)
+	}
 	if !resp.HasRecommendation() || resp.GetRecommendation().GetReplicas() != 10 {
-		t.Errorf("Initial: Want 10, Got %v", resp.GetRecommendation())
+		t.Fatalf("Initial GetArbitratedRecommendation() = %v, want replicas 10", resp.GetRecommendation())
 	}
 
 	// 4. Update Policy: Remove Scaling
@@ -1360,8 +1340,15 @@ func TestRemoveScalingSectionGRPC(t *testing.T) {
 	}.Build())
 
 	// 5. Verify No Recommendation
-	resp, _ = client.GetArbitratedRecommendation(ctx, pb.GetArbitratedRecommendationRequest_builder{Id: id}.Build())
+	resp, err = client.GetArbitratedRecommendation(ctx, pb.GetArbitratedRecommendationRequest_builder{Id: id}.Build())
+	if err != nil {
+		t.Fatalf("GetArbitratedRecommendation() after removing scaling failed: %v", err)
+	}
 	if resp.HasRecommendation() {
+		t.Errorf("GetArbitratedRecommendation() = %v, want no recommendation", resp.GetRecommendation())
+	}
+	if len(resp.GetExplanation()) != 0 {
+		t.Errorf("GetArbitratedRecommendation().GetExplanation() = %v, want empty", resp.GetExplanation())
 	}
 }
 

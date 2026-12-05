@@ -1,6 +1,7 @@
 package vpa
 
 import (
+	"math/big"
 	"strings"
 	"testing"
 
@@ -499,7 +500,54 @@ func TestParseConfig(t *testing.T) {
 			},
 			wantErr: "memory metric params are set, but memory is not in controlled-resources",
 		},
+		{
+			name: "valid_limit_ratios",
+			params: map[string]string{
+				"container":       "app",
+				"cpu-limit-ratio": "5",
+				"mem-limit-ratio": "1.25",
+			},
+			want: &config{
+				containerName: "app",
+				resources: map[string]*resourceConfig{
+					"cpu":    {safetyMargin: defaultCPUSafetyMarginFloat, limitRatio: big.NewRat(5, 1), metrics: refs(owned("cpu-target"), owned("cpu-lower-bound"), owned("cpu-upper-bound"))},
+					"memory": {safetyMargin: defaultMemSafetyMarginFloat, limitRatio: big.NewRat(5, 4), metrics: refs(owned("memory-target"), owned("memory-lower-bound"), owned("memory-upper-bound"))},
+				},
+			},
+		},
+		{
+			name: "limit_ratio_below_one",
+			params: map[string]string{
+				"container":       "app",
+				"cpu-limit-ratio": "0.5",
+			},
+			wantErr: "it must be a number >= 1",
+		},
+		{
+			name: "limit_ratio_not_a_number",
+			params: map[string]string{
+				"container":       "app",
+				"mem-limit-ratio": "x",
+			},
+			wantErr: "it must be a number >= 1",
+		},
+		{
+			name: "limit_ratio_uncontrolled_resource",
+			params: map[string]string{
+				"container":            "app",
+				"controlled-resources": "cpu",
+				"mem-limit-ratio":      "2",
+			},
+			wantErr: "mem-limit-ratio is set, but memory is not in controlled-resources",
+		},
 	}
+
+	cmpRat := cmp.Comparer(func(a, b *big.Rat) bool {
+		if a == nil || b == nil {
+			return a == b
+		}
+		return a.Cmp(b) == 0
+	})
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -513,7 +561,7 @@ func TestParseConfig(t *testing.T) {
 			if err != nil {
 				t.Fatalf("parseConfig() unexpected error: %v", err)
 			}
-			if diff := cmp.Diff(tt.want, got, cmp.AllowUnexported(config{}, resourceConfig{}, metricRef{})); diff != "" {
+			if diff := cmp.Diff(tt.want, got, cmp.AllowUnexported(config{}, resourceConfig{}, metricRef{}), cmpRat); diff != "" {
 				t.Errorf("parseConfig() mismatch (-want +got):\n%s", diff)
 			}
 		})

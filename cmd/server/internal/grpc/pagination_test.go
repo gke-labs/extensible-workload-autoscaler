@@ -27,31 +27,29 @@ func TestPageToken_RoundTrip(t *testing.T) {
 	}
 }
 
-func TestDecodePageToken_Empty(t *testing.T) {
-	got, err := decodePageToken("", "c1")
-	if err != nil || got != nil {
-		t.Errorf("decodePageToken(\"\") = %v, %v; want nil, nil", got, err)
-	}
-}
-
-func TestDecodePageToken_Invalid(t *testing.T) {
+func TestDecodePageToken(t *testing.T) {
 	otherCluster, err := pageCursor{Cluster: "c2", Namespace: "default", Name: "web"}.encode()
 	if err != nil {
 		t.Fatalf("encode() failed: %v", err)
 	}
 	tests := []struct {
-		name  string
-		token string
+		name     string
+		token    string
+		wantCode codes.Code
 	}{
-		{name: "not base64", token: "%%%"},
-		{name: "not JSON", token: base64.URLEncoding.EncodeToString([]byte("not json"))},
-		{name: "other cluster", token: otherCluster},
+		{name: "empty", token: "", wantCode: codes.OK},
+		{name: "not_base64", token: "%%%", wantCode: codes.InvalidArgument},
+		{name: "not_json", token: base64.URLEncoding.EncodeToString([]byte("not json")), wantCode: codes.InvalidArgument},
+		{name: "other_cluster", token: otherCluster, wantCode: codes.InvalidArgument},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := decodePageToken(tc.token, "c1")
-			if got := status.Code(err); got != codes.InvalidArgument {
-				t.Errorf("decodePageToken() code = %v, want %v (err: %v)", got, codes.InvalidArgument, err)
+			got, err := decodePageToken(tc.token, "c1")
+			if gotCode := status.Code(err); gotCode != tc.wantCode {
+				t.Fatalf("decodePageToken() code = %v, want %v (err: %v)", gotCode, tc.wantCode, err)
+			}
+			if got != nil {
+				t.Errorf("decodePageToken(): want nil, got: %s", got)
 			}
 		})
 	}

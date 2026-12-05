@@ -337,34 +337,3 @@ func TestRecommendLimits(t *testing.T) {
 		})
 	}
 }
-
-func TestParseConfigLimitRatio(t *testing.T) {
-	tests := []struct {
-		name    string
-		params  map[string]string
-		wantErr string
-	}{
-		{name: "valid ratios", params: map[string]string{"container": "app", "cpu-limit-ratio": "5", "mem-limit-ratio": "1.25"}},
-		{name: "below 1", params: map[string]string{"container": "app", "cpu-limit-ratio": "0.5"}, wantErr: "it must be a number >= 1"},
-		{name: "not a number", params: map[string]string{"container": "app", "mem-limit-ratio": "x"}, wantErr: "it must be a number >= 1"},
-		{
-			name:    "uncontrolled resource",
-			params:  map[string]string{"container": "app", "controlled-resources": "cpu", "mem-limit-ratio": "2"},
-			wantErr: "mem-limit-ratio is set, but memory is not in controlled-resources",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, err := parseConfig(pb.RecommenderDefinition_builder{Params: tt.params}.Build())
-			if tt.wantErr == "" {
-				if err != nil {
-					t.Fatalf("parseConfig() error = %v", err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
-				t.Errorf("parseConfig() error = %v, want it to contain %q", err, tt.wantErr)
-			}
-		})
-	}
-}
