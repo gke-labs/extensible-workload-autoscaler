@@ -21,13 +21,11 @@ import (
 
 func main() {
 	var serverAddress string
-	var nodeName string
 	var clusterName string
 	var kubeconfig string
 	var debug bool
 
 	flag.StringVar(&serverAddress, "server-address", "xas-server:8080", "Address of the xAS Server (host:port)")
-	flag.StringVar(&nodeName, "node-name", "", "Name of the node this provider is running on (for DaemonSet mode)")
 	flag.StringVar(&clusterName, "cluster-name", "default", "Name of the cluster this provider is running in")
 	flag.StringVar(&kubeconfig, "kubeconfig", "", "Path to a kubeconfig. Only required if out-of-cluster.")
 	flag.BoolVar(&debug, "debug", false, "Enable debug logging")
@@ -36,6 +34,7 @@ func main() {
 	logging.Setup(debug)
 
 	hostIP := os.Getenv("HOST_IP")
+	nodeName := os.Getenv("NODE_NAME")
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
