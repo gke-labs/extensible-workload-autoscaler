@@ -13,8 +13,8 @@ import (
 	"time"
 
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
+	"k8s.io/apimachinery/pkg/labels"
+	corelisters "k8s.io/client-go/listers/core/v1"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -54,7 +54,8 @@ type SampleState struct {
 }
 
 type CoreNodeMetricsProvider struct {
-	kubeClient     kubernetes.Interface
+	// podLister lists the pods of this node, from the cache of a pod informer.
+	podLister      corelisters.PodLister
 	providerLister listers.MetricProviderClassLister
 
 	grpcConn   *grpc.ClientConn
@@ -79,7 +80,7 @@ type CoreNodeMetricsProvider struct {
 	sender *sender
 }
 
-func NewCoreNodeMetricsProvider(kubeClient kubernetes.Interface, providerLister listers.MetricProviderClassLister, serverAddress, nodeName, hostIP, clusterName string) (*CoreNodeMetricsProvider, error) {
+func NewCoreNodeMetricsProvider(podLister corelisters.PodLister, providerLister listers.MetricProviderClassLister, serverAddress, nodeName, hostIP, clusterName string) (*CoreNodeMetricsProvider, error) {
 	token, _ := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/token")
 
 	conn, err := grpc.NewClient(serverAddress, grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -89,7 +90,7 @@ func NewCoreNodeMetricsProvider(kubeClient kubernetes.Interface, providerLister 
 	client := pb.NewXASServerClient(conn)
 
 	a := &CoreNodeMetricsProvider{
-		kubeClient:     kubeClient,
+		podLister:      podLister,
 		providerLister: providerLister,
 		grpcConn:       conn,
 		grpcClient:     client,
@@ -188,18 +189,22 @@ func (a *CoreNodeMetricsProvider) reconcile(ctx context.Context, scrapers *scrap
 		}
 	}
 
-	// 3. List the pods of each policy on this node.
+	// 3. List the pods of each policy on this node. A policy whose selector
+	// is invalid is skipped: it must not prevent scraping the others.
+	var valid []*groupedPolicy
 	for _, pol := range policies {
-		pods, err := a.listPods(ctx, pol)
+		pods, err := a.listPods(pol)
 		if err != nil {
-			return fmt.Errorf("listing the pods of policy %s/%s: %w", pol.Namespace, pol.Name, err)
+			slog.Error("Failed to list the pods of policy", "namespace", pol.Namespace, "policy", pol.Name, "error", err)
+			continue
 		}
 		pol.Pods = pods
+		valid = append(valid, pol)
 	}
 
 	// 4. Publish the receivers of each target, then run one goroutine per
 	// target.
-	rcv := a.buildReceivers(policies)
+	rcv := a.buildReceivers(valid)
 	a.receivers.Store(&rcv)
 	scrapers.sync(ctx, slices.Collect(maps.Keys(rcv)))
 	return nil
@@ -215,24 +220,21 @@ type groupedPolicy struct {
 }
 
 // listPods returns the scrapable pods of a policy on this node.
-func (a *CoreNodeMetricsProvider) listPods(ctx context.Context, pol *groupedPolicy) ([]corev1.Pod, error) {
-	opts := metav1.ListOptions{
-		LabelSelector: pol.Selector,
+func (a *CoreNodeMetricsProvider) listPods(pol *groupedPolicy) ([]corev1.Pod, error) {
+	selector, err := labels.Parse(pol.Selector)
+	if err != nil {
+		return nil, fmt.Errorf("parsing the selector %q: %w", pol.Selector, err)
 	}
-	if a.nodeName != "" {
-		opts.FieldSelector = fmt.Sprintf("spec.nodeName=%s", a.nodeName)
-	}
-
-	pods, err := a.kubeClient.CoreV1().Pods(pol.Namespace).List(ctx, opts)
+	pods, err := a.podLister.Pods(pol.Namespace).List(selector)
 	if err != nil {
 		return nil, err
 	}
-	slog.Debug("Found pods for policy", "policy", pol.Name, "count", len(pods.Items))
+	slog.Debug("Found pods for policy", "policy", pol.Name, "count", len(pods))
 
 	var scrapable []corev1.Pod
-	for _, pod := range pods.Items {
-		if shouldScrape(&pod) {
-			scrapable = append(scrapable, pod)
+	for _, pod := range pods {
+		if shouldScrape(pod) {
+			scrapable = append(scrapable, *pod)
 		}
 	}
 	return scrapable, nil
