@@ -26,7 +26,6 @@ add those general code health verification rules:
 1. Look for outdated comments.
 1. Look for redundant test cases.
 1. Look at merging similar test cases into a test table.
-1. Look for typos and grammatical errors.
 1. Verify that the samples are correct: verify that the ScalingPolicy objects
    under the samples/ folder match the CRD (including the kubebuilder
    validations).

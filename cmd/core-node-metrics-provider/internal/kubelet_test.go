@@ -268,7 +268,7 @@ func TestProcessKubeletMetric(t *testing.T) {
 	}
 }
 
-// TestKubeletNodeLabel checks that the kubelet samples are labelled with the
+// TestKubeletNodeLabel checks that the kubelet samples are labeled with the
 // node name, unless it's unknown.
 func TestKubeletNodeLabel(t *testing.T) {
 	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"}}

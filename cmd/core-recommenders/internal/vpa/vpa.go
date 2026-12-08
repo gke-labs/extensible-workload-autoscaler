@@ -20,7 +20,7 @@ import (
 
 const (
 	minCPUMilli                 = 10   // 10 millicores: represents the minimum CPU value returned by the recommender
-	minMEMMiB                   = 10   // 10 MiB: represents the minumum Memory value returned by the recommender
+	minMEMMiB                   = 10   // 10 MiB: represents the minimum Memory value returned by the recommender
 	defaultCPUSafetyMarginFloat = 1.15 // represents 15% headroom
 	defaultMemSafetyMarginFloat = 1.15 // represents 15% headroom
 

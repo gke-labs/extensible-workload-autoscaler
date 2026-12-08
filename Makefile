@@ -33,6 +33,10 @@ verify-fmt:
 vet:
 	go vet ./...
 
+.PHONY: lint
+lint:
+	./hack/run-tool.sh golangci-lint run ./...
+
 .PHONY: docker-build
 docker-build:
 	docker build -t $(IMAGE_NAME):$(IMAGE_TAG) .
@@ -52,4 +56,4 @@ verify-codegen: codegen
 	fi
 
 .PHONY: verify
-verify: verify-fmt vet build test verify-codegen
+verify: verify-fmt vet lint build test verify-codegen
