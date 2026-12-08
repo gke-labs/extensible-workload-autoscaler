@@ -25,6 +25,12 @@ func withMeta(ns, name string, labels map[string]string) podOpt {
 	}
 }
 
+func withNodeName(nodeName string) podOpt {
+	return func(p *corev1.Pod) {
+		p.Spec.NodeName = nodeName
+	}
+}
+
 func labelledContainerRes(key, val, container string, req, lim map[string]string) *pb.LabelledContainerResource {
 	return pb.LabelledContainerResource_builder{
 		Label: pb.MetricLabel_builder{Key: new(key), Value: new(val)}.Build(),
@@ -147,6 +153,63 @@ func TestActuate(t *testing.T) {
 				"billing-xyz": {
 					"api": {
 						"requests": {"cpu": "200m"},
+					},
+				},
+			},
+		},
+		{
+			name: "pod_matches_by_assigned_node_hostname",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "log-agent"},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "log-agent-7k2p9", map[string]string{"app": "log-agent"}),
+					withNodeName("worker-east"),
+					withContainer("fluentbit", rl("cpu", "100m"), nil),
+				),
+			},
+			selector: "app=log-agent",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Hostname, "worker-east", "fluentbit", map[string]string{"cpu": "500m"}, nil),
+				},
+				WorkloadResources: []*pb.ContainerResource{
+					workloadContainerRes("fluentbit", map[string]string{"cpu": "150m"}, nil),
+				},
+			}.Build(),
+			wantResizes: map[string]map[string]map[string]map[string]string{
+				"log-agent-7k2p9": {
+					"fluentbit": {
+						"requests": {"cpu": "500m"},
+					},
+				},
+			},
+		},
+		{
+			name: "unassigned_pod_does_not_match_empty_hostname",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "log-agent"},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "log-agent-pending", map[string]string{"app": "log-agent"}),
+					withContainer("fluentbit", rl("cpu", "100m"), nil),
+				),
+			},
+			selector: "app=log-agent",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Hostname, "", "fluentbit", map[string]string{"cpu": "500m"}, nil),
+				},
+				WorkloadResources: []*pb.ContainerResource{
+					workloadContainerRes("fluentbit", map[string]string{"cpu": "150m"}, nil),
+				},
+			}.Build(),
+			wantResizes: map[string]map[string]map[string]map[string]string{
+				"log-agent-pending": {
+					"fluentbit": {
+						"requests": {"cpu": "150m"},
 					},
 				},
 			},

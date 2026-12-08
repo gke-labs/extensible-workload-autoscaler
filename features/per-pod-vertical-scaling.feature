@@ -130,3 +130,19 @@ Feature: Per-pod vertical scaling
         | workload   | (none)      | (none)      | api       | 150m       |
       When the controller actuates vertical scaling for "billing"
       Then pod "billing-xyz" container "api" should resize to "200m" CPU
+
+  Rule: Pods match labelled entries by identity or labels and merge maxima
+    Each pod matches labelled entries by xas.dev/pod against pod name,
+    kubernetes.io/hostname against target node name (spec.nodeName or
+    single-node metadata.name nodeAffinity), or any other key against pod
+    labels or its target node's labels. Multiple matches merge by taking the
+    maximum per resource and container; unmatched pods use workload resources.
+
+    Example: Pod matches recommendation by assigned node hostname
+      Given DaemonSet "log-agent" has pod "log-agent-7k2p9" on node "worker-east"
+      And the recommendation for "log-agent" includes:
+        | source   | key                    | value       | container | cpuRequest |
+        | labelled | kubernetes.io/hostname | worker-east | fluentbit | 500m       |
+        | workload | (none)                 | (none)      | fluentbit | 150m       |
+      When the controller actuates vertical scaling for "log-agent"
+      Then pod "log-agent-7k2p9" container "fluentbit" should resize to "500m" CPU
