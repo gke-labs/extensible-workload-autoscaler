@@ -590,6 +590,56 @@ func TestActuate(t *testing.T) {
 			wantResizes:   map[string]map[string]map[string]map[string]string{},
 			wantEvictions: []string{"api-7f9b"},
 		},
+		{
+			name: "default_ignore_policy_skips_eviction_on_infeasible_pending",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "api"},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "api-7f9b", map[string]string{"app": "api"}),
+					withQoS(corev1.PodQOSBurstable),
+					withContainer("app", rl("cpu", "300m"), nil),
+					withCondition(corev1.PodResizePending, corev1.ConditionTrue, corev1.PodReasonInfeasible),
+				),
+			},
+			selector: "app=api",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Pod, "api-7f9b", "app", map[string]string{"cpu": "300m"}, nil),
+				},
+			}.Build(),
+			wantResizes:   map[string]map[string]map[string]map[string]string{},
+			wantEvictions: nil,
+		},
+		{
+			name: "explicit_ignore_policy_skips_eviction_on_sync_failure",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "api"},
+				Spec: xasv1.ScalingPolicySpec{
+					Vertical: &xasv1.VerticalScaling{
+						ActuationPolicy: &xasv1.ActuationPolicy{
+							InPlaceFallback: "Ignore",
+						},
+					},
+				},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "api-4k8m", map[string]string{"app": "api"}),
+					withQoS(corev1.PodQOSBestEffort),
+					withContainer("app", nil, nil),
+				),
+			},
+			selector: "app=api",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Pod, "api-4k8m", "app", map[string]string{"cpu": "250m"}, nil),
+				},
+			}.Build(),
+			wantResizes:   map[string]map[string]map[string]map[string]string{},
+			wantEvictions: nil,
+		},
 	}
 
 	for _, tc := range tests {

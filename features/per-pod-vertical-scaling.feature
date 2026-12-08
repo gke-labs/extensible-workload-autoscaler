@@ -238,3 +238,10 @@ Feature: Per-pod vertical scaling
         | reason     |
         | Infeasible |
         | Deferred   |
+
+    Example: Default Ignore policy skips eviction when resize fails
+      Given policy "api" uses the default inPlaceFallback "Ignore"
+      And Burstable pod "api-7f9b" of "api" has a pending resize
+      And pod "api-7f9b" reports "PodResizePending" with reason "Infeasible"
+      When the controller actuates vertical scaling for "api"
+      Then pod "api-7f9b" should not be evicted
