@@ -337,14 +337,15 @@ func (s *MemoryStore) UpdateRecommenderState(req *pb.UpdateRecommenderStateReque
 
 	// Create enriched status
 	status := pb.RecommenderStatus_builder{
-		Name:              new(req.GetRecommenderName()),
-		Type:              new(def.GetType()),
-		Mode:              new(def.GetMode()),
-		Replicas:          proto.ValueOrNil(req.GetRecommendation().HasReplicas(), req.GetRecommendation().GetReplicas),
-		Message:           new(req.GetRecommendation().GetMessage()),
-		LastUpdated:       timestamppb.New(s.clock.Now()),
-		WorkloadResources: req.GetRecommendation().GetWorkloadResources(),
-		PodResources:      req.GetRecommendation().GetPodContainerResources(),
+		Name:                       new(req.GetRecommenderName()),
+		Type:                       new(def.GetType()),
+		Mode:                       new(def.GetMode()),
+		Replicas:                   proto.ValueOrNil(req.GetRecommendation().HasReplicas(), req.GetRecommendation().GetReplicas),
+		Message:                    new(req.GetRecommendation().GetMessage()),
+		LastUpdated:                timestamppb.New(s.clock.Now()),
+		WorkloadResources:          req.GetRecommendation().GetWorkloadResources(),
+		PodResources:               req.GetRecommendation().GetPodContainerResources(),
+		LabelledContainerResources: req.GetRecommendation().GetLabelledContainerResources(),
 	}.Build()
 
 	if err := s.updateRecommenderStatus(ps, req.GetRecommenderName(), status); err != nil {
@@ -567,18 +568,19 @@ func (s *MemoryStore) calculateArbitratedRecommendation(ps *PolicyState) {
 	// if no recommender has decided on a number of replicas yet.
 	scalingStatuses := s.scalingRecommenderStatuses(ps)
 	replicas := s.calculateArbitratedReplicas(ps, scalingStatuses)
-	workloadRes, podRes := s.calculateArbitratedResources(ps)
+	workloadRes, podRes, labelledRes := s.calculateArbitratedResources(ps)
 
-	if replicas == nil && len(workloadRes) == 0 && len(podRes) == 0 && len(scalingStatuses) == 0 {
+	if replicas == nil && len(workloadRes) == 0 && len(podRes) == 0 && len(labelledRes) == 0 && len(scalingStatuses) == 0 {
 		ps.ArbitratedRecommendation = nil
 		ps.Explanation = nil
 		return
 	}
 
 	ps.ArbitratedRecommendation = pb.Recommendation_builder{
-		Replicas:              replicas,
-		WorkloadResources:     workloadRes,
-		PodContainerResources: podRes,
+		Replicas:                   replicas,
+		WorkloadResources:          workloadRes,
+		PodContainerResources:      podRes,
+		LabelledContainerResources: labelledRes,
 	}.Build()
 	ps.Explanation = scalingStatuses
 
@@ -587,21 +589,28 @@ func (s *MemoryStore) calculateArbitratedRecommendation(ps *PolicyState) {
 	}
 }
 
-// calculateArbitratedResources combines workload-level and pod-level vertical resource
-// recommendations across all non-dry-run scaling recommenders.
+type labelledResourceKey struct {
+	labelKey      string
+	labelValue    string
+	containerName string
+}
+
+// calculateArbitratedResources combines workload-level, pod-level, and label-keyed
+// vertical resource recommendations across all non-dry-run scaling recommenders.
 //
 // For workload-level recommendations (WorkloadResources):
 //   - Recommendations are grouped by "containerName".
-//   - If multiple recommenders specify resources for the same container,
-//     their requests and limits are arbitrated by taking the maximum quantity for each resource.
 //
 // For pod-level recommendations (PodResources):
 //   - Recommendations are grouped by "podName|containerName".
-//   - If multiple recommenders specify resources for the same pod container,
-//     their requests and limits are arbitrated by taking the maximum quantity for each resource.
 //
+// For label-keyed recommendations (LabelledContainerResources):
+//   - Recommendations are grouped by "(labelKey, labelValue, containerName)".
+//
+// If multiple recommenders specify resources for the same group, their requests
+// and limits are arbitrated by taking the maximum quantity for each resource.
 // Recommenders running in "DryRun" mode are excluded from arbitration.
-func (s *MemoryStore) calculateArbitratedResources(ps *PolicyState) ([]*pb.ContainerResource, []*pb.PodContainerResource) {
+func (s *MemoryStore) calculateArbitratedResources(ps *PolicyState) ([]*pb.ContainerResource, []*pb.PodContainerResource, []*pb.LabelledContainerResource) {
 	// Map key: "containerName" -> ContainerResource
 	workloadMap := make(map[string]*pb.ContainerResource)
 	workloadKeys := []string{}
@@ -609,6 +618,10 @@ func (s *MemoryStore) calculateArbitratedResources(ps *PolicyState) ([]*pb.Conta
 	// Map key: "podName|containerName" -> PodContainerResource
 	podMap := make(map[string]*pb.PodContainerResource)
 	podKeys := []string{} // Maintain insertion order for deterministic outputs
+
+	// Map key: (labelKey, labelValue, containerName) -> LabelledContainerResource
+	labelledMap := make(map[labelledResourceKey]*pb.LabelledContainerResource)
+	labelledKeys := []labelledResourceKey{}
 
 	for _, recDef := range ps.Policy.GetScaling() {
 		d, ok := ps.RecommenderStatuses[recDef.GetName()]
@@ -621,61 +634,50 @@ func (s *MemoryStore) calculateArbitratedResources(ps *PolicyState) ([]*pb.Conta
 				continue
 			}
 			cName := wr.GetContainerName()
-			existing, ok := workloadMap[cName]
-			if !ok {
-				newReqs := make(map[string]string)
-				newLims := make(map[string]string)
-				for k, v := range wr.GetRequests() {
-					newReqs[k] = v
-				}
-				for k, v := range wr.GetLimits() {
-					newLims[k] = v
-				}
-				workloadMap[cName] = pb.ContainerResource_builder{
-					ContainerName: new(cName),
-					Requests:      newReqs,
-					Limits:        newLims,
-				}.Build()
+			if existing, ok := workloadMap[cName]; !ok {
+				workloadMap[cName] = mergeContainerResources(nil, wr)
 				workloadKeys = append(workloadKeys, cName)
 			} else {
-				arbitrateResourceMap(existing.GetRequests(), wr.GetRequests())
-				arbitrateResourceMap(existing.GetLimits(), wr.GetLimits())
+				mergeContainerResources(existing, wr)
 			}
 		}
 
 		for _, pr := range d.GetPodResources() {
-			cName := ""
-			var reqs, lims map[string]string
-			if pr.HasContainerResources() {
-				cName = pr.GetContainerResources().GetContainerName()
-				reqs = pr.GetContainerResources().GetRequests()
-				lims = pr.GetContainerResources().GetLimits()
+			if pr == nil {
+				continue
 			}
+			cName := pr.GetContainerResources().GetContainerName()
 			key := fmt.Sprintf("%s|%s", pr.GetPodName(), cName)
-			existing, ok := podMap[key]
-			if !ok {
-				newReqs := make(map[string]string)
-				newLims := make(map[string]string)
-				for k, v := range reqs {
-					newReqs[k] = v
-				}
-				for k, v := range lims {
-					newLims[k] = v
-				}
+			if existing, ok := podMap[key]; !ok {
 				podMap[key] = pb.PodContainerResource_builder{
-					PodName: new(pr.GetPodName()),
-					ContainerResources: pb.ContainerResource_builder{
-						ContainerName: new(cName),
-						Requests:      newReqs,
-						Limits:        newLims,
-					}.Build(),
+					PodName:            new(pr.GetPodName()),
+					ContainerResources: mergeContainerResources(nil, pr.GetContainerResources()),
 				}.Build()
 				podKeys = append(podKeys, key)
 			} else {
-				if existing.HasContainerResources() {
-					arbitrateResourceMap(existing.GetContainerResources().GetRequests(), reqs)
-					arbitrateResourceMap(existing.GetContainerResources().GetLimits(), lims)
-				}
+				mergeContainerResources(existing.GetContainerResources(), pr.GetContainerResources())
+			}
+		}
+
+		for _, lcr := range d.GetLabelledContainerResources() {
+			if lcr == nil || !lcr.HasLabel() || lcr.GetLabel().GetKey() == "" {
+				continue
+			}
+			lblKey := lcr.GetLabel().GetKey()
+			lblVal := lcr.GetLabel().GetValue()
+			cName := lcr.GetContainerResources().GetContainerName()
+			key := labelledResourceKey{labelKey: lblKey, labelValue: lblVal, containerName: cName}
+			if existing, ok := labelledMap[key]; !ok {
+				labelledMap[key] = pb.LabelledContainerResource_builder{
+					Label: pb.MetricLabel_builder{
+						Key:   new(lblKey),
+						Value: new(lblVal),
+					}.Build(),
+					ContainerResources: mergeContainerResources(nil, lcr.GetContainerResources()),
+				}.Build()
+				labelledKeys = append(labelledKeys, key)
+			} else {
+				mergeContainerResources(existing.GetContainerResources(), lcr.GetContainerResources())
 			}
 		}
 	}
@@ -690,7 +692,39 @@ func (s *MemoryStore) calculateArbitratedResources(ps *PolicyState) ([]*pb.Conta
 		arbitratedPods = append(arbitratedPods, podMap[key])
 	}
 
-	return arbitratedWorkload, arbitratedPods
+	var arbitratedLabelled []*pb.LabelledContainerResource
+	for _, key := range labelledKeys {
+		arbitratedLabelled = append(arbitratedLabelled, labelledMap[key])
+	}
+
+	return arbitratedWorkload, arbitratedPods, arbitratedLabelled
+}
+
+// mergeContainerResources merges src's requests and limits into existing
+// (taking the maximum quantity per resource), or clones src into a new
+// ContainerResource when existing is nil.
+func mergeContainerResources(existing, src *pb.ContainerResource) *pb.ContainerResource {
+	var cName string
+	var reqs, lims map[string]string
+	if src != nil {
+		cName = src.GetContainerName()
+		reqs = src.GetRequests()
+		lims = src.GetLimits()
+	}
+	if existing == nil {
+		newReqs := make(map[string]string, len(reqs))
+		maps.Copy(newReqs, reqs)
+		newLims := make(map[string]string, len(lims))
+		maps.Copy(newLims, lims)
+		return pb.ContainerResource_builder{
+			ContainerName: new(cName),
+			Requests:      newReqs,
+			Limits:        newLims,
+		}.Build()
+	}
+	arbitrateResourceMap(existing.GetRequests(), reqs)
+	arbitrateResourceMap(existing.GetLimits(), lims)
+	return existing
 }
 
 func arbitrateResourceMap(dest map[string]string, src map[string]string) {

@@ -5020,19 +5020,20 @@ func (b0 RecommenderState_builder) Build() *RecommenderState {
 
 // RecommenderStatus represents the output (recommendation) of a recommender.
 type RecommenderStatus struct {
-	state                        protoimpl.MessageState   `protogen:"opaque.v1"`
-	xxx_hidden_Message           *string                  `protobuf:"bytes,3,opt,name=message"`
-	xxx_hidden_LastUpdated       *timestamppb.Timestamp   `protobuf:"bytes,4,opt,name=last_updated,json=lastUpdated"`
-	xxx_hidden_Mode              *string                  `protobuf:"bytes,6,opt,name=mode"`
-	xxx_hidden_Name              *string                  `protobuf:"bytes,7,opt,name=name"`
-	xxx_hidden_Type              *string                  `protobuf:"bytes,8,opt,name=type"`
-	xxx_hidden_Replicas          int32                    `protobuf:"varint,1,opt,name=replicas"`
-	xxx_hidden_WorkloadResources *[]*ContainerResource    `protobuf:"bytes,9,rep,name=workload_resources,json=workloadResources"`
-	xxx_hidden_PodResources      *[]*PodContainerResource `protobuf:"bytes,10,rep,name=pod_resources,json=podResources"`
-	XXX_raceDetectHookData       protoimpl.RaceDetectHookData
-	XXX_presence                 [1]uint32
-	unknownFields                protoimpl.UnknownFields
-	sizeCache                    protoimpl.SizeCache
+	state                                 protoimpl.MessageState        `protogen:"opaque.v1"`
+	xxx_hidden_Message                    *string                       `protobuf:"bytes,3,opt,name=message"`
+	xxx_hidden_LastUpdated                *timestamppb.Timestamp        `protobuf:"bytes,4,opt,name=last_updated,json=lastUpdated"`
+	xxx_hidden_Mode                       *string                       `protobuf:"bytes,6,opt,name=mode"`
+	xxx_hidden_Name                       *string                       `protobuf:"bytes,7,opt,name=name"`
+	xxx_hidden_Type                       *string                       `protobuf:"bytes,8,opt,name=type"`
+	xxx_hidden_Replicas                   int32                         `protobuf:"varint,1,opt,name=replicas"`
+	xxx_hidden_WorkloadResources          *[]*ContainerResource         `protobuf:"bytes,9,rep,name=workload_resources,json=workloadResources"`
+	xxx_hidden_PodResources               *[]*PodContainerResource      `protobuf:"bytes,10,rep,name=pod_resources,json=podResources"`
+	xxx_hidden_LabelledContainerResources *[]*LabelledContainerResource `protobuf:"bytes,11,rep,name=labelled_container_resources,json=labelledContainerResources"`
+	XXX_raceDetectHookData                protoimpl.RaceDetectHookData
+	XXX_presence                          [1]uint32
+	unknownFields                         protoimpl.UnknownFields
+	sizeCache                             protoimpl.SizeCache
 }
 
 func (x *RecommenderStatus) Reset() {
@@ -5132,9 +5133,18 @@ func (x *RecommenderStatus) GetPodResources() []*PodContainerResource {
 	return nil
 }
 
+func (x *RecommenderStatus) GetLabelledContainerResources() []*LabelledContainerResource {
+	if x != nil {
+		if x.xxx_hidden_LabelledContainerResources != nil {
+			return *x.xxx_hidden_LabelledContainerResources
+		}
+	}
+	return nil
+}
+
 func (x *RecommenderStatus) SetMessage(v string) {
 	x.xxx_hidden_Message = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 9)
 }
 
 func (x *RecommenderStatus) SetLastUpdated(v *timestamppb.Timestamp) {
@@ -5143,22 +5153,22 @@ func (x *RecommenderStatus) SetLastUpdated(v *timestamppb.Timestamp) {
 
 func (x *RecommenderStatus) SetMode(v string) {
 	x.xxx_hidden_Mode = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 9)
 }
 
 func (x *RecommenderStatus) SetName(v string) {
 	x.xxx_hidden_Name = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 9)
 }
 
 func (x *RecommenderStatus) SetType(v string) {
 	x.xxx_hidden_Type = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 9)
 }
 
 func (x *RecommenderStatus) SetReplicas(v int32) {
 	x.xxx_hidden_Replicas = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 9)
 }
 
 func (x *RecommenderStatus) SetWorkloadResources(v []*ContainerResource) {
@@ -5167,6 +5177,10 @@ func (x *RecommenderStatus) SetWorkloadResources(v []*ContainerResource) {
 
 func (x *RecommenderStatus) SetPodResources(v []*PodContainerResource) {
 	x.xxx_hidden_PodResources = &v
+}
+
+func (x *RecommenderStatus) SetLabelledContainerResources(v []*LabelledContainerResource) {
+	x.xxx_hidden_LabelledContainerResources = &v
 }
 
 func (x *RecommenderStatus) HasMessage() bool {
@@ -5259,6 +5273,8 @@ type RecommenderStatus_builder struct {
 	WorkloadResources []*ContainerResource
 	// Pod-level resource recommendations.
 	PodResources []*PodContainerResource
+	// Label-keyed resource recommendations.
+	LabelledContainerResources []*LabelledContainerResource
 }
 
 func (b0 RecommenderStatus_builder) Build() *RecommenderStatus {
@@ -5266,28 +5282,29 @@ func (b0 RecommenderStatus_builder) Build() *RecommenderStatus {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Message != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 9)
 		x.xxx_hidden_Message = b.Message
 	}
 	x.xxx_hidden_LastUpdated = b.LastUpdated
 	if b.Mode != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 9)
 		x.xxx_hidden_Mode = b.Mode
 	}
 	if b.Name != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 9)
 		x.xxx_hidden_Name = b.Name
 	}
 	if b.Type != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 9)
 		x.xxx_hidden_Type = b.Type
 	}
 	if b.Replicas != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 9)
 		x.xxx_hidden_Replicas = *b.Replicas
 	}
 	x.xxx_hidden_WorkloadResources = &b.WorkloadResources
 	x.xxx_hidden_PodResources = &b.PodResources
+	x.xxx_hidden_LabelledContainerResources = &b.LabelledContainerResources
 	return m0
 }
 
@@ -7157,7 +7174,7 @@ const file_server_proto_rawDesc = "" +
 	"\x06status\x18\x03 \x01(\v2%.xas.server.v1alpha.RecommenderStatusR\x06status\x1a9\n" +
 	"\vConfigEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
-	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xe9\x02\n" +
+	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"\xda\x03\n" +
 	"\x11RecommenderStatus\x12\x18\n" +
 	"\amessage\x18\x03 \x01(\tR\amessage\x12=\n" +
 	"\flast_updated\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampR\vlastUpdated\x12\x12\n" +
@@ -7167,7 +7184,8 @@ const file_server_proto_rawDesc = "" +
 	"\breplicas\x18\x01 \x01(\x05R\breplicas\x12T\n" +
 	"\x12workload_resources\x18\t \x03(\v2%.xas.server.v1alpha.ContainerResourceR\x11workloadResources\x12M\n" +
 	"\rpod_resources\x18\n" +
-	" \x03(\v2(.xas.server.v1alpha.PodContainerResourceR\fpodResources\"X\n" +
+	" \x03(\v2(.xas.server.v1alpha.PodContainerResourceR\fpodResources\x12o\n" +
+	"\x1clabelled_container_resources\x18\v \x03(\v2-.xas.server.v1alpha.LabelledContainerResourceR\x1alabelledContainerResources\"X\n" +
 	"\"GetArbitratedRecommendationRequest\x122\n" +
 	"\x02id\x18\x01 \x01(\v2\x1c.xas.server.v1alpha.PolicyIdB\x04\xe2A\x01\x02R\x02id\"\xfa\x01\n" +
 	"\x18ArbitratedRecommendation\x12J\n" +
@@ -7381,61 +7399,62 @@ var file_server_proto_depIdxs = []int32{
 	72,  // 64: xas.server.v1alpha.RecommenderStatus.last_updated:type_name -> google.protobuf.Timestamp
 	35,  // 65: xas.server.v1alpha.RecommenderStatus.workload_resources:type_name -> xas.server.v1alpha.ContainerResource
 	36,  // 66: xas.server.v1alpha.RecommenderStatus.pod_resources:type_name -> xas.server.v1alpha.PodContainerResource
-	0,   // 67: xas.server.v1alpha.GetArbitratedRecommendationRequest.id:type_name -> xas.server.v1alpha.PolicyId
-	38,  // 68: xas.server.v1alpha.ArbitratedRecommendation.recommendation:type_name -> xas.server.v1alpha.Recommendation
-	40,  // 69: xas.server.v1alpha.ArbitratedRecommendation.explanation:type_name -> xas.server.v1alpha.RecommenderStatus
-	45,  // 70: xas.server.v1alpha.ArbitratedRecommendation.metric_statuses:type_name -> xas.server.v1alpha.MetricStatus
-	0,   // 71: xas.server.v1alpha.ArbitratedRecommendationsEvent.id:type_name -> xas.server.v1alpha.PolicyId
-	38,  // 72: xas.server.v1alpha.ArbitratedRecommendationsEvent.recommendation:type_name -> xas.server.v1alpha.Recommendation
-	40,  // 73: xas.server.v1alpha.ArbitratedRecommendationsEvent.explanation:type_name -> xas.server.v1alpha.RecommenderStatus
-	45,  // 74: xas.server.v1alpha.ArbitratedRecommendationsEvent.metric_statuses:type_name -> xas.server.v1alpha.MetricStatus
-	72,  // 75: xas.server.v1alpha.MetricStatus.timestamp:type_name -> google.protobuf.Timestamp
-	72,  // 76: xas.server.v1alpha.IngestMetricsRequest.timestamp:type_name -> google.protobuf.Timestamp
-	47,  // 77: xas.server.v1alpha.IngestMetricsRequest.policy_metrics:type_name -> xas.server.v1alpha.PolicyMetricBatch
-	48,  // 78: xas.server.v1alpha.PolicyMetricBatch.batches:type_name -> xas.server.v1alpha.MetricBatch
-	49,  // 79: xas.server.v1alpha.MetricBatch.samples:type_name -> xas.server.v1alpha.MetricSample
-	69,  // 80: xas.server.v1alpha.MetricSample.labels:type_name -> xas.server.v1alpha.MetricSample.LabelsEntry
-	72,  // 81: xas.server.v1alpha.MetricSample.timestamp:type_name -> google.protobuf.Timestamp
-	50,  // 82: xas.server.v1alpha.MetricSample.histogram:type_name -> xas.server.v1alpha.Histogram
-	70,  // 83: xas.server.v1alpha.Histogram.buckets:type_name -> xas.server.v1alpha.Histogram.BucketsEntry
-	8,   // 84: xas.server.v1alpha.Policy.RecommenderMetricsEntry.value:type_name -> xas.server.v1alpha.MetricDefinitionList
-	71,  // 85: xas.server.v1alpha.MetricDefinition.Eligibility.startup_grace_period:type_name -> google.protobuf.Duration
-	31,  // 86: xas.server.v1alpha.GetControlMetricsResponse.RecommenderControlMetricsEntry.value:type_name -> xas.server.v1alpha.ControlMetrics
-	27,  // 87: xas.server.v1alpha.ContainerMetrics.ContainerMetricsEntry.value:type_name -> xas.server.v1alpha.MetricValues
-	27,  // 88: xas.server.v1alpha.ControlMetrics.PodMetricsEntry.value:type_name -> xas.server.v1alpha.MetricValues
-	28,  // 89: xas.server.v1alpha.ControlMetrics.PodContainerMetricsEntry.value:type_name -> xas.server.v1alpha.ContainerMetrics
-	31,  // 90: xas.server.v1alpha.ControlMetricsEvent.RecommenderControlMetricsEntry.value:type_name -> xas.server.v1alpha.ControlMetrics
-	3,   // 91: xas.server.v1alpha.XASServer.GetPolicy:input_type -> xas.server.v1alpha.GetPolicyRequest
-	1,   // 92: xas.server.v1alpha.XASServer.CreatePolicy:input_type -> xas.server.v1alpha.CreatePolicyRequest
-	2,   // 93: xas.server.v1alpha.XASServer.UpdatePolicy:input_type -> xas.server.v1alpha.UpdatePolicyRequest
-	4,   // 94: xas.server.v1alpha.XASServer.DeletePolicy:input_type -> xas.server.v1alpha.DeletePolicyRequest
-	5,   // 95: xas.server.v1alpha.XASServer.ListPolicies:input_type -> xas.server.v1alpha.ListPoliciesRequest
-	20,  // 96: xas.server.v1alpha.XASServer.UpdateWorkload:input_type -> xas.server.v1alpha.UpdateWorkloadRequest
-	25,  // 97: xas.server.v1alpha.XASServer.GetControlMetrics:input_type -> xas.server.v1alpha.GetControlMetricsRequest
-	32,  // 98: xas.server.v1alpha.XASServer.WatchControlMetrics:input_type -> xas.server.v1alpha.WatchControlMetricsRequest
-	21,  // 99: xas.server.v1alpha.XASServer.GetWorkload:input_type -> xas.server.v1alpha.GetWorkloadRequest
-	34,  // 100: xas.server.v1alpha.XASServer.UpdateRecommenderState:input_type -> xas.server.v1alpha.UpdateRecommenderStateRequest
-	41,  // 101: xas.server.v1alpha.XASServer.GetArbitratedRecommendation:input_type -> xas.server.v1alpha.GetArbitratedRecommendationRequest
-	43,  // 102: xas.server.v1alpha.XASServer.WatchArbitratedRecommendations:input_type -> xas.server.v1alpha.WatchArbitratedRecommendationsRequest
-	46,  // 103: xas.server.v1alpha.XASServer.IngestMetrics:input_type -> xas.server.v1alpha.IngestMetricsRequest
-	7,   // 104: xas.server.v1alpha.XASServer.GetPolicy:output_type -> xas.server.v1alpha.Policy
-	7,   // 105: xas.server.v1alpha.XASServer.CreatePolicy:output_type -> xas.server.v1alpha.Policy
-	7,   // 106: xas.server.v1alpha.XASServer.UpdatePolicy:output_type -> xas.server.v1alpha.Policy
-	73,  // 107: xas.server.v1alpha.XASServer.DeletePolicy:output_type -> google.protobuf.Empty
-	6,   // 108: xas.server.v1alpha.XASServer.ListPolicies:output_type -> xas.server.v1alpha.ListPoliciesResponse
-	22,  // 109: xas.server.v1alpha.XASServer.UpdateWorkload:output_type -> xas.server.v1alpha.Workload
-	26,  // 110: xas.server.v1alpha.XASServer.GetControlMetrics:output_type -> xas.server.v1alpha.GetControlMetricsResponse
-	33,  // 111: xas.server.v1alpha.XASServer.WatchControlMetrics:output_type -> xas.server.v1alpha.ControlMetricsEvent
-	22,  // 112: xas.server.v1alpha.XASServer.GetWorkload:output_type -> xas.server.v1alpha.Workload
-	39,  // 113: xas.server.v1alpha.XASServer.UpdateRecommenderState:output_type -> xas.server.v1alpha.RecommenderState
-	42,  // 114: xas.server.v1alpha.XASServer.GetArbitratedRecommendation:output_type -> xas.server.v1alpha.ArbitratedRecommendation
-	44,  // 115: xas.server.v1alpha.XASServer.WatchArbitratedRecommendations:output_type -> xas.server.v1alpha.ArbitratedRecommendationsEvent
-	51,  // 116: xas.server.v1alpha.XASServer.IngestMetrics:output_type -> xas.server.v1alpha.IngestMetricsResponse
-	104, // [104:117] is the sub-list for method output_type
-	91,  // [91:104] is the sub-list for method input_type
-	91,  // [91:91] is the sub-list for extension type_name
-	91,  // [91:91] is the sub-list for extension extendee
-	0,   // [0:91] is the sub-list for field type_name
+	37,  // 67: xas.server.v1alpha.RecommenderStatus.labelled_container_resources:type_name -> xas.server.v1alpha.LabelledContainerResource
+	0,   // 68: xas.server.v1alpha.GetArbitratedRecommendationRequest.id:type_name -> xas.server.v1alpha.PolicyId
+	38,  // 69: xas.server.v1alpha.ArbitratedRecommendation.recommendation:type_name -> xas.server.v1alpha.Recommendation
+	40,  // 70: xas.server.v1alpha.ArbitratedRecommendation.explanation:type_name -> xas.server.v1alpha.RecommenderStatus
+	45,  // 71: xas.server.v1alpha.ArbitratedRecommendation.metric_statuses:type_name -> xas.server.v1alpha.MetricStatus
+	0,   // 72: xas.server.v1alpha.ArbitratedRecommendationsEvent.id:type_name -> xas.server.v1alpha.PolicyId
+	38,  // 73: xas.server.v1alpha.ArbitratedRecommendationsEvent.recommendation:type_name -> xas.server.v1alpha.Recommendation
+	40,  // 74: xas.server.v1alpha.ArbitratedRecommendationsEvent.explanation:type_name -> xas.server.v1alpha.RecommenderStatus
+	45,  // 75: xas.server.v1alpha.ArbitratedRecommendationsEvent.metric_statuses:type_name -> xas.server.v1alpha.MetricStatus
+	72,  // 76: xas.server.v1alpha.MetricStatus.timestamp:type_name -> google.protobuf.Timestamp
+	72,  // 77: xas.server.v1alpha.IngestMetricsRequest.timestamp:type_name -> google.protobuf.Timestamp
+	47,  // 78: xas.server.v1alpha.IngestMetricsRequest.policy_metrics:type_name -> xas.server.v1alpha.PolicyMetricBatch
+	48,  // 79: xas.server.v1alpha.PolicyMetricBatch.batches:type_name -> xas.server.v1alpha.MetricBatch
+	49,  // 80: xas.server.v1alpha.MetricBatch.samples:type_name -> xas.server.v1alpha.MetricSample
+	69,  // 81: xas.server.v1alpha.MetricSample.labels:type_name -> xas.server.v1alpha.MetricSample.LabelsEntry
+	72,  // 82: xas.server.v1alpha.MetricSample.timestamp:type_name -> google.protobuf.Timestamp
+	50,  // 83: xas.server.v1alpha.MetricSample.histogram:type_name -> xas.server.v1alpha.Histogram
+	70,  // 84: xas.server.v1alpha.Histogram.buckets:type_name -> xas.server.v1alpha.Histogram.BucketsEntry
+	8,   // 85: xas.server.v1alpha.Policy.RecommenderMetricsEntry.value:type_name -> xas.server.v1alpha.MetricDefinitionList
+	71,  // 86: xas.server.v1alpha.MetricDefinition.Eligibility.startup_grace_period:type_name -> google.protobuf.Duration
+	31,  // 87: xas.server.v1alpha.GetControlMetricsResponse.RecommenderControlMetricsEntry.value:type_name -> xas.server.v1alpha.ControlMetrics
+	27,  // 88: xas.server.v1alpha.ContainerMetrics.ContainerMetricsEntry.value:type_name -> xas.server.v1alpha.MetricValues
+	27,  // 89: xas.server.v1alpha.ControlMetrics.PodMetricsEntry.value:type_name -> xas.server.v1alpha.MetricValues
+	28,  // 90: xas.server.v1alpha.ControlMetrics.PodContainerMetricsEntry.value:type_name -> xas.server.v1alpha.ContainerMetrics
+	31,  // 91: xas.server.v1alpha.ControlMetricsEvent.RecommenderControlMetricsEntry.value:type_name -> xas.server.v1alpha.ControlMetrics
+	3,   // 92: xas.server.v1alpha.XASServer.GetPolicy:input_type -> xas.server.v1alpha.GetPolicyRequest
+	1,   // 93: xas.server.v1alpha.XASServer.CreatePolicy:input_type -> xas.server.v1alpha.CreatePolicyRequest
+	2,   // 94: xas.server.v1alpha.XASServer.UpdatePolicy:input_type -> xas.server.v1alpha.UpdatePolicyRequest
+	4,   // 95: xas.server.v1alpha.XASServer.DeletePolicy:input_type -> xas.server.v1alpha.DeletePolicyRequest
+	5,   // 96: xas.server.v1alpha.XASServer.ListPolicies:input_type -> xas.server.v1alpha.ListPoliciesRequest
+	20,  // 97: xas.server.v1alpha.XASServer.UpdateWorkload:input_type -> xas.server.v1alpha.UpdateWorkloadRequest
+	25,  // 98: xas.server.v1alpha.XASServer.GetControlMetrics:input_type -> xas.server.v1alpha.GetControlMetricsRequest
+	32,  // 99: xas.server.v1alpha.XASServer.WatchControlMetrics:input_type -> xas.server.v1alpha.WatchControlMetricsRequest
+	21,  // 100: xas.server.v1alpha.XASServer.GetWorkload:input_type -> xas.server.v1alpha.GetWorkloadRequest
+	34,  // 101: xas.server.v1alpha.XASServer.UpdateRecommenderState:input_type -> xas.server.v1alpha.UpdateRecommenderStateRequest
+	41,  // 102: xas.server.v1alpha.XASServer.GetArbitratedRecommendation:input_type -> xas.server.v1alpha.GetArbitratedRecommendationRequest
+	43,  // 103: xas.server.v1alpha.XASServer.WatchArbitratedRecommendations:input_type -> xas.server.v1alpha.WatchArbitratedRecommendationsRequest
+	46,  // 104: xas.server.v1alpha.XASServer.IngestMetrics:input_type -> xas.server.v1alpha.IngestMetricsRequest
+	7,   // 105: xas.server.v1alpha.XASServer.GetPolicy:output_type -> xas.server.v1alpha.Policy
+	7,   // 106: xas.server.v1alpha.XASServer.CreatePolicy:output_type -> xas.server.v1alpha.Policy
+	7,   // 107: xas.server.v1alpha.XASServer.UpdatePolicy:output_type -> xas.server.v1alpha.Policy
+	73,  // 108: xas.server.v1alpha.XASServer.DeletePolicy:output_type -> google.protobuf.Empty
+	6,   // 109: xas.server.v1alpha.XASServer.ListPolicies:output_type -> xas.server.v1alpha.ListPoliciesResponse
+	22,  // 110: xas.server.v1alpha.XASServer.UpdateWorkload:output_type -> xas.server.v1alpha.Workload
+	26,  // 111: xas.server.v1alpha.XASServer.GetControlMetrics:output_type -> xas.server.v1alpha.GetControlMetricsResponse
+	33,  // 112: xas.server.v1alpha.XASServer.WatchControlMetrics:output_type -> xas.server.v1alpha.ControlMetricsEvent
+	22,  // 113: xas.server.v1alpha.XASServer.GetWorkload:output_type -> xas.server.v1alpha.Workload
+	39,  // 114: xas.server.v1alpha.XASServer.UpdateRecommenderState:output_type -> xas.server.v1alpha.RecommenderState
+	42,  // 115: xas.server.v1alpha.XASServer.GetArbitratedRecommendation:output_type -> xas.server.v1alpha.ArbitratedRecommendation
+	44,  // 116: xas.server.v1alpha.XASServer.WatchArbitratedRecommendations:output_type -> xas.server.v1alpha.ArbitratedRecommendationsEvent
+	51,  // 117: xas.server.v1alpha.XASServer.IngestMetrics:output_type -> xas.server.v1alpha.IngestMetricsResponse
+	105, // [105:118] is the sub-list for method output_type
+	92,  // [92:105] is the sub-list for method input_type
+	92,  // [92:92] is the sub-list for extension type_name
+	92,  // [92:92] is the sub-list for extension extendee
+	0,   // [0:92] is the sub-list for field type_name
 }
 
 func init() { file_server_proto_init() }

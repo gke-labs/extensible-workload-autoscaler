@@ -1,0 +1,30 @@
+Feature: Per-pod vertical scaling
+  Workloads with uneven load across pods (such as StatefulSets, DaemonSets, and
+  Deployments) need each pod sized independently rather than forcing every pod
+  to share a single resource template.
+
+  Recommenders emit label-keyed per-pod resource recommendations alongside a
+  workload-wide fallback equal to the maximum per resource across pods. The
+  server exposes and arbitrates active labelled entries, while the controller
+  selects matching entries per pod, attempts an in-place resize first, and—when
+  inPlaceFallback is EvictOnFailure—evicts failed or pending pods so a mutating
+  admission webhook can apply resources to their replacements.
+
+  Rule: Server arbitrates labelled recommendations across active recommenders
+    Active recommenders are merged by label key, label value, and container,
+    taking the maximum per resource. DryRun recommenders are excluded from the
+    arbitrated output while remaining visible in RecommenderStatus.
+
+    Example: Active recommenders merge matching labelled entries by maximum
+      Given ScalingPolicy "cache-vpa" has active recommender "cpu-ppv"
+      And ScalingPolicy "cache-vpa" has active recommender "mem-ppv"
+      And recommender "cpu-ppv" reports labelled resources for "cache-vpa":
+        | key         | value   | container | cpuRequest | memoryRequest |
+        | xas.dev/pod | cache-0 | redis     | 500m       | 256Mi         |
+      And recommender "mem-ppv" reports labelled resources for "cache-vpa":
+        | key         | value   | container | cpuRequest | memoryRequest |
+        | xas.dev/pod | cache-0 | redis     | 300m       | 512Mi         |
+      When xas-server arbitrates recommendations for "cache-vpa"
+      Then the arbitrated labelled resources for "cache-vpa" should include:
+        | key         | value   | container | cpuRequest | memoryRequest |
+        | xas.dev/pod | cache-0 | redis     | 500m       | 512Mi         |
