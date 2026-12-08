@@ -2035,6 +2035,102 @@ func TestUpdateRecommenderState_VerticalResources_PerContainer(t *testing.T) {
 	}
 }
 
+func TestUpdateRecommenderStateLabelledResources(t *testing.T) {
+	memStore, client, cleanup := setupFunctionalGRPCServer(t, clock.RealClock{})
+	defer cleanup()
+	ctx := context.Background()
+
+	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("cache-vpa")}.Build()
+	if _, err := client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
+		Policy: pb.Policy_builder{
+			Id: id,
+			Scaling: []*pb.RecommenderDefinition{
+				pb.RecommenderDefinition_builder{Name: new("cpu-ppv"), Recommender: new("PerPodVertical"), Type: new("PerPodVertical"), Mode: new("Active")}.Build(),
+				pb.RecommenderDefinition_builder{Name: new("mem-ppv"), Recommender: new("PerPodVertical"), Type: new("PerPodVertical"), Mode: new("Active")}.Build(),
+			},
+		}.Build(),
+	}.Build()); err != nil {
+		t.Fatalf("CreatePolicy() error = %v", err)
+	}
+
+	cpuVote := pb.Recommendation_builder{
+		LabelledContainerResources: []*pb.LabelledContainerResource{
+			pb.LabelledContainerResource_builder{
+				Label: pb.MetricLabel_builder{Key: new(label.Pod), Value: new("cache-0")}.Build(),
+				ContainerResources: pb.ContainerResource_builder{
+					ContainerName: new("redis"),
+					Requests:      map[string]string{"cpu": "500m", "memory": "256Mi"},
+				}.Build(),
+			}.Build(),
+		},
+	}.Build()
+	memVote := pb.Recommendation_builder{
+		LabelledContainerResources: []*pb.LabelledContainerResource{
+			pb.LabelledContainerResource_builder{
+				Label: pb.MetricLabel_builder{Key: new(label.Pod), Value: new("cache-0")}.Build(),
+				ContainerResources: pb.ContainerResource_builder{
+					ContainerName: new("redis"),
+					Requests:      map[string]string{"cpu": "300m", "memory": "512Mi"},
+				}.Build(),
+			}.Build(),
+		},
+	}.Build()
+
+	if _, err := client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
+		Id: id, RecommenderName: new("cpu-ppv"), Recommendation: cpuVote,
+	}.Build()); err != nil {
+		t.Fatalf("UpdateRecommenderState(cpu-ppv) error = %v", err)
+	}
+	if _, err := client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
+		Id: id, RecommenderName: new("mem-ppv"), Recommendation: memVote,
+	}.Build()); err != nil {
+		t.Fatalf("UpdateRecommenderState(mem-ppv) error = %v", err)
+	}
+
+	memStore.CalculateAll()
+	resp, err := client.GetArbitratedRecommendation(ctx, pb.GetArbitratedRecommendationRequest_builder{Id: id}.Build())
+	if err != nil {
+		t.Fatalf("GetArbitratedRecommendation() error = %v", err)
+	}
+
+	wantResp := pb.ArbitratedRecommendation_builder{
+		Recommendation: pb.Recommendation_builder{
+			LabelledContainerResources: []*pb.LabelledContainerResource{
+				pb.LabelledContainerResource_builder{
+					Label: pb.MetricLabel_builder{Key: new(label.Pod), Value: new("cache-0")}.Build(),
+					ContainerResources: pb.ContainerResource_builder{
+						ContainerName: new("redis"),
+						Requests:      map[string]string{"cpu": "500m", "memory": "512Mi"},
+					}.Build(),
+				}.Build(),
+			},
+		}.Build(),
+		Explanation: []*pb.RecommenderStatus{
+			pb.RecommenderStatus_builder{
+				Name:                       new("cpu-ppv"),
+				Type:                       new("PerPodVertical"),
+				Mode:                       new("Active"),
+				LabelledContainerResources: cpuVote.GetLabelledContainerResources(),
+			}.Build(),
+			pb.RecommenderStatus_builder{
+				Name:                       new("mem-ppv"),
+				Type:                       new("PerPodVertical"),
+				Mode:                       new("Active"),
+				LabelledContainerResources: memVote.GetLabelledContainerResources(),
+			}.Build(),
+		},
+		MetricStatuses: []*pb.MetricStatus{},
+	}.Build()
+
+	opts := []cmp.Option{
+		protocmp.Transform(), protocmp.IgnoreDefaultScalars(),
+		protocmp.IgnoreFields(&pb.RecommenderStatus{}, "last_updated"),
+	}
+	if diff := cmp.Diff(wantResp, resp, opts...); diff != "" {
+		t.Errorf("Labelled resources arbitration mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestUpdateRecommenderState_Validation(t *testing.T) {
 	_, client, cleanup := setupFunctionalGRPCServer(t, clock.RealClock{})
 	defer cleanup()

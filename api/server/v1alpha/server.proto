@@ -565,6 +565,8 @@ message RecommenderStatus {
   repeated ContainerResource workload_resources = 9;
   // Pod-level resource recommendations.
   repeated PodContainerResource pod_resources = 10;
+  // Label-keyed resource recommendations.
+  repeated LabelledContainerResource labelled_container_resources = 11;
 }
 
 
