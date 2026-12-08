@@ -7,6 +7,7 @@ linters:
     - depguard
     # Spelling errors in comments, strings, and identifiers.
     - misspell
+    - unused
   settings:
     depguard:
       rules:
@@ -24,3 +25,20 @@ linters:
       mode: restricted # comments only
       ignore-rules:
         - cancelled
+
+  exclusions:
+    # Remove common linter false positives.
+    presets:
+      - common-false-positives
+
+    paths:
+      # Tools have separate Go modules.
+      - hack/tools
+
+    rules:
+      # Ignore generated code.
+      - path: '\.pb\.go$'
+        linters: [misspell, unused]
+      # Generated Kubernetes clients.
+      - path: "^pkg/client/"
+        linters: [misspell, unused]

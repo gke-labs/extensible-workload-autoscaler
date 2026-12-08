@@ -12,20 +12,6 @@ import (
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 )
 
-type AggregatedMetrics struct {
-	// global is the policy-wide value, reported for model.ScopeGlobal.
-	global float64
-	// pod maps a pod name to its value, reported for model.ScopePod and
-	// model.ScopePodContainer.
-	pod map[string]float64
-	// podContainer maps a pod name to its per-container values, reported for
-	// model.ScopePodContainer.
-	podContainer map[string]map[string]float64
-	// container maps a container name to its value averaged over every pod
-	// reporting that container, reported for model.ScopeContainer.
-	container map[string]float64
-}
-
 // SeriesAggregation aggregates a set of series.
 type SeriesAggregation interface {
 	// NewTimeWindow creates a new temporal aggregation for a series of samples
