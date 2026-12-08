@@ -28,3 +28,18 @@ Feature: Per-pod vertical scaling
       Then the arbitrated labelled resources for "cache-vpa" should include:
         | key         | value   | container | cpuRequest | memoryRequest |
         | xas.dev/pod | cache-0 | redis     | 500m       | 512Mi         |
+
+    Example: DryRun recommender is excluded from arbitration but kept in status
+      Given ScalingPolicy "cache-vpa" has active recommender "cpu-ppv"
+      And ScalingPolicy "cache-vpa" has DryRun recommender "burst-ppv"
+      And recommender "cpu-ppv" reports labelled resources for "cache-vpa":
+        | key         | value   | container | cpuRequest |
+        | xas.dev/pod | cache-0 | redis     | 300m       |
+      And recommender "burst-ppv" reports labelled resources for "cache-vpa":
+        | key         | value   | container | cpuRequest |
+        | xas.dev/pod | cache-0 | redis     | 900m       |
+      When xas-server arbitrates recommendations for "cache-vpa"
+      Then the arbitrated labelled resources for "cache-vpa" should include:
+        | key         | value   | container | cpuRequest |
+        | xas.dev/pod | cache-0 | redis     | 300m       |
+      And status for "burst-ppv" should still report "900m" CPU for "cache-0"

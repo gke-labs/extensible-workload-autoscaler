@@ -1102,20 +1102,6 @@ func TestVerticalResourceArbitration(t *testing.T) {
 }
 
 func TestLabelledResourceArbitration(t *testing.T) {
-	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
-	s := NewMemoryStoreWithClock(clk)
-
-	id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("default"), Name: new("cache-vpa")}.Build()
-	policy := pb.Policy_builder{
-		Id: id,
-		Scaling: []*pb.RecommenderDefinition{
-			pb.RecommenderDefinition_builder{Name: new("cpu-ppv"), Recommender: new("PerPodVertical"), Mode: new("Active")}.Build(),
-			pb.RecommenderDefinition_builder{Name: new("mem-ppv"), Recommender: new("PerPodVertical"), Mode: new("Active")}.Build(),
-		},
-		Workload: pb.WorkloadRef_builder{Kind: new("StatefulSet"), Name: new("cache")}.Build(),
-	}.Build()
-	mustUpdatePolicy(t, s, "default", policy)
-
 	labelled := func(key, val, container string, reqs, lims map[string]string) *pb.LabelledContainerResource {
 		return pb.LabelledContainerResource_builder{
 			Label: pb.MetricLabel_builder{Key: new(key), Value: new(val)}.Build(),
@@ -1127,61 +1113,141 @@ func TestLabelledResourceArbitration(t *testing.T) {
 		}.Build()
 	}
 
-	if err := s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
-		Id:              id,
-		RecommenderName: new("cpu-ppv"),
-		Recommendation: pb.Recommendation_builder{
-			LabelledContainerResources: []*pb.LabelledContainerResource{
-				nil,
-				pb.LabelledContainerResource_builder{
-					ContainerResources: pb.ContainerResource_builder{
-						ContainerName: new("redis"),
-						Requests:      map[string]string{"cpu": "9000m"},
+	t.Run("active_recommenders_merge_by_max", func(t *testing.T) {
+		clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
+		s := NewMemoryStoreWithClock(clk)
+
+		id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("default"), Name: new("cache-vpa")}.Build()
+		policy := pb.Policy_builder{
+			Id: id,
+			Scaling: []*pb.RecommenderDefinition{
+				pb.RecommenderDefinition_builder{Name: new("cpu-ppv"), Recommender: new("PerPodVertical"), Mode: new("Active")}.Build(),
+				pb.RecommenderDefinition_builder{Name: new("mem-ppv"), Recommender: new("PerPodVertical"), Mode: new("Active")}.Build(),
+			},
+			Workload: pb.WorkloadRef_builder{Kind: new("StatefulSet"), Name: new("cache")}.Build(),
+		}.Build()
+		mustUpdatePolicy(t, s, "default", policy)
+
+		if err := s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
+			Id:              id,
+			RecommenderName: new("cpu-ppv"),
+			Recommendation: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					nil,
+					pb.LabelledContainerResource_builder{
+						ContainerResources: pb.ContainerResource_builder{
+							ContainerName: new("redis"),
+							Requests:      map[string]string{"cpu": "9000m"},
+						}.Build(),
 					}.Build(),
-				}.Build(),
-				labelled("", "cache-0", "redis", map[string]string{"cpu": "9000m"}, nil),
-				labelled("xas.dev/pod", "cache-0", "redis", map[string]string{"cpu": "500m", "memory": "256Mi"}, map[string]string{"cpu": "1000m"}),
-				labelled("xas.dev/pod", "cache-1", "redis", map[string]string{"cpu": "200m"}, nil),
-			},
-		}.Build(),
-	}.Build()); err != nil {
-		t.Fatalf("UpdateRecommenderState(cpu-ppv) error = %v", err)
-	}
-
-	if err := s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
-		Id:              id,
-		RecommenderName: new("mem-ppv"),
-		Recommendation: pb.Recommendation_builder{
-			LabelledContainerResources: []*pb.LabelledContainerResource{
-				labelled("xas.dev/pod", "cache-0", "redis", map[string]string{"cpu": "300m", "memory": "512Mi"}, map[string]string{"cpu": "800m", "memory": "1Gi"}),
-				labelled("xas.dev/pod", "cache-0", "sidecar", map[string]string{"memory": "64Mi"}, nil),
-			},
-		}.Build(),
-	}.Build()); err != nil {
-		t.Fatalf("UpdateRecommenderState(mem-ppv) error = %v", err)
-	}
-
-	s.CalculateAll()
-
-	resp, ok := s.GetArbitratedRecommendation(id)
-	if !ok || !resp.HasRecommendation() {
-		t.Fatalf("GetArbitratedRecommendation() = %v, %v; want recommendation", resp, ok)
-	}
-
-	want := []*pb.LabelledContainerResource{
-		labelled("xas.dev/pod", "cache-0", "redis", map[string]string{"cpu": "500m", "memory": "512Mi"}, map[string]string{"cpu": "1000m", "memory": "1Gi"}),
-		labelled("xas.dev/pod", "cache-1", "redis", map[string]string{"cpu": "200m"}, map[string]string{}),
-		labelled("xas.dev/pod", "cache-0", "sidecar", map[string]string{"memory": "64Mi"}, map[string]string{}),
-	}
-	got := resp.GetRecommendation().GetLabelledContainerResources()
-	if len(got) != len(want) {
-		t.Fatalf("got %d labelled resources, want %d: %v", len(got), len(want), got)
-	}
-	for i := range want {
-		if !proto.Equal(got[i], want[i]) {
-			t.Errorf("labelled resource[%d] = %v, want %v", i, got[i], want[i])
+					labelled("", "cache-0", "redis", map[string]string{"cpu": "9000m"}, nil),
+					labelled("xas.dev/pod", "cache-0", "redis", map[string]string{"cpu": "500m", "memory": "256Mi"}, map[string]string{"cpu": "1000m"}),
+					labelled("xas.dev/pod", "cache-1", "redis", map[string]string{"cpu": "200m"}, nil),
+				},
+			}.Build(),
+		}.Build()); err != nil {
+			t.Fatalf("UpdateRecommenderState(cpu-ppv) error = %v", err)
 		}
-	}
+
+		if err := s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
+			Id:              id,
+			RecommenderName: new("mem-ppv"),
+			Recommendation: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelled("xas.dev/pod", "cache-0", "redis", map[string]string{"cpu": "300m", "memory": "512Mi"}, map[string]string{"cpu": "800m", "memory": "1Gi"}),
+					labelled("xas.dev/pod", "cache-0", "sidecar", map[string]string{"memory": "64Mi"}, nil),
+				},
+			}.Build(),
+		}.Build()); err != nil {
+			t.Fatalf("UpdateRecommenderState(mem-ppv) error = %v", err)
+		}
+
+		s.CalculateAll()
+
+		resp, ok := s.GetArbitratedRecommendation(id)
+		if !ok || !resp.HasRecommendation() {
+			t.Fatalf("GetArbitratedRecommendation() = %v, %v; want recommendation", resp, ok)
+		}
+
+		want := []*pb.LabelledContainerResource{
+			labelled("xas.dev/pod", "cache-0", "redis", map[string]string{"cpu": "500m", "memory": "512Mi"}, map[string]string{"cpu": "1000m", "memory": "1Gi"}),
+			labelled("xas.dev/pod", "cache-1", "redis", map[string]string{"cpu": "200m"}, map[string]string{}),
+			labelled("xas.dev/pod", "cache-0", "sidecar", map[string]string{"memory": "64Mi"}, map[string]string{}),
+		}
+		got := resp.GetRecommendation().GetLabelledContainerResources()
+		if len(got) != len(want) {
+			t.Fatalf("got %d labelled resources, want %d: %v", len(got), len(want), got)
+		}
+		for i := range want {
+			if !proto.Equal(got[i], want[i]) {
+				t.Errorf("labelled resource[%d] = %v, want %v", i, got[i], want[i])
+			}
+		}
+	})
+
+	t.Run("dryrun_excluded_from_arbitration_kept_in_status", func(t *testing.T) {
+		clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
+		s := NewMemoryStoreWithClock(clk)
+
+		id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("default"), Name: new("cache-vpa")}.Build()
+		policy := pb.Policy_builder{
+			Id: id,
+			Scaling: []*pb.RecommenderDefinition{
+				pb.RecommenderDefinition_builder{Name: new("cpu-ppv"), Recommender: new("PerPodVertical"), Mode: new("Active")}.Build(),
+				pb.RecommenderDefinition_builder{Name: new("burst-ppv"), Recommender: new("PerPodVertical"), Mode: new("DryRun")}.Build(),
+			},
+			Workload: pb.WorkloadRef_builder{Kind: new("StatefulSet"), Name: new("cache")}.Build(),
+		}.Build()
+		mustUpdatePolicy(t, s, "default", policy)
+
+		activeLCR := labelled("xas.dev/pod", "cache-0", "redis", map[string]string{"cpu": "300m"}, nil)
+		dryRunLCR := labelled("xas.dev/pod", "cache-0", "redis", map[string]string{"cpu": "900m"}, nil)
+
+		if err := s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
+			Id:              id,
+			RecommenderName: new("cpu-ppv"),
+			Recommendation:  pb.Recommendation_builder{LabelledContainerResources: []*pb.LabelledContainerResource{activeLCR}}.Build(),
+		}.Build()); err != nil {
+			t.Fatalf("UpdateRecommenderState(cpu-ppv) error = %v", err)
+		}
+		if err := s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
+			Id:              id,
+			RecommenderName: new("burst-ppv"),
+			Recommendation:  pb.Recommendation_builder{LabelledContainerResources: []*pb.LabelledContainerResource{dryRunLCR}}.Build(),
+		}.Build()); err != nil {
+			t.Fatalf("UpdateRecommenderState(burst-ppv) error = %v", err)
+		}
+
+		s.CalculateAll()
+
+		resp, ok := s.GetArbitratedRecommendation(id)
+		if !ok || !resp.HasRecommendation() {
+			t.Fatalf("GetArbitratedRecommendation() = %v, %v; want recommendation", resp, ok)
+		}
+
+		got := resp.GetRecommendation().GetLabelledContainerResources()
+		if len(got) != 1 || !proto.Equal(got[0], activeLCR) {
+			t.Fatalf("arbitrated labelled resources = %v, want [%v]", got, activeLCR)
+		}
+
+		var burstStatus *pb.RecommenderStatus
+		for _, st := range resp.GetExplanation() {
+			if st.GetName() == "burst-ppv" {
+				burstStatus = st
+				break
+			}
+		}
+		if burstStatus == nil {
+			t.Fatalf("burst-ppv missing from Explanation: %v", resp.GetExplanation())
+		}
+		if burstStatus.GetMode() != "DryRun" {
+			t.Errorf("burst-ppv mode = %q, want DryRun", burstStatus.GetMode())
+		}
+		gotBurst := burstStatus.GetLabelledContainerResources()
+		if len(gotBurst) != 1 || !proto.Equal(gotBurst[0], dryRunLCR) {
+			t.Errorf("burst-ppv status labelled resources = %v, want [%v]", gotBurst, dryRunLCR)
+		}
+	})
 }
 
 func ingestResource(s *MemoryStore, ts int64, ns, pol, pod, container, metric, resourceName string, val float64) {
