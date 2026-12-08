@@ -8,4 +8,7 @@ const (
 	Pod = nativePrefix + "pod"
 	// Container is the label key identifying the container a metric belongs to.
 	Container = nativePrefix + "container"
+	// Hostname is the label key identifying the node a metric was measured
+	// on: the well-known label of Kubernetes nodes.
+	Hostname = "kubernetes.io/hostname"
 )

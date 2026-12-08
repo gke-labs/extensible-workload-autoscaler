@@ -11,6 +11,7 @@ import (
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	xasv1 "github.com/gke-labs/extensible-workload-autoscaler/api/xas/v1"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 )
 
 type KubeletPodMetrics struct {
@@ -24,16 +25,21 @@ type KubeletContainerMetrics struct {
 }
 
 // kubeletExporter exports the CPU and memory usage of containers scraped
-// from the kubelet's /metrics/resource endpoint. It keeps the previous CPU
-// samples of the containers, which the CPU utilization is computed from.
+// from the kubelet's /metrics/resource endpoint, labelled with the node they
+// run on. It keeps the previous CPU samples of the containers, which the CPU
+// utilization is computed from.
 type kubeletExporter struct {
+	// nodeName is the node of the kubelet. Samples aren't labelled with it
+	// when it's empty.
+	nodeName    string
 	lastSamples map[string]SampleState
 	// seen holds the keys of the samples used since the last forgetUnseen.
 	seen map[string]bool
 }
 
-func newKubeletExporter() *kubeletExporter {
+func newKubeletExporter(nodeName string) *kubeletExporter {
 	return &kubeletExporter{
+		nodeName:    nodeName,
 		lastSamples: make(map[string]SampleState),
 		seen:        make(map[string]bool),
 	}
@@ -150,6 +156,9 @@ func (e *kubeletExporter) processKubeletMetric(pod corev1.Pod, m *pb.MetricDefin
 		sample.SetName(m.GetName())
 		sample.SetRecommenderName(m.GetRecommenderName())
 		sample.SetResourceName(metricType)
+		if e.nodeName != "" {
+			sample.SetLabels(map[string]string{label.Hostname: e.nodeName})
+		}
 
 		batches = append(batches, pb.MetricBatch_builder{
 			PodName:       new(pod.Name),
