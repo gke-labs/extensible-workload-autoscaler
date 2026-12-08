@@ -9,6 +9,9 @@ import (
 	"syscall"
 	"time"
 
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
+	kubeinformers "k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
@@ -66,14 +69,36 @@ func main() {
 	factory := informers.NewSharedInformerFactory(xasClient, time.Second*30)
 	providerLister := factory.XAS().V1().MetricProviderClasses().Lister()
 
-	p, err := provider.NewCoreNodeMetricsProvider(kubeClient, providerLister, serverAddress, nodeName, hostIP, clusterName)
+	// The pod informer only watches the pods of this node.
+	// TODO: get the node name from the node if NODE_NAME isn't set, instead of
+	// watching the pods of every node.
+	if nodeName == "" {
+		slog.Warn("NODE_NAME isn't set: watching the pods of every node")
+	}
+	kubeFactory := kubeinformers.NewSharedInformerFactoryWithOptions(kubeClient, time.Second*30,
+		kubeinformers.WithTweakListOptions(func(opts *metav1.ListOptions) {
+			if nodeName != "" {
+				opts.FieldSelector = fields.OneTermEqualSelector("spec.nodeName", nodeName).String()
+			}
+		}),
+	)
+	podLister := kubeFactory.Core().V1().Pods().Lister()
+
+	p, err := provider.NewCoreNodeMetricsProvider(podLister, providerLister, serverAddress, nodeName, hostIP, clusterName)
 	if err != nil {
 		slog.Error("Error creating the provider", "error", err)
 		os.Exit(1)
 	}
 
 	factory.Start(ctx.Done())
+	kubeFactory.Start(ctx.Done())
 	for informer, synced := range factory.WaitForCacheSync(ctx.Done()) {
+		if !synced {
+			slog.Error("Failed to sync informer cache", "informer", informer.String())
+			os.Exit(1)
+		}
+	}
+	for informer, synced := range kubeFactory.WaitForCacheSync(ctx.Done()) {
 		if !synced {
 			slog.Error("Failed to sync informer cache", "informer", informer.String())
 			os.Exit(1)

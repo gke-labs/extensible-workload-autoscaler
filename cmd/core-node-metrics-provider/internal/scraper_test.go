@@ -6,11 +6,14 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	corelisters "k8s.io/client-go/listers/core/v1"
+	"k8s.io/client-go/tools/cache"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 )
@@ -105,4 +108,108 @@ func TestReconcileError(t *testing.T) {
 			})
 		})
 	}
+}
+
+// testPodLister returns a pod lister over the given pods, as the cache of a
+// pod informer would.
+func testPodLister(t *testing.T, pods ...*corev1.Pod) corelisters.PodLister {
+	t.Helper()
+	indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
+	for _, pod := range pods {
+		if err := indexer.Add(pod); err != nil {
+			t.Fatalf("adding pod: %v", err)
+		}
+	}
+	return corelisters.NewPodLister(indexer)
+}
+
+func labelledPod(namespace, name string, labels map[string]string, phase corev1.PodPhase) *corev1.Pod {
+	return &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name, Labels: labels},
+		Status:     corev1.PodStatus{Phase: phase, PodIP: "1.1.1.1"},
+	}
+}
+
+func TestListPods(t *testing.T) {
+	p := &CoreNodeMetricsProvider{podLister: testPodLister(t,
+		labelledPod("default", "running", map[string]string{"app": "a"}, corev1.PodRunning),
+		labelledPod("default", "pending", map[string]string{"app": "a"}, corev1.PodPending),
+		labelledPod("default", "other-app", map[string]string{"app": "b"}, corev1.PodRunning),
+		labelledPod("other", "other-namespace", map[string]string{"app": "a"}, corev1.PodRunning),
+	)}
+
+	tests := []struct {
+		name     string
+		selector string
+		want     []string
+		wantErr  bool
+	}{
+		{name: "running_pods_of_the_policy", selector: "app=a", want: []string{"running"}},
+		{name: "no_matching_pod", selector: "app=c"},
+		{name: "invalid_selector", selector: "app in (", wantErr: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			pods, err := p.listPods(&groupedPolicy{Namespace: "default", Selector: tc.selector})
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("listPods() error = %v, want error: %v", err, tc.wantErr)
+			}
+			var got []string
+			for _, pod := range pods {
+				got = append(got, pod.Name)
+			}
+			if diff := cmp.Diff(tc.want, got); diff != "" {
+				t.Errorf("listPods() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+// policiesXASClient is an xAS Server client whose ListPolicies returns the
+// given policies.
+type policiesXASClient struct {
+	pb.XASServerClient
+	policies []*pb.Policy
+}
+
+func (c *policiesXASClient) ListPolicies(context.Context, *pb.ListPoliciesRequest, ...grpc.CallOption) (*pb.ListPoliciesResponse, error) {
+	return pb.ListPoliciesResponse_builder{Policies: c.policies}.Build(), nil
+}
+
+// TestReconcileSkipsInvalidSelector checks that a policy whose selector is
+// invalid doesn't prevent scraping the other policies.
+func TestReconcileSkipsInvalidSelector(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		policyWithSelector := func(name, selector string) *pb.Policy {
+			return pb.Policy_builder{
+				Id:       pb.PolicyId_builder{Namespace: new("default"), Name: new(name)}.Build(),
+				Selector: new(selector),
+				Metrics:  []*pb.MetricDefinition{metricDef("qps", "prometheus", map[string]string{"metric": "http_requests_total"})},
+			}.Build()
+		}
+		p := &CoreNodeMetricsProvider{
+			grpcClient: &policiesXASClient{policies: []*pb.Policy{
+				policyWithSelector("valid", "app=a"),
+				policyWithSelector("invalid", "app in ("),
+			}},
+			providerLister: testClassLister(t, testClass("prometheus", "Prometheus", nil)),
+			podLister:      testPodLister(t, labelledPod("default", "pod-1", map[string]string{"app": "a"}, corev1.PodRunning)),
+		}
+		scrapers := newScraperSet(func(context.Context, target) {})
+		t.Cleanup(scrapers.stop)
+
+		if err := p.reconcile(t.Context(), scrapers); err != nil {
+			t.Fatalf("reconcile() = %v, want nil", err)
+		}
+
+		var got []string // "policy/metric" of each use
+		for _, uses := range *p.receivers.Load() {
+			for _, u := range uses {
+				got = append(got, u.policy.Name+"/"+u.def.GetName())
+			}
+		}
+		if diff := cmp.Diff([]string{"valid/qps"}, got); diff != "" {
+			t.Errorf("receivers mismatch (-want +got):\n%s", diff)
+		}
+	})
 }
