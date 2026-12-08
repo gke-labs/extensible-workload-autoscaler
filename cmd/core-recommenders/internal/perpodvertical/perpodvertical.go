@@ -57,7 +57,7 @@ type config struct {
 // not used: for resource metrics they are a request-weighted average of the
 // pod's containers, which is neither a single container's usage nor the pod's
 // total usage.
-func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, state, _ *pb.ControlMetrics, _ int32, _ *pb.Workload, _ *pb.WorkloadRef) *pb.Recommendation {
+func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, state, _ *pb.ControlMetrics, _ int32, workload *pb.Workload, workloadRef *pb.WorkloadRef) *pb.Recommendation {
 	cfg, err := parseConfig(def)
 	if err != nil {
 		return pb.Recommendation_builder{
@@ -76,41 +76,73 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 		}.Build()
 	}
 
-	var labelledRecs []*pb.LabelledContainerResource
+	labelKey := label.Pod
+	var podNode map[string]string
+	if workloadRef.GetKind() == "DaemonSet" {
+		labelKey = label.Hostname
+		podNode = podNodeNames(workload)
+	}
+
+	type resourcePair struct {
+		requests map[string]string
+		limits   map[string]string
+	}
+	byLabelVal := make(map[string]*resourcePair)
 	fallbackReqs := make(map[string]string)
 	fallbackLims := make(map[string]string)
+	hasAny := false
 
 	for _, podName := range slices.Sorted(maps.Keys(state.GetPodContainerMetrics())) {
 		val, ok := podUsage(state.GetPodContainerMetrics()[podName], cfg)
 		if !ok {
 			continue
 		}
+		hasAny = true
 
 		// DesiredRequest = CurrentMetricValue * (SafetyMargin / TargetValue)
 		desiredVal := val * (cfg.safetyMargin / cfg.target)
 		requests, limits := cfg.resources(desiredVal)
 
+		mergeMaxResources(fallbackReqs, requests)
+		mergeMaxResources(fallbackLims, limits)
+
+		labelVal, ok := resolveLabelValue(labelKey, podName, podNode)
+		if !ok {
+			continue
+		}
+		pair, exists := byLabelVal[labelVal]
+		if !exists {
+			byLabelVal[labelVal] = &resourcePair{
+				requests: requests,
+				limits:   limits,
+			}
+		} else {
+			mergeMaxResources(pair.requests, requests)
+			mergeMaxResources(pair.limits, limits)
+		}
+	}
+
+	if !hasAny {
+		return pb.Recommendation_builder{
+			Message: new("no pod container metrics available"),
+		}.Build()
+	}
+
+	labelledRecs := make([]*pb.LabelledContainerResource, 0, len(byLabelVal))
+	for _, labelVal := range slices.Sorted(maps.Keys(byLabelVal)) {
+		pair := byLabelVal[labelVal]
 		labelledRecs = append(labelledRecs, pb.LabelledContainerResource_builder{
 			Label: pb.MetricLabel_builder{
-				Key:   new(label.Pod),
-				Value: new(podName),
+				Key:   new(labelKey),
+				Value: new(labelVal),
 			}.Build(),
 			ContainerResources: pb.ContainerResource_builder{
 				// Empty for LevelPod: targets the pod-level resources.
 				ContainerName: new(cfg.container),
-				Requests:      requests,
-				Limits:        limits,
+				Requests:      pair.requests,
+				Limits:        pair.limits,
 			}.Build(),
 		}.Build())
-
-		mergeMaxResources(fallbackReqs, requests)
-		mergeMaxResources(fallbackLims, limits)
-	}
-
-	if len(labelledRecs) == 0 {
-		return pb.Recommendation_builder{
-			Message: new("no pod container metrics available"),
-		}.Build()
 	}
 
 	return pb.Recommendation_builder{
@@ -123,6 +155,28 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 		},
 		LabelledContainerResources: labelledRecs,
 	}.Build()
+}
+
+func podNodeNames(workload *pb.Workload) map[string]string {
+	nodes := make(map[string]string, len(workload.GetPods()))
+	for _, p := range workload.GetPods() {
+		if p != nil && p.GetName() != "" && p.GetNodeName() != "" {
+			nodes[p.GetName()] = p.GetNodeName()
+		}
+	}
+	return nodes
+}
+
+func resolveLabelValue(labelKey, podName string, podNode map[string]string) (string, bool) {
+	switch labelKey {
+	case label.Pod:
+		return podName, podName != ""
+	case label.Hostname:
+		nodeName := podNode[podName]
+		return nodeName, nodeName != ""
+	default:
+		return "", false
+	}
 }
 
 // mergeMaxResources updates dst with the maximum quantity per resource from src.

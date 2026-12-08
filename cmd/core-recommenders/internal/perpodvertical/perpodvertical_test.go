@@ -53,6 +53,38 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 		wantVote    *pb.Recommendation
 	}{
 		{
+			name: "daemonset_keys_per_pod_by_node_hostname_with_fallback",
+			def: pb.RecommenderDefinition_builder{
+				Params: map[string]string{
+					"metric":    "pod_cpu",
+					"target":    "1.0",
+					"container": "fluentbit",
+				},
+			}.Build(),
+			state: pb.ControlMetrics_builder{
+				PodContainerMetrics: map[string]*pb.ContainerMetrics{
+					"log-agent-7k2p9": podContainers(map[string]map[string]float64{"fluentbit": {"pod_cpu": 0.6}}),
+					"log-agent-9m4q1": podContainers(map[string]map[string]float64{"fluentbit": {"pod_cpu": 0.12}}),
+				},
+			}.Build(),
+			workload: pb.Workload_builder{
+				Pods: []*pb.PodState{
+					pb.PodState_builder{Name: new("log-agent-7k2p9"), NodeName: new("worker-east")}.Build(),
+					pb.PodState_builder{Name: new("log-agent-9m4q1"), NodeName: new("worker-west")}.Build(),
+				},
+			}.Build(),
+			workloadRef: pb.WorkloadRef_builder{Kind: new("DaemonSet"), Name: new("log-agent")}.Build(),
+			wantVote: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("fluentbit", map[string]string{"cpu": "600m"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Hostname, "worker-east", "fluentbit", map[string]string{"cpu": "600m"}, nil),
+					labelledRes(label.Hostname, "worker-west", "fluentbit", map[string]string{"cpu": "120m"}, nil),
+				},
+			}.Build(),
+		},
+		{
 			name: "statefulset_keys_per_pod_by_pod_name_with_fallback",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
@@ -371,6 +403,39 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 			}.Build(),
 		},
 		{
+			name: "daemonset_merges_same_node_and_skips_unscheduled_pod",
+			def: pb.RecommenderDefinition_builder{
+				Params: map[string]string{
+					"metric":    "pod_cpu",
+					"target":    "1.0",
+					"container": "fluentbit",
+				},
+			}.Build(),
+			workloadRef: pb.WorkloadRef_builder{Kind: new("DaemonSet"), Name: new("log-agent")}.Build(),
+			workload: pb.Workload_builder{
+				Pods: []*pb.PodState{
+					pb.PodState_builder{Name: new("log-agent-old"), NodeName: new("worker-east")}.Build(),
+					pb.PodState_builder{Name: new("log-agent-new"), NodeName: new("worker-east")}.Build(),
+					pb.PodState_builder{Name: new("log-agent-pending"), NodeName: new("")}.Build(),
+				},
+			}.Build(),
+			state: pb.ControlMetrics_builder{
+				PodContainerMetrics: map[string]*pb.ContainerMetrics{
+					"log-agent-old":     podContainers(map[string]map[string]float64{"fluentbit": {"pod_cpu": 0.2}}),
+					"log-agent-new":     podContainers(map[string]map[string]float64{"fluentbit": {"pod_cpu": 0.6}}),
+					"log-agent-pending": podContainers(map[string]map[string]float64{"fluentbit": {"pod_cpu": 0.9}}),
+				},
+			}.Build(),
+			wantVote: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("fluentbit", map[string]string{"cpu": "900m"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Hostname, "worker-east", "fluentbit", map[string]string{"cpu": "600m"}, nil),
+				},
+			}.Build(),
+		},
+		{
 			name: "limitRatio_below_1_rejected",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
@@ -408,6 +473,49 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("daemonset_worker_east_exceeds_worker_west", func(t *testing.T) {
+		got := rec.Recommend(
+			pb.RecommenderDefinition_builder{Params: map[string]string{"metric": "pod_cpu", "target": "1.0", "container": "fluentbit"}}.Build(),
+			pb.ControlMetrics_builder{
+				PodContainerMetrics: map[string]*pb.ContainerMetrics{
+					"log-agent-7k2p9": podContainers(map[string]map[string]float64{"fluentbit": {"pod_cpu": 0.6}}),
+					"log-agent-9m4q1": podContainers(map[string]map[string]float64{"fluentbit": {"pod_cpu": 0.12}}),
+				},
+			}.Build(),
+			nil, 0,
+			pb.Workload_builder{
+				Pods: []*pb.PodState{
+					pb.PodState_builder{Name: new("log-agent-7k2p9"), NodeName: new("worker-east")}.Build(),
+					pb.PodState_builder{Name: new("log-agent-9m4q1"), NodeName: new("worker-west")}.Build(),
+				},
+			}.Build(),
+			pb.WorkloadRef_builder{Kind: new("DaemonSet"), Name: new("log-agent")}.Build(),
+		)
+		byVal := map[string]resource.Quantity{}
+		for _, lcr := range got.GetLabelledContainerResources() {
+			if lcr.GetLabel().GetKey() != "kubernetes.io/hostname" {
+				t.Errorf("label key = %q, want kubernetes.io/hostname", lcr.GetLabel().GetKey())
+			}
+			cpuStr, ok := lcr.GetContainerResources().GetRequests()["cpu"]
+			if !ok {
+				t.Fatalf("missing cpu request for %q", lcr.GetLabel().GetValue())
+			}
+			q, err := resource.ParseQuantity(cpuStr)
+			if err != nil {
+				t.Fatalf("ParseQuantity(%q) for %q: %v", cpuStr, lcr.GetLabel().GetValue(), err)
+			}
+			byVal[lcr.GetLabel().GetValue()] = q
+		}
+		qEast, okEast := byVal["worker-east"]
+		qWest, okWest := byVal["worker-west"]
+		if !okEast || !okWest {
+			t.Fatalf("expected worker-east and worker-west entries, got %v", byVal)
+		}
+		if qEast.Cmp(qWest) <= 0 {
+			t.Errorf("worker-east CPU %s should exceed worker-west CPU %s", qEast.String(), qWest.String())
+		}
+	})
 
 	t.Run("statefulset_cache_0_exceeds_cache_1", func(t *testing.T) {
 		got := rec.Recommend(
