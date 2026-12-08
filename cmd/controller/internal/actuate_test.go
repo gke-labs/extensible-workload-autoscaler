@@ -6,6 +6,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
@@ -82,6 +83,7 @@ func TestActuate(t *testing.T) {
 		pods          []runtime.Object
 		selector      string
 		rec           *pb.Recommendation
+		patchErr      error
 		wantResizes   map[string]map[string]map[string]map[string]string // pod -> container -> "requests"/"limits" -> resource -> val
 		wantEvictions []string
 	}{
@@ -423,11 +425,113 @@ func TestActuate(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "sync_resize_failure_evicts_besteffort_under_evict_on_failure",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "api"},
+				Spec: xasv1.ScalingPolicySpec{
+					Vertical: &xasv1.VerticalScaling{
+						ActuationPolicy: &xasv1.ActuationPolicy{
+							InPlaceFallback: "EvictOnFailure",
+						},
+					},
+				},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "api-4k8m", map[string]string{"app": "api"}),
+					withQoS(corev1.PodQOSBestEffort),
+					withContainer("app", nil, nil),
+				),
+			},
+			selector: "app=api",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Pod, "api-4k8m", "app", map[string]string{"cpu": "250m"}, nil),
+				},
+			}.Build(),
+			wantResizes:   map[string]map[string]map[string]map[string]string{},
+			wantEvictions: []string{"api-4k8m"},
+		},
+		{
+			name: "patch_api_error_evicts_under_evict_on_failure",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "api"},
+				Spec: xasv1.ScalingPolicySpec{
+					Vertical: &xasv1.VerticalScaling{
+						ActuationPolicy: &xasv1.ActuationPolicy{
+							InPlaceFallback: "EvictOnFailure",
+						},
+					},
+				},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "api-7f9b", map[string]string{"app": "api"}),
+					withQoS(corev1.PodQOSBurstable),
+					withContainer("app", rl("cpu", "100m"), nil),
+				),
+			},
+			selector: "app=api",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Pod, "api-7f9b", "app", map[string]string{"cpu": "300m"}, nil),
+				},
+			}.Build(),
+			patchErr: apierrors.NewBadRequest("apiserver rejected resize"),
+			wantResizes: map[string]map[string]map[string]map[string]string{
+				"api-7f9b": {
+					"app": {
+						"requests": {"cpu": "300m"},
+					},
+				},
+			},
+			wantEvictions: []string{"api-7f9b"},
+		},
+		{
+			name: "transient_patch_error_does_not_evict_under_evict_on_failure",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "api"},
+				Spec: xasv1.ScalingPolicySpec{
+					Vertical: &xasv1.VerticalScaling{
+						ActuationPolicy: &xasv1.ActuationPolicy{
+							InPlaceFallback: "EvictOnFailure",
+						},
+					},
+				},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "api-7f9b", map[string]string{"app": "api"}),
+					withQoS(corev1.PodQOSBurstable),
+					withContainer("app", rl("cpu", "100m"), nil),
+				),
+			},
+			selector: "app=api",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Pod, "api-7f9b", "app", map[string]string{"cpu": "300m"}, nil),
+				},
+			}.Build(),
+			patchErr: apierrors.NewServiceUnavailable("apiserver busy"),
+			wantResizes: map[string]map[string]map[string]map[string]string{
+				"api-7f9b": {
+					"app": {
+						"requests": {"cpu": "300m"},
+					},
+				},
+			},
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			kube := fake.NewClientset(tc.pods...)
+			if tc.patchErr != nil {
+				kube.PrependReactor("patch", "pods", func(k8stesting.Action) (bool, runtime.Object, error) {
+					return true, nil, tc.patchErr
+				})
+			}
 			ctrl := &Controller{
 				kubeclientset: kube,
 				nodeLister:    newTestNodeLister(t, tc.nodes...),

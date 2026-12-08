@@ -217,3 +217,12 @@ Feature: Per-pod vertical scaling
       When the controller actuates vertical scaling for "api"
       Then pod "api-7f9b" should resize via pods/resize to "300m" CPU for "app"
       And pod "api-7f9b" should not be evicted
+
+    Example: Synchronous resize failure evicts a BestEffort pod under EvictOnFailure
+      Given policy "api" uses inPlaceFallback "EvictOnFailure"
+      And BestEffort pod "api-4k8m" of "api" has no CPU requests
+      And the recommendation for "api" includes:
+        | source   | key         | value    | container | cpuRequest |
+        | labelled | xas.dev/pod | api-4k8m | app       | 250m       |
+      When the controller actuates vertical scaling for "api"
+      Then pod "api-4k8m" should be evicted
