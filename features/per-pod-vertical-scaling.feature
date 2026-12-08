@@ -111,3 +111,12 @@ Feature: Per-pod vertical scaling
         | deprecated | xas.dev/pod | billing-abc | api       | 600m       |
       When the controller actuates vertical scaling for "billing"
       Then pod "billing-abc" container "api" should resize to "400m" CPU
+
+    Example: Deprecated pod entry applies when labelled entries are empty
+      Given Deployment "billing" has pod "billing-abc" running container "api"
+      And the recommendation for "billing" includes:
+        | source     | key         | value       | container | cpuRequest |
+        | deprecated | xas.dev/pod | billing-abc | api       | 200m       |
+        | workload   | (none)      | (none)      | api       | 150m       |
+      When the controller actuates vertical scaling for "billing"
+      Then pod "billing-abc" container "api" should resize to "200m" CPU

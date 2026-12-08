@@ -47,6 +47,14 @@ func podContainerRes(podName, container string, req, lim map[string]string) *pb.
 	}.Build()
 }
 
+func workloadContainerRes(container string, req, lim map[string]string) *pb.ContainerResource {
+	return pb.ContainerResource_builder{
+		ContainerName: new(container),
+		Requests:      req,
+		Limits:        lim,
+	}.Build()
+}
+
 func TestActuate(t *testing.T) {
 	tests := []struct {
 		name        string
@@ -80,6 +88,34 @@ func TestActuate(t *testing.T) {
 				"billing-abc": {
 					"api": {
 						"requests": {"cpu": "400m"},
+					},
+				},
+			},
+		},
+		{
+			name: "deprecated_applies_when_labelled_empty",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "billing"},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "billing-abc", map[string]string{"app": "billing"}),
+					withContainer("api", rl("cpu", "100m"), nil),
+				),
+			},
+			selector: "app=billing",
+			rec: pb.Recommendation_builder{
+				PodContainerResources: []*pb.PodContainerResource{
+					podContainerRes("billing-abc", "api", map[string]string{"cpu": "200m"}, nil),
+				},
+				WorkloadResources: []*pb.ContainerResource{
+					workloadContainerRes("api", map[string]string{"cpu": "150m"}, nil),
+				},
+			}.Build(),
+			wantResizes: map[string]map[string]map[string]map[string]string{
+				"billing-abc": {
+					"api": {
+						"requests": {"cpu": "200m"},
 					},
 				},
 			},
