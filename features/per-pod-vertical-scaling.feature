@@ -256,3 +256,14 @@ Feature: Per-pod vertical scaling
       Then admitted pod "cache-0" should request for "redis":
         | cpuRequest | memoryRequest |
         | 300m       | 512Mi         |
+
+    Example: Admission webhook injects workload fallback onto renamed Deployment pod
+      Given the recommendation for Deployment "api" includes:
+        | source   | key         | value    | container | cpuRequest | memoryRequest |
+        | labelled | xas.dev/pod | api-7f9b | app       | 300m       | 256Mi         |
+        | labelled | xas.dev/pod | api-2m4k | app       | 600m       | 512Mi         |
+        | workload | (none)      | (none)   | app       | 600m       | 512Mi         |
+      When replacement pod "api-9c2d" for "api" is submitted for admission
+      Then admitted pod "api-9c2d" should request for "app":
+        | cpuRequest | memoryRequest |
+        | 600m       | 512Mi         |

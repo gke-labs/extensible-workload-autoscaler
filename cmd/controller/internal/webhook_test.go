@@ -55,6 +55,33 @@ func TestWebhookAdmitPod(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:     "renamed_deployment_pod_gets_workload_fallback",
+			policyID: policyID{namespace: "default", name: "api"},
+			selector: "app=api",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Pod, "api-7f9b", "app", map[string]string{"cpu": "300m", "memory": "256Mi"}, nil),
+					labelledContainerRes(label.Pod, "api-2m4k", "app", map[string]string{"cpu": "600m", "memory": "512Mi"}, nil),
+				},
+				WorkloadResources: []*pb.ContainerResource{
+					workloadContainerRes("app", map[string]string{"cpu": "600m", "memory": "512Mi"}, nil),
+				},
+			}.Build(),
+			pod: newPod(
+				withMeta("default", "api-9c2d", map[string]string{"app": "api"}),
+				withContainer("app", rl("cpu", "100m", "memory", "128Mi"), nil),
+			),
+			wantPatch: []jsonPatchOp{
+				{
+					Op:   "add",
+					Path: "/spec/containers/0/resources",
+					Value: corev1.ResourceRequirements{
+						Requests: rl("cpu", "600m", "memory", "512Mi"),
+					},
+				},
+			},
+		},
 	}
 
 	for _, tc := range tests {
