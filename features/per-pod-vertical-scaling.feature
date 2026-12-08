@@ -267,3 +267,12 @@ Feature: Per-pod vertical scaling
       Then admitted pod "api-9c2d" should request for "app":
         | cpuRequest | memoryRequest |
         | 600m       | 512Mi         |
+
+    Example: Admission webhook matches DaemonSet nodeAffinity to target node
+      Given the recommendation for DaemonSet "log-agent" includes:
+        | source   | key                    | value       | container | cpuRequest |
+        | labelled | kubernetes.io/hostname | worker-east | fluentbit | 300m       |
+        | labelled | kubernetes.io/hostname | worker-west | fluentbit | 600m       |
+        | workload | (none)                 | (none)      | fluentbit | 600m       |
+      When pod "log-agent-4p8r2" with nodeAffinity for "worker-east" is admitted
+      Then admitted pod "log-agent-4p8r2" should request "300m" CPU for "fluentbit"

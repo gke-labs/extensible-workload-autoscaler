@@ -139,9 +139,36 @@ func matchPodLabel(pod *corev1.Pod, key, val string, nodeLister corelisters.Node
 	}
 }
 
+// targetNodeName returns the node name from pod.Spec.NodeName, or from a
+// single-term, single-node metadata.name nodeAffinity (as set by DaemonSet).
 func targetNodeName(pod *corev1.Pod) string {
 	if pod == nil {
 		return ""
 	}
-	return pod.Spec.NodeName
+	if pod.Spec.NodeName != "" {
+		return pod.Spec.NodeName
+	}
+	if pod.Spec.Affinity == nil ||
+		pod.Spec.Affinity.NodeAffinity == nil ||
+		pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution == nil {
+		return ""
+	}
+	terms := pod.Spec.Affinity.NodeAffinity.RequiredDuringSchedulingIgnoredDuringExecution.NodeSelectorTerms
+	if len(terms) != 1 {
+		return ""
+	}
+	var target string
+	for _, req := range terms[0].MatchFields {
+		if req.Key != "metadata.name" {
+			continue
+		}
+		if req.Operator != corev1.NodeSelectorOpIn || len(req.Values) != 1 || req.Values[0] == "" {
+			return ""
+		}
+		if target != "" && target != req.Values[0] {
+			return ""
+		}
+		target = req.Values[0]
+	}
+	return target
 }
