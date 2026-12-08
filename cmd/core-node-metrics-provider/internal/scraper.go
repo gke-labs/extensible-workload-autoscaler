@@ -31,8 +31,16 @@ const (
 	// reconcileInterval is the interval between two reconciliations of the
 	// scrape targets with the policies and their pods.
 	reconcileInterval = 5 * time.Second
-	// scrapeInterval is the interval between two scrapes of an endpoint.
-	scrapeInterval = 5 * time.Second
+	// scrapeIntervalKey is the MetricProviderClass config key of the interval
+	// between two scrapes of the endpoints of the class, as a Go duration
+	// (e.g. "10s"). It is a class setting, not a metric param: every metric
+	// of a class reads the same endpoints.
+	scrapeIntervalKey = "scrapeInterval"
+	// defaultScrapeInterval is the scrape interval of a class that doesn't
+	// set one, or sets an invalid one.
+	defaultScrapeInterval = 5 * time.Second
+	// minScrapeInterval is the shortest scrape interval a class can set.
+	minScrapeInterval = time.Second
 	// sendQueueSize is the maximum number of requests waiting to be sent.
 	sendQueueSize = 500
 	// sendFlushTimeout bounds the time spent sending the queued requests on
@@ -249,6 +257,24 @@ type target struct {
 	interval time.Duration // Interval between two scrapes of the endpoint.
 }
 
+// classScrapeInterval returns the scrape interval of a class.
+func classScrapeInterval(class *xasv1.MetricProviderClass) time.Duration {
+	val, ok := class.Spec.Config[scrapeIntervalKey]
+	if !ok {
+		return defaultScrapeInterval
+	}
+	d, err := time.ParseDuration(val)
+	if err != nil {
+		slog.Warn("Invalid scrape interval of MetricProviderClass, using the default", "class", class.Name, "value", val, "default", defaultScrapeInterval, "error", err)
+		return defaultScrapeInterval
+	}
+	if d < minScrapeInterval {
+		slog.Warn("Scrape interval of MetricProviderClass below the minimum, using the minimum", "class", class.Name, "value", val, "minimum", minScrapeInterval)
+		return minScrapeInterval
+	}
+	return d
+}
+
 // receivers maps each target to the metrics that read it.
 type receivers map[target][]metricUse
 
@@ -265,7 +291,7 @@ type metricUse struct {
 // policies, the kubelet endpoint of this node and the Prometheus endpoint of
 // each pod, along with the metrics that read each. An endpoint read by
 // several metrics of the same exporter, of one or several policies, is a
-// single target.
+// single target, scraped at the scrape interval of its class.
 func (a *CoreNodeMetricsProvider) buildReceivers(policies []*groupedPolicy) receivers {
 	rcv := make(receivers)
 	for _, pol := range policies {
@@ -274,6 +300,7 @@ func (a *CoreNodeMetricsProvider) buildReceivers(policies []*groupedPolicy) rece
 			if err != nil {
 				continue
 			}
+			interval := classScrapeInterval(class)
 
 			switch class.Spec.Type {
 			case "Kubelet":
@@ -284,7 +311,7 @@ func (a *CoreNodeMetricsProvider) buildReceivers(policies []*groupedPolicy) rece
 					exporter: exporterKubelet,
 					url:      endpointURL("https", a.hostIP, param(m, class, "port"), param(m, class, "path"), "10250", "/metrics/resource"),
 					token:    a.token,
-					interval: scrapeInterval,
+					interval: interval,
 				}
 				rcv[t] = append(rcv[t], metricUse{policy: pol, def: m, class: class, pods: pol.Pods})
 
@@ -300,7 +327,7 @@ func (a *CoreNodeMetricsProvider) buildReceivers(policies []*groupedPolicy) rece
 					t := target{
 						exporter: exporterPrometheus,
 						url:      endpointURL("http", pod.Status.PodIP, param(m, class, "port"), param(m, class, "path"), "8080", "/metrics"),
-						interval: scrapeInterval,
+						interval: interval,
 					}
 					rcv[t] = append(rcv[t], metricUse{policy: pol, def: m, class: class, pods: []corev1.Pod{pod}})
 				}
