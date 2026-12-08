@@ -18,16 +18,16 @@ import (
 // It returns a nil patch when the pod already has the requested values, and a
 // non-empty skipReason when the pod cannot be resized in place.
 func buildResizePatch(pod *corev1.Pod, containerName string, requests, limits map[string]string) (patch []byte, skipReason string, err error) {
-	// In-place resize cannot change the QoS class of a pod, and a BestEffort pod
-	// becomes Burstable or Guaranteed as soon as any request or limit is set.
-	if pod.Status.QOSClass == corev1.PodQOSBestEffort {
-		return nil, "pod is BestEffort: in-place resize cannot add resources without changing its QoS class", nil
-	}
-
 	reqs := parseResourceList(requests)
 	lims := parseResourceList(limits)
 	if len(reqs) == 0 && len(lims) == 0 {
 		return nil, "", nil
+	}
+
+	// In-place resize cannot change the QoS class of a pod, and a BestEffort pod
+	// becomes Burstable or Guaranteed as soon as any request or limit is set.
+	if pod.Status.QOSClass == corev1.PodQOSBestEffort {
+		return nil, "pod is BestEffort: in-place resize cannot add resources without changing its QoS class", nil
 	}
 
 	if containerName == "" {
