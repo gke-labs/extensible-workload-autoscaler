@@ -146,3 +146,12 @@ Feature: Per-pod vertical scaling
         | workload | (none)                 | (none)      | fluentbit | 150m       |
       When the controller actuates vertical scaling for "log-agent"
       Then pod "log-agent-7k2p9" container "fluentbit" should resize to "500m" CPU
+
+    Example: Pod matches recommendation by pod label
+      Given Deployment "checkout" has pod "checkout-8x2q" with label "tier=canary"
+      And the recommendation for "checkout" includes:
+        | source   | key    | value  | container | cpuRequest |
+        | labelled | tier   | canary | web       | 450m       |
+        | workload | (none) | (none) | web       | 200m       |
+      When the controller actuates vertical scaling for "checkout"
+      Then pod "checkout-8x2q" container "web" should resize to "450m" CPU

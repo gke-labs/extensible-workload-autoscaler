@@ -214,6 +214,34 @@ func TestActuate(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "pod_matches_by_pod_label",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "checkout"},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "checkout-8x2q", map[string]string{"app": "checkout", "tier": "canary"}),
+					withContainer("web", rl("cpu", "100m"), nil),
+				),
+			},
+			selector: "app=checkout",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes("tier", "canary", "web", map[string]string{"cpu": "450m"}, nil),
+				},
+				WorkloadResources: []*pb.ContainerResource{
+					workloadContainerRes("web", map[string]string{"cpu": "200m"}, nil),
+				},
+			}.Build(),
+			wantResizes: map[string]map[string]map[string]map[string]string{
+				"checkout-8x2q": {
+					"web": {
+						"requests": {"cpu": "450m"},
+					},
+				},
+			},
+		},
 	}
 
 	for _, tc := range tests {

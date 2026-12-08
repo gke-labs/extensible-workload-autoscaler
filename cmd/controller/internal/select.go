@@ -53,7 +53,8 @@ func matchPodLabel(pod *corev1.Pod, key, val string) bool {
 		node := targetNodeName(pod)
 		return node != "" && val == node
 	default:
-		return false
+		v, ok := pod.Labels[key]
+		return ok && v == val
 	}
 }
 
