@@ -10,7 +10,9 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/kubernetes/fake"
+	corelisters "k8s.io/client-go/listers/core/v1"
 	k8stesting "k8s.io/client-go/testing"
+	"k8s.io/client-go/tools/cache"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	xasv1 "github.com/gke-labs/extensible-workload-autoscaler/api/xas/v1"
@@ -61,10 +63,22 @@ func workloadContainerRes(container string, req, lim map[string]string) *pb.Cont
 	}.Build()
 }
 
+func newTestNodeLister(t *testing.T, nodes ...*corev1.Node) corelisters.NodeLister {
+	t.Helper()
+	indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
+	for _, n := range nodes {
+		if err := indexer.Add(n); err != nil {
+			t.Fatalf("failed to add node %q: %v", n.Name, err)
+		}
+	}
+	return corelisters.NewNodeLister(indexer)
+}
+
 func TestActuate(t *testing.T) {
 	tests := []struct {
 		name        string
 		policy      *xasv1.ScalingPolicy
+		nodes       []*corev1.Node
 		pods        []runtime.Object
 		selector    string
 		rec         *pb.Recommendation
@@ -242,12 +256,81 @@ func TestActuate(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "scheduled_pod_matches_node_label",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "infer"},
+			},
+			nodes: []*corev1.Node{
+				{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:   "gpu-node-1",
+						Labels: map[string]string{"accelerator": "nvidia-a100"},
+					},
+				},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "infer-a1b2", map[string]string{"app": "infer"}),
+					withNodeName("gpu-node-1"),
+					withContainer("server", rl("cpu", "100m"), nil),
+				),
+			},
+			selector: "app=infer",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes("accelerator", "nvidia-a100", "server", map[string]string{"cpu": "900m"}, nil),
+				},
+				WorkloadResources: []*pb.ContainerResource{
+					workloadContainerRes("server", map[string]string{"cpu": "250m"}, nil),
+				},
+			}.Build(),
+			wantResizes: map[string]map[string]map[string]map[string]string{
+				"infer-a1b2": {
+					"server": {
+						"requests": {"cpu": "900m"},
+					},
+				},
+			},
+		},
+		{
+			name: "missing_node_falls_back_to_workload_resources",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "infer"},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "infer-missing-node", map[string]string{"app": "infer"}),
+					withNodeName("deleted-node"),
+					withContainer("server", rl("cpu", "100m"), nil),
+				),
+			},
+			selector: "app=infer",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes("accelerator", "nvidia-a100", "server", map[string]string{"cpu": "900m"}, nil),
+				},
+				WorkloadResources: []*pb.ContainerResource{
+					workloadContainerRes("server", map[string]string{"cpu": "250m"}, nil),
+				},
+			}.Build(),
+			wantResizes: map[string]map[string]map[string]map[string]string{
+				"infer-missing-node": {
+					"server": {
+						"requests": {"cpu": "250m"},
+					},
+				},
+			},
+		},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			kube := fake.NewClientset(tc.pods...)
-			ctrl := &Controller{kubeclientset: kube}
+			ctrl := &Controller{
+				kubeclientset: kube,
+				nodeLister:    newTestNodeLister(t, tc.nodes...),
+			}
 			scale := &autoscalingv1.Scale{
 				ObjectMeta: metav1.ObjectMeta{Namespace: tc.policy.Namespace, Name: tc.policy.Name},
 				Spec:       autoscalingv1.ScaleSpec{Replicas: 1},

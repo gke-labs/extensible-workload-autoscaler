@@ -155,3 +155,13 @@ Feature: Per-pod vertical scaling
         | workload | (none) | (none) | web       | 200m       |
       When the controller actuates vertical scaling for "checkout"
       Then pod "checkout-8x2q" container "web" should resize to "450m" CPU
+
+    Example: Scheduled pod matches recommendation by assigned node label
+      Given node "gpu-node-1" has label "accelerator=nvidia-a100"
+      And Deployment "infer" has pod "infer-a1b2" scheduled on node "gpu-node-1"
+      And the recommendation for "infer" includes:
+        | source   | key         | value       | container | cpuRequest |
+        | labelled | accelerator | nvidia-a100 | server    | 900m       |
+        | workload | (none)      | (none)      | server    | 250m       |
+      When the controller actuates vertical scaling for "infer"
+      Then pod "infer-a1b2" container "server" should resize to "900m" CPU
