@@ -46,8 +46,20 @@ func selectResourcesForPod(pod *corev1.Pod, rec *pb.Recommendation) []*pb.Contai
 }
 
 func matchPodLabel(pod *corev1.Pod, key, val string) bool {
-	if key == label.Pod {
+	switch key {
+	case label.Pod:
 		return pod.Name != "" && val == pod.Name
+	case label.Hostname:
+		node := targetNodeName(pod)
+		return node != "" && val == node
+	default:
+		return false
 	}
-	return false
+}
+
+func targetNodeName(pod *corev1.Pod) string {
+	if pod == nil {
+		return ""
+	}
+	return pod.Spec.NodeName
 }
