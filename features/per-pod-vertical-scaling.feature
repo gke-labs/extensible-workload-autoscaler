@@ -120,3 +120,13 @@ Feature: Per-pod vertical scaling
         | workload   | (none)      | (none)      | api       | 150m       |
       When the controller actuates vertical scaling for "billing"
       Then pod "billing-abc" container "api" should resize to "200m" CPU
+
+    Example: Unmatched pod uses deprecated entry before workload fallback
+      Given Deployment "billing" has pod "billing-xyz" running container "api"
+      And the recommendation for "billing" includes:
+        | source     | key         | value       | container | cpuRequest |
+        | labelled   | xas.dev/pod | billing-abc | api       | 400m       |
+        | deprecated | xas.dev/pod | billing-xyz | api       | 200m       |
+        | workload   | (none)      | (none)      | api       | 150m       |
+      When the controller actuates vertical scaling for "billing"
+      Then pod "billing-xyz" container "api" should resize to "200m" CPU

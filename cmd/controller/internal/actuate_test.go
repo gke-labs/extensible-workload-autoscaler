@@ -120,6 +120,37 @@ func TestActuate(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "unmatched_labelled_uses_deprecated_before_workload",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "billing"},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "billing-xyz", map[string]string{"app": "billing"}),
+					withContainer("api", rl("cpu", "100m"), nil),
+				),
+			},
+			selector: "app=billing",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Pod, "billing-abc", "api", map[string]string{"cpu": "400m"}, nil),
+				},
+				PodContainerResources: []*pb.PodContainerResource{
+					podContainerRes("billing-xyz", "api", map[string]string{"cpu": "200m"}, nil),
+				},
+				WorkloadResources: []*pb.ContainerResource{
+					workloadContainerRes("api", map[string]string{"cpu": "150m"}, nil),
+				},
+			}.Build(),
+			wantResizes: map[string]map[string]map[string]map[string]string{
+				"billing-xyz": {
+					"api": {
+						"requests": {"cpu": "200m"},
+					},
+				},
+			},
+		},
 	}
 
 	for _, tc := range tests {
