@@ -114,6 +114,47 @@ func TestWebhookAdmitPod(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:     "unscheduled_deployment_pod_uses_workload_fallback",
+			policyID: policyID{namespace: "default", name: "infer"},
+			selector: "app=infer",
+			nodes: []*corev1.Node{
+				{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:   "gpu-t4",
+						Labels: map[string]string{"accelerator": "nvidia-t4"},
+					},
+				},
+				{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:   "gpu-a100",
+						Labels: map[string]string{"accelerator": "nvidia-a100"},
+					},
+				},
+			},
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes("accelerator", "nvidia-t4", "server", map[string]string{"cpu": "300m"}, nil),
+					labelledContainerRes("accelerator", "nvidia-a100", "server", map[string]string{"cpu": "900m"}, nil),
+				},
+				WorkloadResources: []*pb.ContainerResource{
+					workloadContainerRes("server", map[string]string{"cpu": "900m"}, nil),
+				},
+			}.Build(),
+			pod: newPod(
+				withMeta("default", "infer-7x3k", map[string]string{"app": "infer"}),
+				withContainer("server", rl("cpu", "100m"), nil),
+			),
+			wantPatch: []jsonPatchOp{
+				{
+					Op:   "add",
+					Path: "/spec/containers/0/resources",
+					Value: corev1.ResourceRequirements{
+						Requests: rl("cpu", "900m"),
+					},
+				},
+			},
+		},
 	}
 
 	for _, tc := range tests {
