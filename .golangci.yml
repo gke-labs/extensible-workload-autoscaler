@@ -3,7 +3,10 @@ version: "2"
 linters:
   default: none
   enable:
+    # Import restrictions, e.g. contrib/ can't depend on internal/.
     - depguard
+    # Spelling errors in comments, strings, and identifiers.
+    - misspell
   settings:
     depguard:
       rules:
@@ -15,3 +18,9 @@ linters:
           deny:
             - pkg: "github.com/gke-labs/extensible-workload-autoscaler/internal"
               desc: "contrib/ must not import from internal/"
+
+    misspell:
+      locale: US
+      mode: restricted # comments only
+      ignore-rules:
+        - cancelled

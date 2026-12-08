@@ -25,11 +25,11 @@ type KubeletContainerMetrics struct {
 }
 
 // kubeletExporter exports the CPU and memory usage of containers scraped
-// from the kubelet's /metrics/resource endpoint, labelled with the node they
+// from the kubelet's /metrics/resource endpoint, labeled with the node they
 // run on. It keeps the previous CPU samples of the containers, which the CPU
 // utilization is computed from.
 type kubeletExporter struct {
-	// nodeName is the node of the kubelet. Samples aren't labelled with it
+	// nodeName is the node of the kubelet. Samples aren't labeled with it
 	// when it's empty.
 	nodeName    string
 	lastSamples map[string]SampleState

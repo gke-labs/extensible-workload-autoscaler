@@ -3338,7 +3338,7 @@ func TestIntent_Aggregation(t *testing.T) {
 						},
 					}.Build(),
 				}.Build(),
-				// Per-node labelled metric: temporal Avg over 1m, Sum containers, Max pods; keeps kubernetes.io/hostname.
+				// Per-node labeled metric: temporal Avg over 1m, Sum containers, Max pods; keeps kubernetes.io/hostname.
 				pb.MetricDefinition_builder{
 					Name: new("cpu_by_node"),
 					Aggregation: pb.Aggregation_builder{
