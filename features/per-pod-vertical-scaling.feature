@@ -276,3 +276,12 @@ Feature: Per-pod vertical scaling
         | workload | (none)                 | (none)      | fluentbit | 600m       |
       When pod "log-agent-4p8r2" with nodeAffinity for "worker-east" is admitted
       Then admitted pod "log-agent-4p8r2" should request "300m" CPU for "fluentbit"
+
+    Example: Admission webhook uses workload fallback for unscheduled pod
+      Given the recommendation for Deployment "infer" includes:
+        | source   | key         | value       | container | cpuRequest |
+        | labelled | accelerator | nvidia-t4   | server    | 300m       |
+        | labelled | accelerator | nvidia-a100 | server    | 900m       |
+        | workload | (none)      | (none)      | server    | 900m       |
+      When unscheduled pod "infer-7x3k" for "infer" is submitted for admission
+      Then admitted pod "infer-7x3k" should request "900m" CPU for "server"
