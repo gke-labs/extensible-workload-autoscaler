@@ -41,6 +41,20 @@ Feature: Per-pod vertical scaling
       And the "worker-east" CPU request should exceed the "worker-west" CPU request
       And it should emit a workload fallback recommendation for "fluentbit"
 
+    Example: Deployment recommender can key per-pod sizing by a node label
+      Given Deployment "infer" slices per-pod sizing by node label "gpu-tier"
+      And Deployment "infer" runs on nodes with uneven CPU usage:
+        | pod        | node  | nodeLabel     | container | cpuUsage |
+        | infer-a1b2 | gpu-1 | gpu-tier=a100 | server    | 900m     |
+        | infer-c3d4 | gpu-2 | gpu-tier=t4   | server    | 300m     |
+      When the per-pod vertical recommender evaluates Deployment "infer"
+      Then it should emit labelled resources keyed by "gpu-tier":
+        | value | container |
+        | a100  | server    |
+        | t4    | server    |
+      And the "a100" CPU request should exceed the "t4" CPU request
+      And it should emit a workload fallback recommendation for "server"
+
   Rule: Server arbitrates labelled recommendations across active recommenders
     Active recommenders are merged by label key, label value, and container,
     taking the maximum per resource. DryRun recommenders are excluded from the

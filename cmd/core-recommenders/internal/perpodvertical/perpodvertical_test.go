@@ -6,11 +6,26 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"google.golang.org/protobuf/testing/protocmp"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	corelisters "k8s.io/client-go/listers/core/v1"
+	"k8s.io/client-go/tools/cache"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 )
+
+func newNodeLister(t *testing.T, nodes ...*corev1.Node) corelisters.NodeLister {
+	t.Helper()
+	indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
+	for _, n := range nodes {
+		if err := indexer.Add(n); err != nil {
+			t.Fatalf("failed to add node %q: %v", n.Name, err)
+		}
+	}
+	return corelisters.NewNodeLister(indexer)
+}
 
 // podContainers builds a PodContainerMetrics entry: container name -> metric
 // name -> value.
@@ -473,6 +488,132 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("deployment_node_label_gpu_tier", func(t *testing.T) {
+		nodeLister := newNodeLister(t,
+			&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "gpu-1", Labels: map[string]string{"gpu-tier": "a100"}}},
+			&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "gpu-2", Labels: map[string]string{"gpu-tier": "t4"}}},
+			&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "gpu-3", Labels: map[string]string{"gpu-tier": "a100"}}},
+		)
+		r := &PerPodVerticalRecommender{NodeLister: nodeLister}
+		got := r.Recommend(
+			pb.RecommenderDefinition_builder{Params: map[string]string{
+				"metric":    "pod_cpu",
+				"target":    "1.0",
+				"container": "server",
+				"labelKey":  "gpu-tier",
+			}}.Build(),
+			pb.ControlMetrics_builder{
+				PodContainerMetrics: map[string]*pb.ContainerMetrics{
+					"infer-a1b2": podContainers(map[string]map[string]float64{"server": {"pod_cpu": 0.9}}),
+					"infer-c3d4": podContainers(map[string]map[string]float64{"server": {"pod_cpu": 0.3}}),
+					"infer-e5f6": podContainers(map[string]map[string]float64{"server": {"pod_cpu": 0.5}}), // also a100 -> max 900m
+				},
+			}.Build(),
+			nil, 0,
+			pb.Workload_builder{
+				Pods: []*pb.PodState{
+					pb.PodState_builder{Name: new("infer-a1b2"), NodeName: new("gpu-1")}.Build(),
+					pb.PodState_builder{Name: new("infer-c3d4"), NodeName: new("gpu-2")}.Build(),
+					pb.PodState_builder{Name: new("infer-e5f6"), NodeName: new("gpu-3")}.Build(),
+				},
+			}.Build(),
+			pb.WorkloadRef_builder{Kind: new("Deployment"), Name: new("infer")}.Build(),
+		)
+
+		want := pb.Recommendation_builder{
+			WorkloadResources: []*pb.ContainerResource{
+				workloadRes("server", map[string]string{"cpu": "900m"}, nil),
+			},
+			LabelledContainerResources: []*pb.LabelledContainerResource{
+				labelledRes("gpu-tier", "a100", "server", map[string]string{"cpu": "900m"}, nil),
+				labelledRes("gpu-tier", "t4", "server", map[string]string{"cpu": "300m"}, nil),
+			},
+		}.Build()
+		if diff := cmp.Diff(want, got, opts...); diff != "" {
+			t.Errorf("Recommend() mismatch (-want +got):\n%s", diff)
+		}
+
+		byVal := map[string]resource.Quantity{}
+		for _, lcr := range got.GetLabelledContainerResources() {
+			byVal[lcr.GetLabel().GetValue()] = resource.MustParse(lcr.GetContainerResources().GetRequests()["cpu"])
+		}
+		qA100, qT4 := byVal["a100"], byVal["t4"]
+		if qA100.Cmp(qT4) <= 0 {
+			t.Errorf("a100 CPU %s should exceed t4 CPU %s", qA100.String(), qT4.String())
+		}
+	})
+
+	t.Run("node_label_nil_lister_returns_fallback_with_message", func(t *testing.T) {
+		got := rec.Recommend(
+			pb.RecommenderDefinition_builder{
+				Params: map[string]string{"metric": "pod_cpu", "target": "1.0", "container": "server", "labelKey": "gpu-tier"},
+			}.Build(),
+			pb.ControlMetrics_builder{
+				PodContainerMetrics: map[string]*pb.ContainerMetrics{
+					"infer-a1b2": podContainers(map[string]map[string]float64{"server": {"pod_cpu": 0.4}}),
+				},
+			}.Build(),
+			nil, 0,
+			pb.Workload_builder{
+				Pods: []*pb.PodState{
+					pb.PodState_builder{Name: new("infer-a1b2"), NodeName: new("gpu-1")}.Build(),
+				},
+			}.Build(),
+			pb.WorkloadRef_builder{Kind: new("Deployment"), Name: new("infer")}.Build(),
+		)
+		if got.GetMessage() == "" {
+			t.Errorf("expected diagnostic message when NodeLister is nil")
+		}
+		if len(got.GetLabelledContainerResources()) != 0 {
+			t.Errorf("expected no labelled resources, got %v", got.GetLabelledContainerResources())
+		}
+		if len(got.GetWorkloadResources()) != 1 || got.GetWorkloadResources()[0].GetRequests()["cpu"] != "400m" {
+			t.Errorf("unexpected workload fallback: %v", got.GetWorkloadResources())
+		}
+	})
+
+	t.Run("node_label_missing_or_empty_skips_labelled_keeps_fallback", func(t *testing.T) {
+		indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{})
+		_ = indexer.Add(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n-empty", Labels: map[string]string{"gpu-tier": ""}}})
+		_ = indexer.Add(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n-none"}})
+		_ = indexer.Add(&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "n-t4", Labels: map[string]string{"gpu-tier": "t4"}}})
+		nodeRec := &PerPodVerticalRecommender{NodeLister: corelisters.NewNodeLister(indexer)}
+
+		got := nodeRec.Recommend(
+			pb.RecommenderDefinition_builder{
+				Params: map[string]string{"metric": "pod_cpu", "target": "1.0", "container": "server", "labelKey": "gpu-tier"},
+			}.Build(),
+			pb.ControlMetrics_builder{
+				PodContainerMetrics: map[string]*pb.ContainerMetrics{
+					"p-empty": podContainers(map[string]map[string]float64{"server": {"pod_cpu": 0.8}}),
+					"p-none":  podContainers(map[string]map[string]float64{"server": {"pod_cpu": 0.5}}),
+					"p-t4":    podContainers(map[string]map[string]float64{"server": {"pod_cpu": 0.2}}),
+				},
+			}.Build(),
+			nil, 0,
+			pb.Workload_builder{
+				Pods: []*pb.PodState{
+					pb.PodState_builder{Name: new("p-empty"), NodeName: new("n-empty")}.Build(),
+					pb.PodState_builder{Name: new("p-none"), NodeName: new("n-none")}.Build(),
+					pb.PodState_builder{Name: new("p-t4"), NodeName: new("n-t4")}.Build(),
+				},
+			}.Build(),
+			pb.WorkloadRef_builder{Kind: new("DaemonSet"), Name: new("agent")}.Build(),
+		)
+
+		want := pb.Recommendation_builder{
+			WorkloadResources: []*pb.ContainerResource{
+				workloadRes("server", map[string]string{"cpu": "800m"}, nil),
+			},
+			LabelledContainerResources: []*pb.LabelledContainerResource{
+				labelledRes("gpu-tier", "t4", "server", map[string]string{"cpu": "200m"}, nil),
+			},
+		}.Build()
+		if diff := cmp.Diff(want, got, opts...); diff != "" {
+			t.Errorf("Recommend() mismatch (-want +got):\n%s", diff)
+		}
+	})
 
 	t.Run("daemonset_worker_east_exceeds_worker_west", func(t *testing.T) {
 		got := rec.Recommend(
