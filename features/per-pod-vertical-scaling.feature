@@ -189,3 +189,15 @@ Feature: Per-pod vertical scaling
         | container | cpuRequest | memoryRequest |
         | server    | 500m       | 512Mi         |
         | sidecar   | 100m       | 64Mi          |
+
+    Example: Unmatched pod falls back to merged workload resources
+      Given Deployment "api" has pod "api-new" running container "app"
+      And the recommendation for "api" includes:
+        | source   | key         | value   | container | cpuRequest | memoryRequest |
+        | labelled | xas.dev/pod | api-old | app       | 700m       | 1Gi           |
+        | workload | (none)      | (none)  | app       | 200m       | 512Mi         |
+        | workload | (none)      | (none)  | app       | 350m       | 256Mi         |
+      When the controller actuates vertical scaling for "api"
+      Then pod "api-new" should resize to:
+        | container | cpuRequest | memoryRequest |
+        | app       | 350m       | 512Mi         |

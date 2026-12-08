@@ -362,6 +362,35 @@ func TestActuate(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "unmatched_pod_falls_back_to_merged_workload_resources",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "api"},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "api-new", map[string]string{"app": "api"}),
+					withContainer("app", rl("cpu", "100m", "memory", "128Mi"), nil),
+				),
+			},
+			selector: "app=api",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Pod, "api-old", "app", map[string]string{"cpu": "700m", "memory": "1Gi"}, nil),
+				},
+				WorkloadResources: []*pb.ContainerResource{
+					workloadContainerRes("app", map[string]string{"cpu": "200m", "memory": "512Mi"}, nil),
+					workloadContainerRes("app", map[string]string{"cpu": "350m", "memory": "256Mi"}, nil),
+				},
+			}.Build(),
+			wantResizes: map[string]map[string]map[string]map[string]string{
+				"api-new": {
+					"app": {
+						"requests": {"cpu": "350m", "memory": "512Mi"},
+					},
+				},
+			},
+		},
 	}
 
 	for _, tc := range tests {
