@@ -35,10 +35,10 @@ func (c *Controller) actuateVertical(policy *xasv1.ScalingPolicy, selector strin
 
 	for i := range pods.Items {
 		pod := &pods.Items[i]
-		if evictOnFailure && string(pod.Status.Resize) == string(corev1.PodResizeStatusInfeasible) {
-			slog.Info("Evicting pod due to infeasible resize", "pod", pod.Name)
+		if evictOnFailure && isInPlaceResizeFailed(pod) {
+			slog.Info("Evicting pod due to failed or pending in-place resize", "pod", pod.Name)
 			if err := c.kubeclientset.CoreV1().Pods(policy.Namespace).Delete(context.TODO(), pod.Name, metav1.DeleteOptions{}); err != nil {
-				slog.Error("Failed to evict pod after infeasible resize", "pod", pod.Name, "error", err)
+				slog.Error("Failed to evict pod after failed or pending in-place resize", "pod", pod.Name, "error", err)
 			}
 			continue
 		}
@@ -85,6 +85,19 @@ func (c *Controller) patchPodResize(namespace string, pod *corev1.Pod, container
 func podHasContainer(pod *corev1.Pod, containerName string) bool {
 	for i := range pod.Spec.Containers {
 		if pod.Spec.Containers[i].Name == containerName {
+			return true
+		}
+	}
+	return false
+}
+
+func isInPlaceResizeFailed(pod *corev1.Pod) bool {
+	if string(pod.Status.Resize) == string(corev1.PodResizeStatusInfeasible) {
+		return true
+	}
+	for _, c := range pod.Status.Conditions {
+		if c.Type == corev1.PodResizePending && c.Status == corev1.ConditionTrue &&
+			(c.Reason == corev1.PodReasonInfeasible || c.Reason == corev1.PodReasonDeferred) {
 			return true
 		}
 	}

@@ -226,3 +226,15 @@ Feature: Per-pod vertical scaling
         | labelled | xas.dev/pod | api-4k8m | app       | 250m       |
       When the controller actuates vertical scaling for "api"
       Then pod "api-4k8m" should be evicted
+
+    Scenario Outline: Pending kubelet resize evicts immediately under EvictOnFailure
+      Given policy "api" uses inPlaceFallback "EvictOnFailure"
+      And Burstable pod "api-7f9b" of "api" has a pending resize
+      And pod "api-7f9b" reports "PodResizePending" with reason "<reason>"
+      When the controller actuates vertical scaling for "api"
+      Then pod "api-7f9b" should be evicted
+
+      Examples:
+        | reason     |
+        | Infeasible |
+        | Deferred   |

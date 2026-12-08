@@ -34,6 +34,16 @@ func withNodeName(nodeName string) podOpt {
 	}
 }
 
+func withCondition(condType corev1.PodConditionType, status corev1.ConditionStatus, reason string) podOpt {
+	return func(p *corev1.Pod) {
+		p.Status.Conditions = append(p.Status.Conditions, corev1.PodCondition{
+			Type:   condType,
+			Status: status,
+			Reason: reason,
+		})
+	}
+}
+
 func labelledContainerRes(key, val, container string, req, lim map[string]string) *pb.LabelledContainerResource {
 	return pb.LabelledContainerResource_builder{
 		Label: pb.MetricLabel_builder{Key: new(key), Value: new(val)}.Build(),
@@ -521,6 +531,64 @@ func TestActuate(t *testing.T) {
 					},
 				},
 			},
+		},
+		{
+			name: "pending_infeasible_resize_evicts_under_evict_on_failure",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "api"},
+				Spec: xasv1.ScalingPolicySpec{
+					Vertical: &xasv1.VerticalScaling{
+						ActuationPolicy: &xasv1.ActuationPolicy{
+							InPlaceFallback: "EvictOnFailure",
+						},
+					},
+				},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "api-7f9b", map[string]string{"app": "api"}),
+					withQoS(corev1.PodQOSBurstable),
+					withContainer("app", rl("cpu", "300m"), nil),
+					withCondition(corev1.PodResizePending, corev1.ConditionTrue, corev1.PodReasonInfeasible),
+				),
+			},
+			selector: "app=api",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Pod, "api-7f9b", "app", map[string]string{"cpu": "300m"}, nil),
+				},
+			}.Build(),
+			wantResizes:   map[string]map[string]map[string]map[string]string{},
+			wantEvictions: []string{"api-7f9b"},
+		},
+		{
+			name: "pending_deferred_resize_evicts_under_evict_on_failure",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "api"},
+				Spec: xasv1.ScalingPolicySpec{
+					Vertical: &xasv1.VerticalScaling{
+						ActuationPolicy: &xasv1.ActuationPolicy{
+							InPlaceFallback: "EvictOnFailure",
+						},
+					},
+				},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "api-7f9b", map[string]string{"app": "api"}),
+					withQoS(corev1.PodQOSBurstable),
+					withContainer("app", rl("cpu", "300m"), nil),
+					withCondition(corev1.PodResizePending, corev1.ConditionTrue, corev1.PodReasonDeferred),
+				),
+			},
+			selector: "app=api",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Pod, "api-7f9b", "app", map[string]string{"cpu": "300m"}, nil),
+				},
+			}.Build(),
+			wantResizes:   map[string]map[string]map[string]map[string]string{},
+			wantEvictions: []string{"api-7f9b"},
 		},
 	}
 
