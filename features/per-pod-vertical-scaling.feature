@@ -165,3 +165,13 @@ Feature: Per-pod vertical scaling
         | workload | (none)      | (none)      | server    | 250m       |
       When the controller actuates vertical scaling for "infer"
       Then pod "infer-a1b2" container "server" should resize to "900m" CPU
+
+    Example: Unscheduled pod ignores node labels and uses workload fallback
+      Given node "gpu-node-1" has label "accelerator=nvidia-a100"
+      And Deployment "infer" has unscheduled pod "infer-new" without pod labels
+      And the recommendation for "infer" includes:
+        | source   | key         | value       | container | cpuRequest |
+        | labelled | accelerator | nvidia-a100 | server    | 900m       |
+        | workload | (none)      | (none)      | server    | 250m       |
+      When resources are selected for pod "infer-new"
+      Then pod "infer-new" container "server" should receive "250m" CPU
