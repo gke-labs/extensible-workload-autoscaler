@@ -76,13 +76,14 @@ func newTestNodeLister(t *testing.T, nodes ...*corev1.Node) corelisters.NodeList
 
 func TestActuate(t *testing.T) {
 	tests := []struct {
-		name        string
-		policy      *xasv1.ScalingPolicy
-		nodes       []*corev1.Node
-		pods        []runtime.Object
-		selector    string
-		rec         *pb.Recommendation
-		wantResizes map[string]map[string]map[string]map[string]string // pod -> container -> "requests"/"limits" -> resource -> val
+		name          string
+		policy        *xasv1.ScalingPolicy
+		nodes         []*corev1.Node
+		pods          []runtime.Object
+		selector      string
+		rec           *pb.Recommendation
+		wantResizes   map[string]map[string]map[string]map[string]string // pod -> container -> "requests"/"limits" -> resource -> val
+		wantEvictions []string
 	}{
 		{
 			name: "labelled_overrides_deprecated_for_same_pod",
@@ -391,6 +392,37 @@ func TestActuate(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "feasible_pod_resize_updates_inplace_without_eviction",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "api"},
+				Spec: xasv1.ScalingPolicySpec{
+					Vertical: &xasv1.VerticalScaling{
+						ActuationPolicy: &xasv1.ActuationPolicy{InPlaceFallback: "EvictOnFailure"},
+					},
+				},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "api-7f9b", map[string]string{"app": "api"}),
+					withQoS(corev1.PodQOSBurstable),
+					withContainer("app", rl("cpu", "100m"), nil),
+				),
+			},
+			selector: "app=api",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Pod, "api-7f9b", "app", map[string]string{"cpu": "300m"}, nil),
+				},
+			}.Build(),
+			wantResizes: map[string]map[string]map[string]map[string]string{
+				"api-7f9b": {
+					"app": {
+						"requests": {"cpu": "300m"},
+					},
+				},
+			},
+		},
 	}
 
 	for _, tc := range tests {
@@ -416,7 +448,13 @@ func TestActuate(t *testing.T) {
 			}
 
 			gotResizes := map[string]map[string]map[string]map[string]string{}
+			var gotEvictions []string
 			for _, a := range kube.Actions() {
+				if a.GetResource().Resource == "pods" && a.GetVerb() == "delete" {
+					da := a.(k8stesting.DeleteAction)
+					gotEvictions = append(gotEvictions, da.GetName())
+					continue
+				}
 				if a.GetVerb() != "patch" || a.GetResource().Resource != "pods" || a.GetSubresource() != "resize" {
 					continue
 				}
@@ -448,6 +486,9 @@ func TestActuate(t *testing.T) {
 
 			if diff := cmp.Diff(tc.wantResizes, gotResizes); diff != "" {
 				t.Errorf("resize patches mismatch (-want +got):\n%s", diff)
+			}
+			if diff := cmp.Diff(tc.wantEvictions, gotEvictions); diff != "" {
+				t.Errorf("evictions mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
