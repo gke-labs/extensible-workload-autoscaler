@@ -42,6 +42,19 @@ func TestSelectResourcesForPod(t *testing.T) {
 				workloadContainerRes("server", map[string]string{"cpu": "250m"}, nil),
 			},
 		},
+		{
+			name: "merge_max_skips_invalid_and_empty_and_merges_limits",
+			pod:  newPod(withMeta("default", "app-0", map[string]string{"app": "app", "tier": "canary"})),
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes("app", "app", "server", map[string]string{"cpu": "not-a-qty", "memory": ""}, map[string]string{"cpu": "500m", "memory": "256Mi"}),
+					labelledContainerRes("tier", "canary", "server", map[string]string{"cpu": "400m", "memory": "128Mi"}, map[string]string{"cpu": "800m", "memory": "128Mi"}),
+				},
+			}.Build(),
+			want: []*pb.ContainerResource{
+				workloadContainerRes("server", map[string]string{"cpu": "400m", "memory": "128Mi"}, map[string]string{"cpu": "800m", "memory": "256Mi"}),
+			},
+		},
 	}
 
 	for _, tc := range tests {
