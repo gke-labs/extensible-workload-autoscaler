@@ -201,3 +201,19 @@ Feature: Per-pod vertical scaling
       Then pod "api-new" should resize to:
         | container | cpuRequest | memoryRequest |
         | app       | 350m       | 512Mi         |
+
+  Rule: Actuation tries in-place resize first and falls back to eviction
+    In-place updates via pods/resize avoid disruption when node capacity allows.
+    When inPlaceFallback is EvictOnFailure (default Ignore), unsupported
+    resizes and Infeasible or Deferred PodResizePending pods are evicted
+    immediately so the mutating admission webhook can size replacement pods
+    using the same pod and label matching rules.
+
+    Example: Feasible pod resize updates resources in place without eviction
+      Given Burstable pod "api-7f9b" of "api" requests "100m" CPU for "app"
+      And the recommendation for "api" includes:
+        | source   | key         | value    | container | cpuRequest |
+        | labelled | xas.dev/pod | api-7f9b | app       | 300m       |
+      When the controller actuates vertical scaling for "api"
+      Then pod "api-7f9b" should resize via pods/resize to "300m" CPU for "app"
+      And pod "api-7f9b" should not be evicted

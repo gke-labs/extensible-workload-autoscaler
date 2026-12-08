@@ -16,7 +16,6 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime/schema"
-	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
 	coreinformers "k8s.io/client-go/informers/core/v1"
@@ -440,57 +439,7 @@ func (c *Controller) actuate(policy *xasv1.ScalingPolicy, target *targetState, s
 		}
 	}
 
-	// Helper to patch pod resize. An empty containerName targets the pod-level
-	// resources (pod.spec.resources).
-	patchPodResize := func(pod *corev1.Pod, containerName string, requests, limits map[string]string) {
-		patchBytes, skipReason, err := buildResizePatch(pod, containerName, requests, limits)
-		if err != nil {
-			slog.Error("Failed to build pod resize patch", "pod", pod.Name, "container", containerName, "error", err)
-			return
-		}
-		if skipReason != "" {
-			slog.Warn("Skipping pod resize", "pod", pod.Name, "container", containerName, "reason", skipReason)
-			return
-		}
-		if patchBytes == nil {
-			return
-		}
-		_, err = c.kubeclientset.CoreV1().Pods(policy.Namespace).Patch(context.TODO(), pod.Name, types.StrategicMergePatchType, patchBytes, metav1.PatchOptions{}, "resize")
-		if err != nil {
-			slog.Error("Failed to patch pod resize", "pod", pod.Name, "container", containerName, "error", err)
-		} else {
-			slog.Info("Patched pod resize successfully", "pod", pod.Name, "container", containerName, "patch", string(patchBytes))
-		}
-	}
-
-	// Actuate per-pod vertical resources via /resize subresource on all matching pods.
-	hasVerticalRec := len(rec.GetLabelledContainerResources()) > 0 || len(rec.GetPodContainerResources()) > 0 || len(rec.GetWorkloadResources()) > 0
-	if hasVerticalRec && selector != "" {
-		pods, err := c.kubeclientset.CoreV1().Pods(policy.Namespace).List(context.TODO(), metav1.ListOptions{LabelSelector: selector})
-		if err != nil {
-			slog.Error("Failed to list pods for actuation", "policy", policy.Name, "error", err)
-		} else {
-			for i := range pods.Items {
-				pod := &pods.Items[i]
-				for _, res := range selectResourcesForPod(pod, rec, c.nodeLister) {
-					patchPodResize(pod, res.GetContainerName(), res.GetRequests(), res.GetLimits())
-				}
-			}
-		}
-	}
-
-	// Actuation Policy & Fallback
-	if policy.Spec.Vertical != nil && policy.Spec.Vertical.ActuationPolicy != nil && policy.Spec.Vertical.ActuationPolicy.InPlaceFallback == "EvictOnFailure" && selector != "" {
-		pods, err := c.kubeclientset.CoreV1().Pods(policy.Namespace).List(context.TODO(), metav1.ListOptions{LabelSelector: selector})
-		if err == nil {
-			for _, pod := range pods.Items {
-				if string(pod.Status.Resize) == string(corev1.PodResizeStatusInfeasible) {
-					slog.Info("Evicting pod due to infeasible resize", "pod", pod.Name)
-					_ = c.kubeclientset.CoreV1().Pods(policy.Namespace).Delete(context.TODO(), pod.Name, metav1.DeleteOptions{})
-				}
-			}
-		}
-	}
+	c.actuateVertical(policy, selector, rec)
 
 	return nil
 }
