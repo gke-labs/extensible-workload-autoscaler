@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"k8s.io/apimachinery/pkg/api/resource"
+	corelisters "k8s.io/client-go/listers/core/v1"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
@@ -25,7 +26,9 @@ const (
 	LevelPod = "Pod"
 )
 
-type PerPodVerticalRecommender struct{}
+type PerPodVerticalRecommender struct {
+	NodeLister corelisters.NodeLister
+}
 
 type config struct {
 	metric        string
@@ -34,6 +37,7 @@ type config struct {
 	resourceLevel string
 	container     string // only set for LevelContainer
 	resourceType  string
+	labelKey      string
 	limitRatio    float64 // 0 means requests only
 	minCpu        int64   // milliCPU
 	maxCpu        int64   // milliCPU
@@ -76,10 +80,16 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 		}.Build()
 	}
 
-	labelKey := label.Pod
+	labelKey := cfg.labelKey
+	if labelKey == "" {
+		if workloadRef.GetKind() == "DaemonSet" {
+			labelKey = label.Hostname
+		} else {
+			labelKey = label.Pod
+		}
+	}
 	var podNode map[string]string
-	if workloadRef.GetKind() == "DaemonSet" {
-		labelKey = label.Hostname
+	if labelKey != label.Pod {
 		podNode = podNodeNames(workload)
 	}
 
@@ -106,7 +116,7 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 		mergeMaxResources(fallbackReqs, requests)
 		mergeMaxResources(fallbackLims, limits)
 
-		labelVal, ok := resolveLabelValue(labelKey, podName, podNode)
+		labelVal, ok := r.resolveLabelValue(labelKey, podName, podNode)
 		if !ok {
 			continue
 		}
@@ -145,7 +155,13 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 		}.Build())
 	}
 
+	var msg *string
+	if len(labelledRecs) == 0 && labelKey != label.Pod && labelKey != label.Hostname && r.NodeLister == nil {
+		msg = new(fmt.Sprintf("node lister is nil: cannot resolve label %q", labelKey))
+	}
+
 	return pb.Recommendation_builder{
+		Message: msg,
 		WorkloadResources: []*pb.ContainerResource{
 			pb.ContainerResource_builder{
 				ContainerName: new(cfg.container),
@@ -167,7 +183,7 @@ func podNodeNames(workload *pb.Workload) map[string]string {
 	return nodes
 }
 
-func resolveLabelValue(labelKey, podName string, podNode map[string]string) (string, bool) {
+func (r *PerPodVerticalRecommender) resolveLabelValue(labelKey, podName string, podNode map[string]string) (string, bool) {
 	switch labelKey {
 	case label.Pod:
 		return podName, podName != ""
@@ -175,7 +191,16 @@ func resolveLabelValue(labelKey, podName string, podNode map[string]string) (str
 		nodeName := podNode[podName]
 		return nodeName, nodeName != ""
 	default:
-		return "", false
+		nodeName := podNode[podName]
+		if nodeName == "" || r.NodeLister == nil {
+			return "", false
+		}
+		node, err := r.NodeLister.Get(nodeName)
+		if err != nil || node == nil {
+			return "", false
+		}
+		v, ok := node.Labels[labelKey]
+		return v, ok && v != ""
 	}
 }
 
@@ -360,6 +385,7 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 		resourceLevel: resourceLevel,
 		container:     container,
 		resourceType:  resourceType,
+		labelKey:      getParam(def.GetParams(), "labelKey", "label_key", "label"),
 		limitRatio:    limitRatio,
 	}
 

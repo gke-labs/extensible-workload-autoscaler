@@ -75,7 +75,7 @@ func NewEngine(recommenderClassLister listers.RecommenderClassLister, nodeLister
 			"Linear":         &linear.LinearRecommender{},
 			"Cron":           &cron.Recommender{},
 			"VPA":            &vpa.VPARecommender{},
-			"PerPodVertical": &perpodvertical.PerPodVerticalRecommender{},
+			"PerPodVertical": &perpodvertical.PerPodVerticalRecommender{NodeLister: nodeLister},
 		},
 		clusterName: clusterName,
 	}
