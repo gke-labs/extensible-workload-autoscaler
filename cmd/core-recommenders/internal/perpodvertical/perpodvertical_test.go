@@ -544,6 +544,86 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 		}
 	})
 
+	t.Run("multi_resource_overrides_and_invalid_params", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			params  map[string]string
+			wantErr string
+		}{
+			{
+				name:    "nan_target",
+				params:  map[string]string{"metric": "pod_cpu", "target": "NaN", "container": "app"},
+				wantErr: "invalid target format",
+			},
+			{
+				name:    "inf_cpu_target",
+				params:  map[string]string{"cpuMetric": "pod_cpu", "cpuTarget": "+Inf", "container": "app"},
+				wantErr: "invalid cpuTarget format",
+			},
+			{
+				name:    "nan_memory_limit_ratio",
+				params:  map[string]string{"memoryMetric": "pod_mem", "memoryLimitRatio": "NaN", "container": "app"},
+				wantErr: "invalid memoryLimitRatio format",
+			},
+			{
+				name:    "cpu_limit_ratio_below_1",
+				params:  map[string]string{"cpuMetric": "pod_cpu", "cpuLimitRatio": "0.5", "container": "app"},
+				wantErr: "cpuLimitRatio must be >= 1",
+			},
+			{
+				name:    "duplicate_cpu_target",
+				params:  map[string]string{"metric": "pod_cpu", "target": "1.0", "cpuMetric": "pod_cpu2", "container": "app"},
+				wantErr: `duplicate target for resource "cpu"`,
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				got := rec.Recommend(
+					pb.RecommenderDefinition_builder{Params: tc.params}.Build(),
+					&pb.ControlMetrics{},
+					nil, 0, nil, nil,
+				)
+				if got.GetMessage() != tc.wantErr {
+					t.Errorf("message = %q, want %q", got.GetMessage(), tc.wantErr)
+				}
+			})
+		}
+
+		t.Run("fallback_merges_per_resource_limits", func(t *testing.T) {
+			got := rec.Recommend(
+				pb.RecommenderDefinition_builder{
+					Params: map[string]string{
+						"container":        "app",
+						"cpuMetric":        "pod_cpu",
+						"cpuTarget":        "0.5",
+						"cpuLimitRatio":    "2",
+						"memoryMetric":     "pod_mem",
+						"memoryTarget":     "1.0",
+						"memoryLimitRatio": "1.5",
+					},
+				}.Build(),
+				pb.ControlMetrics_builder{
+					PodContainerMetrics: map[string]*pb.ContainerMetrics{
+						"app-0": podContainers(map[string]map[string]float64{"app": {"pod_cpu": 0.5, "pod_mem": 100 * 1024 * 1024}}),
+						"app-1": podContainers(map[string]map[string]float64{"app": {"pod_cpu": 0.1, "pod_mem": 200 * 1024 * 1024}}),
+					},
+				}.Build(),
+				nil, 0, nil,
+				pb.WorkloadRef_builder{Kind: new("StatefulSet"), Name: new("app")}.Build(),
+			)
+			if len(got.GetWorkloadResources()) != 1 {
+				t.Fatalf("got %d workload resources, want 1", len(got.GetWorkloadResources()))
+			}
+			wr := got.GetWorkloadResources()[0]
+			if wr.GetRequests()["cpu"] != "1000m" || wr.GetLimits()["cpu"] != "2000m" {
+				t.Errorf("cpu req/lim = %s/%s, want 1000m/2000m", wr.GetRequests()["cpu"], wr.GetLimits()["cpu"])
+			}
+			if wr.GetRequests()["memory"] != "209715200" || wr.GetLimits()["memory"] != "314572800" {
+				t.Errorf("memory req/lim = %s/%s, want 209715200/314572800", wr.GetRequests()["memory"], wr.GetLimits()["memory"])
+			}
+		})
+	})
+
 	t.Run("node_label_nil_lister_returns_fallback_with_message", func(t *testing.T) {
 		got := rec.Recommend(
 			pb.RecommenderDefinition_builder{
@@ -688,6 +768,60 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 		}
 		if q0.Cmp(q1) <= 0 {
 			t.Errorf("cache-0 CPU %s should exceed cache-1 CPU %s", q0.String(), q1.String())
+		}
+	})
+
+	t.Run("workload_fallback_takes_max_per_resource_across_pods", func(t *testing.T) {
+		got := rec.Recommend(
+			pb.RecommenderDefinition_builder{
+				Params: map[string]string{
+					"cpuMetric":    "pod_cpu",
+					"memoryMetric": "pod_memory",
+					"container":    "redis",
+				},
+			}.Build(),
+			pb.ControlMetrics_builder{
+				PodContainerMetrics: map[string]*pb.ContainerMetrics{
+					"cache-0": podContainers(map[string]map[string]float64{
+						"redis": {
+							"pod_cpu":    0.8,
+							"pod_memory": 256 * 1024 * 1024, // 256Mi
+						},
+					}),
+					"cache-1": podContainers(map[string]map[string]float64{
+						"redis": {
+							"pod_cpu":    0.2,
+							"pod_memory": 512 * 1024 * 1024, // 512Mi
+						},
+					}),
+				},
+			}.Build(),
+			nil, 0, nil, pb.WorkloadRef_builder{Kind: new("StatefulSet"), Name: new("cache")}.Build(),
+		)
+
+		want := pb.Recommendation_builder{
+			WorkloadResources: []*pb.ContainerResource{
+				workloadRes("redis", map[string]string{"cpu": "800m", "memory": "536870912"}, nil),
+			},
+			LabelledContainerResources: []*pb.LabelledContainerResource{
+				labelledRes(label.Pod, "cache-0", "redis", map[string]string{"cpu": "800m", "memory": "268435456"}, nil),
+				labelledRes(label.Pod, "cache-1", "redis", map[string]string{"cpu": "200m", "memory": "536870912"}, nil),
+			},
+		}.Build()
+		if diff := cmp.Diff(want, got, opts...); diff != "" {
+			t.Errorf("Recommend() mismatch (-want +got):\n%s", diff)
+		}
+
+		byPod := map[string]map[string]string{}
+		for _, lcr := range got.GetLabelledContainerResources() {
+			byPod[lcr.GetLabel().GetValue()] = lcr.GetContainerResources().GetRequests()
+		}
+		fb := got.GetWorkloadResources()[0].GetRequests()
+		if qFb, q0 := resource.MustParse(fb["cpu"]), resource.MustParse(byPod["cache-0"]["cpu"]); qFb.Cmp(q0) != 0 {
+			t.Errorf("fallback CPU %s != cache-0 CPU %s", qFb.String(), q0.String())
+		}
+		if qFb, q1 := resource.MustParse(fb["memory"]), resource.MustParse(byPod["cache-1"]["memory"]); qFb.Cmp(q1) != 0 {
+			t.Errorf("fallback memory %s != cache-1 memory %s", qFb.String(), q1.String())
 		}
 	})
 }

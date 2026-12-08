@@ -55,6 +55,15 @@ Feature: Per-pod vertical scaling
       And the "a100" CPU request should exceed the "t4" CPU request
       And it should emit a workload fallback recommendation for "server"
 
+    Example: Workload fallback takes the maximum per resource across pods
+      Given StatefulSet "cache" has pods with uneven CPU and memory usage:
+        | pod     | container | cpuUsage | memoryUsage |
+        | cache-0 | redis     | 800m     | 256Mi       |
+        | cache-1 | redis     | 200m     | 512Mi       |
+      When the per-pod vertical recommender evaluates StatefulSet "cache"
+      Then the fallback CPU for "redis" should match "cache-0"
+      And the fallback memory for "redis" should match "cache-1"
+
   Rule: Server arbitrates labelled recommendations across active recommenders
     Active recommenders are merged by label key, label value, and container,
     taking the maximum per resource. DryRun recommenders are excluded from the
