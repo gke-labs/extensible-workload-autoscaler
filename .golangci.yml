@@ -1,0 +1,17 @@
+version: "2"
+
+linters:
+  default: none
+  enable:
+    - depguard
+  settings:
+    depguard:
+      rules:
+        contrib:
+          list-mode: lax
+          files:
+            - "**/contrib/*.go"
+            - "**/contrib/**/*.go"
+          deny:
+            - pkg: "github.com/gke-labs/extensible-workload-autoscaler/internal"
+              desc: "contrib/ must not import from internal/"
