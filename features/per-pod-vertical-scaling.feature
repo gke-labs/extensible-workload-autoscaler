@@ -175,3 +175,17 @@ Feature: Per-pod vertical scaling
         | workload | (none)      | (none)      | server    | 250m       |
       When resources are selected for pod "infer-new"
       Then pod "infer-new" container "server" should receive "250m" CPU
+
+    Example: Multiple matching entries merge by maximum per container and resource
+      Given node "gpu-node-1" has label "accelerator=nvidia-a100"
+      And Deployment "infer" has pod "infer-a1b2" scheduled on node "gpu-node-1"
+      And the recommendation for "infer" includes:
+        | source   | key                    | value       | container | cpuRequest | memoryRequest |
+        | labelled | kubernetes.io/hostname | gpu-node-1  | server    | 500m       | 256Mi         |
+        | labelled | accelerator            | nvidia-a100 | server    | 300m       | 512Mi         |
+        | labelled | kubernetes.io/hostname | gpu-node-1  | sidecar   | 100m       | 64Mi          |
+      When the controller actuates vertical scaling for "infer"
+      Then pod "infer-a1b2" should resize to:
+        | container | cpuRequest | memoryRequest |
+        | server    | 500m       | 512Mi         |
+        | sidecar   | 100m       | 64Mi          |

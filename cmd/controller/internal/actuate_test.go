@@ -322,6 +322,46 @@ func TestActuate(t *testing.T) {
 				},
 			},
 		},
+		{
+			name: "multiple_matching_entries_merge_by_maximum",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "infer"},
+			},
+			nodes: []*corev1.Node{
+				{
+					ObjectMeta: metav1.ObjectMeta{
+						Name:   "gpu-node-1",
+						Labels: map[string]string{"accelerator": "nvidia-a100"},
+					},
+				},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "infer-a1b2", map[string]string{"app": "infer"}),
+					withNodeName("gpu-node-1"),
+					withContainer("server", rl("cpu", "100m", "memory", "128Mi"), nil),
+					withContainer("sidecar", rl("cpu", "50m", "memory", "32Mi"), nil),
+				),
+			},
+			selector: "app=infer",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Hostname, "gpu-node-1", "server", map[string]string{"cpu": "500m", "memory": "256Mi"}, nil),
+					labelledContainerRes("accelerator", "nvidia-a100", "server", map[string]string{"cpu": "300m", "memory": "512Mi"}, nil),
+					labelledContainerRes(label.Hostname, "gpu-node-1", "sidecar", map[string]string{"cpu": "100m", "memory": "64Mi"}, nil),
+				},
+			}.Build(),
+			wantResizes: map[string]map[string]map[string]map[string]string{
+				"infer-a1b2": {
+					"server": {
+						"requests": {"cpu": "500m", "memory": "512Mi"},
+					},
+					"sidecar": {
+						"requests": {"cpu": "100m", "memory": "64Mi"},
+					},
+				},
+			},
+		},
 	}
 
 	for _, tc := range tests {
