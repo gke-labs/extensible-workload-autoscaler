@@ -28,6 +28,19 @@ Feature: Per-pod vertical scaling
       And the "cache-0" CPU request should exceed the "cache-1" CPU request
       And it should emit a workload fallback recommendation for "redis"
 
+    Example: DaemonSet recommender keys per-pod sizing by node hostname
+      Given DaemonSet "log-agent" runs on nodes with uneven CPU usage:
+        | pod             | node        | container | cpuUsage |
+        | log-agent-7k2p9 | worker-east | fluentbit | 600m     |
+        | log-agent-9m4q1 | worker-west | fluentbit | 120m     |
+      When the per-pod vertical recommender evaluates DaemonSet "log-agent"
+      Then it should emit labelled resources keyed by "kubernetes.io/hostname":
+        | value       | container |
+        | worker-east | fluentbit |
+        | worker-west | fluentbit |
+      And the "worker-east" CPU request should exceed the "worker-west" CPU request
+      And it should emit a workload fallback recommendation for "fluentbit"
+
   Rule: Server arbitrates labelled recommendations across active recommenders
     Active recommenders are merged by label key, label value, and container,
     taking the maximum per resource. DryRun recommenders are excluded from the
