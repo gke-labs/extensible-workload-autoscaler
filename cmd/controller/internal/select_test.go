@@ -67,3 +67,83 @@ func TestSelectResourcesForPod(t *testing.T) {
 		})
 	}
 }
+
+func withNodeAffinity(terms ...corev1.NodeSelectorTerm) podOpt {
+	return func(p *corev1.Pod) {
+		p.Spec.Affinity = &corev1.Affinity{
+			NodeAffinity: &corev1.NodeAffinity{
+				RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+					NodeSelectorTerms: terms,
+				},
+			},
+		}
+	}
+}
+
+func TestTargetNodeName(t *testing.T) {
+	singleTerm := corev1.NodeSelectorTerm{
+		MatchFields: []corev1.NodeSelectorRequirement{
+			{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"worker-east"}},
+		},
+	}
+	multiValueTerm := corev1.NodeSelectorTerm{
+		MatchFields: []corev1.NodeSelectorRequirement{
+			{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"worker-east", "worker-west"}},
+		},
+	}
+
+	tests := []struct {
+		name string
+		pod  *corev1.Pod
+		want string
+	}{
+		{
+			name: "spec_nodename_set",
+			pod:  newPod(withNodeName("node-a")),
+			want: "node-a",
+		},
+		{
+			name: "single_node_metadata_name_affinity",
+			pod:  newPod(withNodeAffinity(singleTerm)),
+			want: "worker-east",
+		},
+		{
+			name: "multi_value_metadata_name_affinity_ignored",
+			pod:  newPod(withNodeAffinity(multiValueTerm)),
+			want: "",
+		},
+		{
+			name: "multi_term_affinity_ignored",
+			pod:  newPod(withNodeAffinity(singleTerm, singleTerm)),
+			want: "",
+		},
+		{
+			name: "conflicting_metadata_name_fields_ignored",
+			pod: newPod(withNodeAffinity(corev1.NodeSelectorTerm{
+				MatchFields: []corev1.NodeSelectorRequirement{
+					{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"worker-east"}},
+					{Key: "metadata.name", Operator: corev1.NodeSelectorOpNotIn, Values: []string{"worker-east"}},
+				},
+			})),
+			want: "",
+		},
+		{
+			name: "spec_nodename_precedes_affinity",
+			pod:  newPod(withNodeName("worker-west"), withNodeAffinity(singleTerm)),
+			want: "worker-west",
+		},
+		{
+			name: "nil_pod_returns_empty",
+			pod:  nil,
+			want: "",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := targetNodeName(tc.pod); got != tc.want {
+				t.Errorf("targetNodeName() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}

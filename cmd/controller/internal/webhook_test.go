@@ -82,6 +82,38 @@ func TestWebhookAdmitPod(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:     "daemonset_pod_node_affinity_matches_target_node",
+			policyID: policyID{namespace: "default", name: "log-agent"},
+			selector: "app=log-agent",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Hostname, "worker-east", "fluentbit", map[string]string{"cpu": "300m"}, nil),
+					labelledContainerRes(label.Hostname, "worker-west", "fluentbit", map[string]string{"cpu": "600m"}, nil),
+				},
+				WorkloadResources: []*pb.ContainerResource{
+					workloadContainerRes("fluentbit", map[string]string{"cpu": "600m"}, nil),
+				},
+			}.Build(),
+			pod: newPod(
+				withMeta("default", "log-agent-4p8r2", map[string]string{"app": "log-agent"}),
+				withNodeAffinity(corev1.NodeSelectorTerm{
+					MatchFields: []corev1.NodeSelectorRequirement{
+						{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"worker-east"}},
+					},
+				}),
+				withContainer("fluentbit", rl("cpu", "100m"), nil),
+			),
+			wantPatch: []jsonPatchOp{
+				{
+					Op:   "add",
+					Path: "/spec/containers/0/resources",
+					Value: corev1.ResourceRequirements{
+						Requests: rl("cpu", "300m"),
+					},
+				},
+			},
+		},
 	}
 
 	for _, tc := range tests {
