@@ -2,6 +2,7 @@ package internal
 
 import (
 	corev1 "k8s.io/api/core/v1"
+	corelisters "k8s.io/client-go/listers/core/v1"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
@@ -10,7 +11,7 @@ import (
 // selectResourcesForPod picks the container resource recommendations applying to
 // pod in precedence order: label-keyed, then deprecated pod-specific, then
 // workload-wide fallback.
-func selectResourcesForPod(pod *corev1.Pod, rec *pb.Recommendation) []*pb.ContainerResource {
+func selectResourcesForPod(pod *corev1.Pod, rec *pb.Recommendation, nodeLister corelisters.NodeLister) []*pb.ContainerResource {
 	if pod == nil || rec == nil {
 		return nil
 	}
@@ -20,7 +21,7 @@ func selectResourcesForPod(pod *corev1.Pod, rec *pb.Recommendation) []*pb.Contai
 		if lcr == nil || !lcr.HasContainerResources() || !lcr.HasLabel() {
 			continue
 		}
-		if matchPodLabel(pod, lcr.GetLabel().GetKey(), lcr.GetLabel().GetValue()) {
+		if matchPodLabel(pod, lcr.GetLabel().GetKey(), lcr.GetLabel().GetValue(), nodeLister) {
 			matched = append(matched, lcr.GetContainerResources())
 		}
 	}
@@ -45,7 +46,7 @@ func selectResourcesForPod(pod *corev1.Pod, rec *pb.Recommendation) []*pb.Contai
 	return matched
 }
 
-func matchPodLabel(pod *corev1.Pod, key, val string) bool {
+func matchPodLabel(pod *corev1.Pod, key, val string, nodeLister corelisters.NodeLister) bool {
 	switch key {
 	case label.Pod:
 		return pod.Name != "" && val == pod.Name
@@ -53,7 +54,18 @@ func matchPodLabel(pod *corev1.Pod, key, val string) bool {
 		node := targetNodeName(pod)
 		return node != "" && val == node
 	default:
-		v, ok := pod.Labels[key]
+		if v, ok := pod.Labels[key]; ok && v == val {
+			return true
+		}
+		nodeName := targetNodeName(pod)
+		if nodeName == "" || nodeLister == nil {
+			return false
+		}
+		node, err := nodeLister.Get(nodeName)
+		if err != nil || node == nil {
+			return false
+		}
+		v, ok := node.Labels[key]
 		return ok && v == val
 	}
 }

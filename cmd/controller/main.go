@@ -11,6 +11,7 @@ import (
 
 	"k8s.io/client-go/discovery/cached/memory"
 	"k8s.io/client-go/dynamic"
+	kubeinformers "k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/restmapper"
@@ -75,6 +76,7 @@ func main() {
 		os.Exit(1)
 	}
 
+	kubeInformerFactory := kubeinformers.NewSharedInformerFactory(kubeClient, time.Second*30)
 	xasInformerFactory := informers.NewSharedInformerFactory(xasClient, time.Second*30)
 
 	ctl := controller.NewController(
@@ -85,10 +87,12 @@ func main() {
 		xasInformerFactory.XAS().V1().ScalingPolicies(),
 		xasInformerFactory.XAS().V1().MetricProviderClasses(),
 		xasInformerFactory.XAS().V1().RecommenderClasses(),
+		kubeInformerFactory.Core().V1().Nodes(),
 		serverAddress,
 		clusterName,
 	)
 
+	kubeInformerFactory.Start(ctx.Done())
 	xasInformerFactory.Start(ctx.Done())
 
 	if err = ctl.Run(2, ctx); err != nil {

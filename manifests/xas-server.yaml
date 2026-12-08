@@ -69,6 +69,10 @@ rules:
   - apiGroups: [""]
     resources: ["pods"]
     verbs: ["get", "list", "watch", "delete"]
+  # Read Node labels to match node-labelled vertical recommendations
+  - apiGroups: [""]
+    resources: ["nodes"]
+    verbs: ["get", "list", "watch"]
   # Patch pod resize subresource for in-place VPA
   - apiGroups: [""]
     resources: ["pods/resize"]

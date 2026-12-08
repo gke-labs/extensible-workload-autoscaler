@@ -19,7 +19,9 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	"k8s.io/apimachinery/pkg/util/wait"
+	coreinformers "k8s.io/client-go/informers/core/v1"
 	"k8s.io/client-go/kubernetes"
+	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/scale"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
@@ -74,7 +76,9 @@ type Controller struct {
 	policiesLister       listers.ScalingPolicyLister
 	metricProviderLister listers.MetricProviderClassLister
 	recommenderLister    listers.RecommenderClassLister
+	nodeLister           corelisters.NodeLister
 	policiesSynced       cache.InformerSynced
+	nodesSynced          cache.InformerSynced
 	workqueue            workqueue.TypedRateLimitingInterface[policyID]
 	state                *State
 
@@ -92,6 +96,7 @@ func NewController(
 	policyInformer informers.ScalingPolicyInformer,
 	metricProviderInformer informers.MetricProviderClassInformer,
 	recommenderInformer informers.RecommenderClassInformer,
+	nodeInformer coreinformers.NodeInformer,
 	serverAddress string,
 	clusterName string) *Controller {
 
@@ -110,7 +115,9 @@ func NewController(
 		policiesLister:       policyInformer.Lister(),
 		metricProviderLister: metricProviderInformer.Lister(),
 		recommenderLister:    recommenderInformer.Lister(),
+		nodeLister:           nodeInformer.Lister(),
 		policiesSynced:       policyInformer.Informer().HasSynced,
+		nodesSynced:          nodeInformer.Informer().HasSynced,
 		workqueue: workqueue.NewTypedRateLimitingQueueWithConfig(
 			workqueue.DefaultTypedControllerRateLimiter[policyID](),
 			workqueue.TypedRateLimitingQueueConfig[policyID]{Name: "ScalingPolicies"},
@@ -134,7 +141,7 @@ func (c *Controller) Run(workers int, ctx context.Context) error {
 
 	slog.Info("Starting xAS controller")
 
-	if ok := cache.WaitForCacheSync(ctx.Done(), c.policiesSynced); !ok {
+	if ok := cache.WaitForCacheSync(ctx.Done(), c.policiesSynced, c.nodesSynced); !ok {
 		return fmt.Errorf("failed to wait for caches to sync")
 	}
 
@@ -465,7 +472,7 @@ func (c *Controller) actuate(policy *xasv1.ScalingPolicy, target *targetState, s
 		} else {
 			for i := range pods.Items {
 				pod := &pods.Items[i]
-				for _, res := range selectResourcesForPod(pod, rec) {
+				for _, res := range selectResourcesForPod(pod, rec, c.nodeLister) {
 					patchPodResize(pod, res.GetContainerName(), res.GetRequests(), res.GetLimits())
 				}
 			}
