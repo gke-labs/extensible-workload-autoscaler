@@ -30,19 +30,23 @@ type PerPodVerticalRecommender struct {
 	NodeLister corelisters.NodeLister
 }
 
+type resourceTarget struct {
+	metric       string
+	resourceType string
+	target       float64
+	safetyMargin float64
+	limitRatio   float64
+}
+
 type config struct {
-	metric        string
-	target        float64
-	safetyMargin  float64
+	targets       []resourceTarget
 	resourceLevel string
 	container     string // only set for LevelContainer
-	resourceType  string
 	labelKey      string
-	limitRatio    float64 // 0 means requests only
-	minCpu        int64   // milliCPU
-	maxCpu        int64   // milliCPU
-	minMemory     int64   // bytes
-	maxMemory     int64   // bytes
+	minCpu        int64 // milliCPU
+	maxCpu        int64 // milliCPU
+	minMemory     int64 // bytes
+	maxMemory     int64 // bytes
 }
 
 // Recommend sizes each pod individually based on its own usage, emitting
@@ -70,10 +74,14 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 	}
 
 	if state == nil || len(state.GetPodContainerMetrics()) == 0 {
-		if state != nil && hasPodLevelMetric(state, cfg.metric) {
-			return pb.Recommendation_builder{
-				Message: new(fmt.Sprintf("metric %q has no per-container data: define it with scope \"PodContainer\"", cfg.metric)),
-			}.Build()
+		if state != nil {
+			for _, rt := range cfg.targets {
+				if hasPodLevelMetric(state, rt.metric) {
+					return pb.Recommendation_builder{
+						Message: new(fmt.Sprintf("metric %q has no per-container data: define it with scope \"PodContainer\"", rt.metric)),
+					}.Build()
+				}
+			}
 		}
 		return pb.Recommendation_builder{
 			Message: new("no pod container metrics available"),
@@ -103,18 +111,27 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 	hasAny := false
 
 	for _, podName := range slices.Sorted(maps.Keys(state.GetPodContainerMetrics())) {
-		val, ok := podUsage(state.GetPodContainerMetrics()[podName], cfg)
-		if !ok {
+		pcm := state.GetPodContainerMetrics()[podName]
+		podReqs := make(map[string]string)
+		podLims := make(map[string]string)
+		for _, rt := range cfg.targets {
+			val, ok := podUsage(pcm, rt.metric, cfg.resourceLevel, cfg.container)
+			if !ok {
+				continue
+			}
+			// DesiredRequest = CurrentMetricValue * (SafetyMargin / TargetValue)
+			desiredVal := val * (rt.safetyMargin / rt.target)
+			reqs, lims := cfg.formatResources(rt.resourceType, rt.limitRatio, desiredVal)
+			mergeMaxResources(podReqs, reqs)
+			mergeMaxResources(podLims, lims)
+		}
+		if len(podReqs) == 0 && len(podLims) == 0 {
 			continue
 		}
 		hasAny = true
 
-		// DesiredRequest = CurrentMetricValue * (SafetyMargin / TargetValue)
-		desiredVal := val * (cfg.safetyMargin / cfg.target)
-		requests, limits := cfg.resources(desiredVal)
-
-		mergeMaxResources(fallbackReqs, requests)
-		mergeMaxResources(fallbackLims, limits)
+		mergeMaxResources(fallbackReqs, podReqs)
+		mergeMaxResources(fallbackLims, podLims)
 
 		labelVal, ok := r.resolveLabelValue(labelKey, podName, podNode)
 		if !ok {
@@ -123,12 +140,12 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 		pair, exists := byLabelVal[labelVal]
 		if !exists {
 			byLabelVal[labelVal] = &resourcePair{
-				requests: requests,
-				limits:   limits,
+				requests: podReqs,
+				limits:   podLims,
 			}
 		} else {
-			mergeMaxResources(pair.requests, requests)
-			mergeMaxResources(pair.limits, limits)
+			mergeMaxResources(pair.requests, podReqs)
+			mergeMaxResources(pair.limits, podLims)
 		}
 	}
 
@@ -223,14 +240,14 @@ func mergeMaxResources(dst, src map[string]string) {
 // podUsage returns the usage the pod is sized on: the configured container's
 // value for LevelContainer, or the sum over all the pod's containers for
 // LevelPod. It reports false if no container of the pod reports the metric.
-func podUsage(pcm *pb.ContainerMetrics, cfg *config) (float64, bool) {
+func podUsage(pcm *pb.ContainerMetrics, metric, resourceLevel, container string) (float64, bool) {
 	byContainer := pcm.GetContainerMetrics()
-	if cfg.resourceLevel == LevelContainer {
-		cm, ok := byContainer[cfg.container]
+	if resourceLevel == LevelContainer {
+		cm, ok := byContainer[container]
 		if !ok || cm == nil {
 			return 0, false
 		}
-		v, ok := cm.GetValues()[cfg.metric]
+		v, ok := cm.GetValues()[metric]
 		return v, ok
 	}
 
@@ -239,7 +256,7 @@ func podUsage(pcm *pb.ContainerMetrics, cfg *config) (float64, bool) {
 		if cm == nil {
 			continue
 		}
-		if v, ok := cm.GetValues()[cfg.metric]; ok {
+		if v, ok := cm.GetValues()[metric]; ok {
 			sum += v
 			found = true
 		}
@@ -247,14 +264,14 @@ func podUsage(pcm *pb.ContainerMetrics, cfg *config) (float64, bool) {
 	return sum, found
 }
 
-// resources formats the desired value as a resource request, bounded by the
-// configured min/max, and derives the limit from limitRatio when set. The
+// formatResources formats the desired value as a resource request, bounded by
+// the configured min/max, and derives the limit from limitRatio when set. The
 // min/max bounds apply to the request only.
-func (cfg *config) resources(desiredVal float64) (requests, limits map[string]string) {
+func (cfg *config) formatResources(resourceType string, limitRatio, desiredVal float64) (requests, limits map[string]string) {
 	requests = make(map[string]string)
 	limits = make(map[string]string)
 
-	switch cfg.resourceType {
+	switch resourceType {
 	case "cpu":
 		desiredMilli := int64(math.Ceil(desiredVal * 1000.0))
 		if cfg.minCpu > 0 && desiredMilli < cfg.minCpu {
@@ -264,8 +281,8 @@ func (cfg *config) resources(desiredVal float64) (requests, limits map[string]st
 			desiredMilli = cfg.maxCpu
 		}
 		requests["cpu"] = fmt.Sprintf("%dm", desiredMilli)
-		if cfg.limitRatio > 0 {
-			limits["cpu"] = fmt.Sprintf("%dm", int64(math.Ceil(float64(desiredMilli)*cfg.limitRatio)))
+		if limitRatio > 0 {
+			limits["cpu"] = fmt.Sprintf("%dm", int64(math.Ceil(float64(desiredMilli)*limitRatio)))
 		}
 	case "memory":
 		desiredBytes := int64(math.Ceil(desiredVal))
@@ -276,13 +293,13 @@ func (cfg *config) resources(desiredVal float64) (requests, limits map[string]st
 			desiredBytes = cfg.maxMemory
 		}
 		requests["memory"] = fmt.Sprintf("%d", desiredBytes)
-		if cfg.limitRatio > 0 {
-			limits["memory"] = fmt.Sprintf("%d", int64(math.Ceil(float64(desiredBytes)*cfg.limitRatio)))
+		if limitRatio > 0 {
+			limits["memory"] = fmt.Sprintf("%d", int64(math.Ceil(float64(desiredBytes)*limitRatio)))
 		}
 	default:
-		requests[cfg.resourceType] = fmt.Sprintf("%.0f", desiredVal)
-		if cfg.limitRatio > 0 {
-			limits[cfg.resourceType] = fmt.Sprintf("%.0f", math.Ceil(desiredVal*cfg.limitRatio))
+		requests[resourceType] = fmt.Sprintf("%.0f", desiredVal)
+		if limitRatio > 0 {
+			limits[resourceType] = fmt.Sprintf("%.0f", math.Ceil(desiredVal*limitRatio))
 		}
 	}
 	return requests, limits
@@ -308,42 +325,64 @@ func getParam(params map[string]string, keys ...string) string {
 	return ""
 }
 
+func parsePositiveFloat(val, name string) (float64, error) {
+	v, err := strconv.ParseFloat(val, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, fmt.Errorf("invalid %s format", name)
+	}
+	if v <= 0 {
+		return 0, fmt.Errorf("%s must be > 0", name)
+	}
+	return v, nil
+}
+
+func parseLimitRatio(params map[string]string, fallback float64, keys ...string) (float64, error) {
+	lrStr := getParam(params, keys...)
+	if lrStr == "" {
+		return fallback, nil
+	}
+	name := "limitRatio"
+	if len(keys) > 0 {
+		name = keys[0]
+	}
+	lr, err := strconv.ParseFloat(lrStr, 64)
+	if err != nil || math.IsNaN(lr) || math.IsInf(lr, 0) {
+		return 0, fmt.Errorf("invalid %s format", name)
+	}
+	if lr < 1 {
+		return 0, fmt.Errorf("%s must be >= 1", name)
+	}
+	return lr, nil
+}
+
 func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
-	metric := getParam(def.GetParams(), "metric")
-	if metric == "" {
-		return nil, fmt.Errorf("missing metric param")
-	}
+	params := def.GetParams()
 
-	targetStr := getParam(def.GetParams(), "target")
-	if targetStr == "" {
-		return nil, fmt.Errorf("missing target param")
-	}
-
-	target, err := strconv.ParseFloat(targetStr, 64)
-	if err != nil {
-		return nil, fmt.Errorf("invalid target format")
-	}
-	if target <= 0 {
-		return nil, fmt.Errorf("target must be > 0")
+	var defaultTarget float64
+	hasDefaultTarget := false
+	if targetStr := getParam(params, "target"); targetStr != "" {
+		t, err := parsePositiveFloat(targetStr, "target")
+		if err != nil {
+			return nil, err
+		}
+		defaultTarget = t
+		hasDefaultTarget = true
 	}
 
 	safetyMargin := 1.0
-	if smStr := getParam(def.GetParams(), "safetyMargin", "safety_margin"); smStr != "" {
-		sm, err := strconv.ParseFloat(smStr, 64)
+	if smStr := getParam(params, "safetyMargin", "safety_margin"); smStr != "" {
+		sm, err := parsePositiveFloat(smStr, "safetyMargin")
 		if err != nil {
-			return nil, fmt.Errorf("invalid safetyMargin format")
-		}
-		if sm <= 0 {
-			return nil, fmt.Errorf("safetyMargin must be > 0")
+			return nil, err
 		}
 		safetyMargin = sm
 	}
 
-	resourceLevel := getParam(def.GetParams(), "resourceLevel", "resource_level")
+	resourceLevel := getParam(params, "resourceLevel", "resource_level")
 	if resourceLevel == "" {
 		resourceLevel = LevelContainer
 	}
-	container := getParam(def.GetParams(), "container")
+	container := getParam(params, "container")
 	switch resourceLevel {
 	case LevelContainer:
 		if container == "" {
@@ -357,39 +396,107 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 		return nil, fmt.Errorf("invalid resourceLevel %q: must be %q or %q", resourceLevel, LevelContainer, LevelPod)
 	}
 
-	limitRatio := 0.0
-	if lrStr := getParam(def.GetParams(), "limitRatio", "limit_ratio"); lrStr != "" {
-		lr, err := strconv.ParseFloat(lrStr, 64)
-		if err != nil {
-			return nil, fmt.Errorf("invalid limitRatio format")
-		}
-		if lr < 1 {
-			return nil, fmt.Errorf("limitRatio must be >= 1")
-		}
-		limitRatio = lr
+	limitRatio, err := parseLimitRatio(params, 0.0, "limitRatio", "limit_ratio")
+	if err != nil {
+		return nil, err
 	}
 
-	resourceType := getParam(def.GetParams(), "resourceType", "resource_type")
-	if resourceType == "" {
-		if strings.Contains(metric, "memory") || strings.Contains(metric, "mem") {
-			resourceType = "memory"
-		} else {
-			resourceType = "cpu"
+	var targets []resourceTarget
+	if metric := getParam(params, "metric"); metric != "" {
+		if !hasDefaultTarget {
+			return nil, fmt.Errorf("missing target param")
 		}
+		resourceType := getParam(params, "resourceType", "resource_type")
+		if resourceType == "" {
+			if strings.Contains(metric, "memory") || strings.Contains(metric, "mem") {
+				resourceType = "memory"
+			} else {
+				resourceType = "cpu"
+			}
+		}
+		targets = append(targets, resourceTarget{
+			metric:       metric,
+			resourceType: resourceType,
+			target:       defaultTarget,
+			safetyMargin: safetyMargin,
+			limitRatio:   limitRatio,
+		})
+	}
+
+	type resourceSpec struct {
+		resourceType   string
+		metricKeys     []string
+		targetKeys     []string
+		marginKeys     []string
+		limitRatioKeys []string
+	}
+	specs := []resourceSpec{
+		{
+			resourceType:   "cpu",
+			metricKeys:     []string{"cpuMetric", "cpu_metric", "cpu-metric"},
+			targetKeys:     []string{"cpuTarget", "cpu_target"},
+			marginKeys:     []string{"cpuSafetyMargin", "cpu_safety_margin"},
+			limitRatioKeys: []string{"cpuLimitRatio", "cpu_limit_ratio"},
+		},
+		{
+			resourceType:   "memory",
+			metricKeys:     []string{"memoryMetric", "memMetric", "memory_metric", "mem_metric", "mem-metric"},
+			targetKeys:     []string{"memoryTarget", "memTarget", "memory_target", "mem_target"},
+			marginKeys:     []string{"memorySafetyMargin", "memSafetyMargin", "memory_safety_margin", "mem_safety_margin"},
+			limitRatioKeys: []string{"memoryLimitRatio", "memLimitRatio", "memory_limit_ratio", "mem_limit_ratio"},
+		},
+	}
+	for _, spec := range specs {
+		m := getParam(params, spec.metricKeys...)
+		if m == "" {
+			continue
+		}
+		for _, existing := range targets {
+			if existing.resourceType == spec.resourceType {
+				return nil, fmt.Errorf("duplicate target for resource %q", spec.resourceType)
+			}
+		}
+		t := 1.0
+		if hasDefaultTarget {
+			t = defaultTarget
+		}
+		if ts := getParam(params, spec.targetKeys...); ts != "" {
+			t, err = parsePositiveFloat(ts, spec.targetKeys[0])
+			if err != nil {
+				return nil, err
+			}
+		}
+		sm := safetyMargin
+		if sms := getParam(params, spec.marginKeys...); sms != "" {
+			sm, err = parsePositiveFloat(sms, spec.marginKeys[0])
+			if err != nil {
+				return nil, err
+			}
+		}
+		lr, err := parseLimitRatio(params, limitRatio, spec.limitRatioKeys...)
+		if err != nil {
+			return nil, err
+		}
+		targets = append(targets, resourceTarget{
+			metric:       m,
+			resourceType: spec.resourceType,
+			target:       t,
+			safetyMargin: sm,
+			limitRatio:   lr,
+		})
+	}
+	if len(targets) == 0 {
+		return nil, fmt.Errorf("missing metric param")
 	}
 
 	cfg := &config{
-		metric:        metric,
-		target:        target,
-		safetyMargin:  safetyMargin,
+		targets:       targets,
 		resourceLevel: resourceLevel,
 		container:     container,
-		resourceType:  resourceType,
-		labelKey:      getParam(def.GetParams(), "labelKey", "label_key", "label"),
-		limitRatio:    limitRatio,
+		labelKey:      getParam(params, "labelKey", "label_key", "label"),
 	}
 
-	if minCpuStr := getParam(def.GetParams(), "minCpu", "min_cpu"); minCpuStr != "" {
+	if minCpuStr := getParam(params, "minCpu", "min_cpu"); minCpuStr != "" {
 		q, err := resource.ParseQuantity(minCpuStr)
 		if err != nil {
 			return nil, fmt.Errorf("invalid minCpu quantity: %w", err)
@@ -397,7 +504,7 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 		cfg.minCpu = q.MilliValue()
 	}
 
-	if maxCpuStr := getParam(def.GetParams(), "maxCpu", "max_cpu"); maxCpuStr != "" {
+	if maxCpuStr := getParam(params, "maxCpu", "max_cpu"); maxCpuStr != "" {
 		q, err := resource.ParseQuantity(maxCpuStr)
 		if err != nil {
 			return nil, fmt.Errorf("invalid maxCpu quantity: %w", err)
@@ -405,7 +512,7 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 		cfg.maxCpu = q.MilliValue()
 	}
 
-	if minMemStr := getParam(def.GetParams(), "minMemory", "min_memory"); minMemStr != "" {
+	if minMemStr := getParam(params, "minMemory", "min_memory"); minMemStr != "" {
 		q, err := resource.ParseQuantity(minMemStr)
 		if err != nil {
 			return nil, fmt.Errorf("invalid minMemory quantity: %w", err)
@@ -413,7 +520,7 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 		cfg.minMemory = q.Value()
 	}
 
-	if maxMemStr := getParam(def.GetParams(), "maxMemory", "max_memory"); maxMemStr != "" {
+	if maxMemStr := getParam(params, "maxMemory", "max_memory"); maxMemStr != "" {
 		q, err := resource.ParseQuantity(maxMemStr)
 		if err != nil {
 			return nil, fmt.Errorf("invalid maxMemory quantity: %w", err)
