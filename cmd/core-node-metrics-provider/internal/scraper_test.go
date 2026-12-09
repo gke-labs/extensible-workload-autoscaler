@@ -213,3 +213,66 @@ func TestReconcileSkipsInvalidSelector(t *testing.T) {
 		}
 	})
 }
+
+func TestScrapeChanged(t *testing.T) {
+	base := labelledPod("default", "pod-1", map[string]string{"app": "a"}, corev1.PodRunning)
+	tests := []struct {
+		name   string
+		update func(*corev1.Pod)
+		want   bool
+	}{
+		{name: "resync", update: func(*corev1.Pod) {}, want: false},
+		{name: "unrelated_change", update: func(p *corev1.Pod) { p.ResourceVersion = "2" }, want: false},
+		{name: "labels", update: func(p *corev1.Pod) { p.Labels = map[string]string{"app": "b"} }, want: true},
+		{name: "phase", update: func(p *corev1.Pod) { p.Status.Phase = corev1.PodSucceeded }, want: true},
+		{name: "pod_ip", update: func(p *corev1.Pod) { p.Status.PodIP = "2.2.2.2" }, want: true},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			updated := base.DeepCopy()
+			tc.update(updated)
+			if got := scrapeChanged(base, updated); got != tc.want {
+				t.Errorf("scrapeChanged() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestRequestReconcile checks that the reconcile requests don't block, and
+// that the requests made before a reconcile are merged into one.
+func TestRequestReconcile(t *testing.T) {
+	p := &CoreNodeMetricsProvider{reconcileRequests: make(chan struct{}, 1)}
+
+	p.RequestReconcile()
+	p.RequestReconcile() // Must not block.
+
+	if got := len(p.reconcileRequests); got != 1 {
+		t.Errorf("%d pending reconcile requests, want 1", got)
+	}
+}
+
+func TestPodEventHandler(t *testing.T) {
+	pod := labelledPod("default", "pod-1", map[string]string{"app": "a"}, corev1.PodRunning)
+	relabelled := pod.DeepCopy()
+	relabelled.Labels = map[string]string{"app": "b"}
+
+	tests := []struct {
+		name  string
+		event func(cache.ResourceEventHandler)
+		want  int // Pending reconcile requests.
+	}{
+		{name: "add", event: func(h cache.ResourceEventHandler) { h.OnAdd(pod, false) }, want: 1},
+		{name: "delete", event: func(h cache.ResourceEventHandler) { h.OnDelete(pod) }, want: 1},
+		{name: "relevant_update", event: func(h cache.ResourceEventHandler) { h.OnUpdate(pod, relabelled) }, want: 1},
+		{name: "resync", event: func(h cache.ResourceEventHandler) { h.OnUpdate(pod, pod) }, want: 0},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			p := &CoreNodeMetricsProvider{reconcileRequests: make(chan struct{}, 1)}
+			tc.event(p.PodEventHandler())
+			if got := len(p.reconcileRequests); got != tc.want {
+				t.Errorf("%d pending reconcile requests, want %d", got, tc.want)
+			}
+		})
+	}
+}

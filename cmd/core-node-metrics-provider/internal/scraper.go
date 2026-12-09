@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	corelisters "k8s.io/client-go/listers/core/v1"
+	"k8s.io/client-go/tools/cache"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -78,6 +79,10 @@ type CoreNodeMetricsProvider struct {
 
 	// sender sends the requests of the scrapers to the Server.
 	sender *sender
+
+	// reconcileRequests holds a pending request for a reconcile ahead of the
+	// next periodic one. See RequestReconcile.
+	reconcileRequests chan struct{}
 }
 
 func NewCoreNodeMetricsProvider(podLister corelisters.PodLister, providerLister listers.MetricProviderClassLister, serverAddress, nodeName, hostIP, clusterName string) (*CoreNodeMetricsProvider, error) {
@@ -105,15 +110,16 @@ func NewCoreNodeMetricsProvider(podLister corelisters.PodLister, providerLister 
 				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 			},
 		},
-		kubelet: newKubeletExporter(nodeName),
+		kubelet:           newKubeletExporter(nodeName),
+		reconcileRequests: make(chan struct{}, 1),
 	}
 	a.sender = newSender(sendQueueSize, sendFlushTimeout, a.sendBatch)
 	return a, nil
 }
 
 // Run runs one goroutine per scrape target, and reconciles the scrape targets
-// with the policies and their pods every reconcileInterval, until the context
-// is cancelled.
+// with the policies and their pods every reconcileInterval, and whenever a
+// reconcile is requested, until the context is cancelled.
 func (a *CoreNodeMetricsProvider) Run(ctx context.Context) {
 	defer a.grpcConn.Close()
 
@@ -143,7 +149,54 @@ func (a *CoreNodeMetricsProvider) Run(ctx context.Context) {
 		case <-ctx.Done():
 			return
 		case <-ticker.C:
+		case <-a.reconcileRequests:
 		}
+	}
+}
+
+// RequestReconcile requests a reconcile of the scrape targets ahead of the
+// next periodic one. It doesn't block: the requests made before the reconcile
+// starts are merged into one.
+func (a *CoreNodeMetricsProvider) RequestReconcile() {
+	select {
+	case a.reconcileRequests <- struct{}{}:
+	default:
+	}
+}
+
+// PodEventHandler returns the event handler of the pod informer: it requests a
+// reconcile when a pod is added or deleted, or when it changes in a way that
+// affects its scrape targets.
+func (a *CoreNodeMetricsProvider) PodEventHandler() cache.ResourceEventHandler {
+	return cache.ResourceEventHandlerFuncs{
+		AddFunc: func(any) { a.RequestReconcile() },
+		UpdateFunc: func(oldObj, newObj any) {
+			oldPod, ok1 := oldObj.(*corev1.Pod)
+			newPod, ok2 := newObj.(*corev1.Pod)
+			if !ok1 || !ok2 || scrapeChanged(oldPod, newPod) {
+				a.RequestReconcile()
+			}
+		},
+		DeleteFunc: func(any) { a.RequestReconcile() },
+	}
+}
+
+// scrapeChanged reports whether a pod changed in a way that affects its scrape
+// targets: its labels (which policies select it), its phase (whether it's
+// scraped), or its IP (its Prometheus endpoint).
+func scrapeChanged(oldPod, newPod *corev1.Pod) bool {
+	return !maps.Equal(oldPod.Labels, newPod.Labels) ||
+		oldPod.Status.Phase != newPod.Status.Phase ||
+		oldPod.Status.PodIP != newPod.Status.PodIP
+}
+
+// ClassEventHandler returns the event handler of the MetricProviderClass
+// informer: it requests a reconcile on every change of a class.
+func (a *CoreNodeMetricsProvider) ClassEventHandler() cache.ResourceEventHandler {
+	return cache.ResourceEventHandlerFuncs{
+		AddFunc:    func(any) { a.RequestReconcile() },
+		UpdateFunc: func(any, any) { a.RequestReconcile() },
+		DeleteFunc: func(any) { a.RequestReconcile() },
 	}
 }
 

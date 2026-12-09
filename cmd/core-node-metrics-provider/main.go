@@ -90,6 +90,16 @@ func main() {
 		os.Exit(1)
 	}
 
+	// Reconcile as soon as a pod or a MetricProviderClass changes.
+	if _, err := kubeFactory.Core().V1().Pods().Informer().AddEventHandler(p.PodEventHandler()); err != nil {
+		slog.Error("Error watching pods", "error", err)
+		os.Exit(1)
+	}
+	if _, err := factory.XAS().V1().MetricProviderClasses().Informer().AddEventHandler(p.ClassEventHandler()); err != nil {
+		slog.Error("Error watching MetricProviderClasses", "error", err)
+		os.Exit(1)
+	}
+
 	factory.Start(ctx.Done())
 	kubeFactory.Start(ctx.Done())
 	for informer, synced := range factory.WaitForCacheSync(ctx.Done()) {
