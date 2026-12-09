@@ -23,7 +23,12 @@ components:
   [`pod_container_resources`][pcr] and [`workload_resources`][wr], but
   [`UpdateRecommenderState`][urs], [`RecommenderStatus`][rs], and
   [arbitration][arb] only store and merge `workload_resources` and
-  `pod_container_resources`.
+  `pod_container_resources`. In addition, [`CreateSeriesAggregation`][csa] and
+  [`removeLabelsDimension`][rld] only support `DecayingDistribution` at `Global`
+  scope or per raw `(pod, container, hostname)` series (stripping custom
+  labels), `DecayingDistribution` cannot be combined with `Aggregation`,
+  [`gcSeries`][gc] deletes unseen series after `10m` (`seriesRetention`), and
+  [`PodState`][ps] lacks pod and node labels.
 * **`xas-core-recommenders`:** Has a workload-wide [`vpa`][] recommender (with
   [`MetricsOwner`][mo], decaying distributions, and [hysteresis][hyst]) and an
   early [`perpodvertical`][ppv] prototype that emits
@@ -53,6 +58,10 @@ components:
 [`controller.go`]: ../cmd/controller/internal/controller.go
 [act]: ../cmd/controller/internal/controller.go#L377
 [evict]: ../cmd/controller/internal/controller.go#L445
+[csa]: ../cmd/server/internal/store/aggregation/aggregation.go#L222
+[rld]: ../cmd/server/internal/store/aggregation/aggregation.go#L367
+[gc]: ../cmd/server/internal/store/metric_store.go#L244
+[ps]: ../api/server/v1alpha/server.proto#L332
 
 ## Requirements
 
@@ -62,18 +71,49 @@ components:
 * Recommendation actuations will attempt an in-place update first, and when
   `actuationPolicy.inPlaceFallback` is `EvictOnFailure`, will fall back to
   eviction-based actuation (default `Ignore` skips eviction).
+* Per-pod recommendations track usage over time using decaying histograms
+  (auto-provisioned by default and required for custom metrics, matching
+  `vpa` defaults such as a `24h` half-life and `p90` target).
+* Decaying histogram history persists across pod eviction, replacement, and
+  rescheduling (`DaemonSet`, `Deployment`, and `StatefulSet` workloads) by
+  keying histograms by the target slice label rather than ephemeral pod or
+  node series.
 
 ## Proposal
 
 ### Recommender
 
-* Provides potentially independent recommendations for every pod within the
-  workload.
-    * Even when using per-pod recommendations, a broader workload-based
-      recommendation (`workload_resources`) is also supplied, computed as the
-      maximum per container and resource across all per-pod recommendations.
-      (This allows pods that do not match any per-pod recommendation to start
-      safely sized.)
+* Implement [`MetricsOwner`][mo] (following [`vpa`][]) so `per-pod-vertical`
+  auto-provisions `DecayingDistribution` metrics (`provider: kubelet`,
+  `halfLife: 24h`, `bucketSize` `"0.05"` / `"10Mi"`, `rate: "0s"` for CPU,
+  `eligibility.startupSamples: true`, `p90` target) sliced by the target label
+  when the policy defines no metrics, and rejects non-`decayingDistribution`
+  custom metrics (honouring user-configured `eligibility` on custom metrics).
+  * Extend [`MetricsOwner`][mo] / [`syncRecommenderMetrics`][srm] to pass
+    `*pb.WorkloadRef` so `per-pod-vertical` can resolve the default slice
+    label (`kubernetes.io/hostname` for `DaemonSet`, `xas.dev/pod` otherwise) at
+    metric-registration time.
+* Align sizing defaults with [`vpa`][]: drop the redundant `target` parameter,
+  compute `max(floor, ceil(p90_usage * safety_margin))` with default
+  `cpu-safety-margin` and `mem-safety-margin` of `1.15`, and default minimum
+  floors of `10m` CPU / `10Mi` memory when `minCpu`/`minMemory` are unset
+  (while still honouring explicit `minCpu`/`maxCpu`/`minMemory`/`maxMemory`
+  bounds).
+* Consume slice-keyed percentiles from [`LabelledControlMetrics`][lcm] (keyed
+  by `(label.key, label.value, container)`) rather than reading
+  `pod_container_metrics`, and emit [`labelled_container_resources`][lcrs].
+  (With slice grouping done in `xas-server`, `xas-core-recommenders` no longer
+  needs `NodeLister`.)
+* Even when using per-pod recommendations, a broader workload-based
+  recommendation (`workload_resources`) is also supplied, computed as the
+  maximum per container and resource across all slice recommendations. (This
+  allows pods that do not match any per-pod recommendation to start safely
+  sized.)
+* For `resourceLevel: Pod`, container usages within each pod are summed *before*
+  feeding the slice decaying histogram, rather than summing per-container
+  scalar percentiles in the recommender. Percentile-only (`p90`) sizing is kept
+  initially; `vpa`-style `p50`/`p99` bounds and `10%` hysteresis can be added
+  per slice as a follow-up.
 * Every recommendation is given via [`labelled_container_resources`][lcrs]
   (instead of the currently used [`pod_container_resources`][pcr]) to allow for
   arbitrary labels to be used. [`xas.dev/pod`][pod-lbl] is a valid label, and
@@ -93,6 +133,38 @@ DaemonSet   | `kubernetes.io/hostname`
 StatefulSet | [`xas.dev/pod`][pod-lbl]
 
 
+### Metric Storage & Aggregation (`xas-server`)
+
+* **Slice-keyed `DecayingDistribution`:** Extend `MetricDefinition` /
+  `DecayingDistribution` (e.g. a slice label key and an optional pod-level sum
+  mode) so `xas-server` maintains one `DecayingHistogram` per
+  `(label.key, label.value, container)` (or `(label.key, label.value)` for
+  `LevelPod`) and emits its percentile via [`LabelledControlMetrics`][lcm]:
+  * `StatefulSet` (`xas.dev/pod`): keyed by `(xas.dev/pod, container)`
+    independent of `kubernetes.io/hostname`, so rescheduling `cache-0` onto a
+    new node retains its histogram.
+  * `DaemonSet` (`kubernetes.io/hostname`): keyed by
+    `(kubernetes.io/hostname, container)` independent of `xas.dev/pod`, so
+    replacing an evicted pod continues updating that node's histogram.
+  * `Deployment` with a node or pod label (e.g. `gpu-tier`): keyed by
+    `(labelKey, labelValue, container)` across all pods sharing that label and
+    across pod replacements.
+* **Per-series counter rate before slice sampling:** Keep
+  [`RateAggregation`][rate] per raw `(pod, container)` series so container CPU
+  counter resets are handled per container before feeding rate samples into the
+  shared slice `DecayingHistogram`.
+* **Slice histogram retention:** Keep `VPA`'s uniform `10m` `seriesRetention`
+  ([`gcSeries`][gc]) at the **slice** level: normal evictions and node
+  reschedules start replacement pods within seconds so the slice keeps its
+  `24h` decaying history, while dead raw pod series, deleted `Deployment`
+  `xas.dev/pod` entries, and removed nodes are pruned automatically after `10m`
+  without samples.
+* **Pod and node label sync:** Include pod and node labels in [`PodState`][ps]
+  (or a dedicated node-label sync) from `xas-controller` so `xas-server` can
+  resolve arbitrary slice labels beyond [`kubelet.go`][kub]'s
+  `kubernetes.io/hostname` label.
+
+
 ### Server Arbitration (`xas-server`)
 
 * Extend [`RecommenderStatus`][rs] in [`server.proto`][] with
@@ -106,6 +178,9 @@ StatefulSet | [`xas.dev/pod`][pod-lbl]
 
 ### Actuation
 
+* Sync pod and node labels from [`syncWorkload`][sw] / [`buildPodState`][bps]
+  to `xas-server` so slice-keyed decaying histograms can group by arbitrary pod
+  and node labels.
 * For each pod, evaluate resource sources in priority order:
   [`labelled_container_resources`][lcrs] > deprecated
   [`pod_container_resources`][pcr] > [`workload_resources`][wr]. If no
@@ -236,6 +311,17 @@ func targetNodeName(pod corev1.Pod) string {
 
 ## Alternatives Considered
 
+* **Reuse `scope: PodContainer` `DecayingDistribution` as-is:** Raw series are
+  keyed by `(pod, container, hostname)` and deleted after `10m`
+  (`seriesRetention`), which wipes decaying history when `DaemonSet` or
+  `Deployment` pods are evicted and recreated under new names or `10m` after
+  `StatefulSet` pods reschedule across nodes; summing per-container percentiles
+  in the recommender also overestimates pod-level peaks for `LevelPod`.
+* **Differentiated retention for idle slices (`>10m`):** Retaining durable
+  slices (`StatefulSet` / node labels) for `24h` while pruning `Deployment`
+  `xas.dev/pod` slices at `10m` would preserve history across prolonged
+  `>10m` outages, at the cost of workload-kind special cases in `gcSeries`.
+  Uniform `10m` slice retention matches `VPA` and covers normal evictions.
 * **Keep [`pod_container_resources`][pcr] (pod-name keying only):** Simpler
   protocol and matching, but breaks on `DaemonSet` and `Deployment` pods
   whenever a pod is recreated with a new name.
@@ -251,3 +337,8 @@ func targetNodeName(pod corev1.Pod) string {
 [pcr]: ../api/server/v1alpha/server.proto#L515
 [wr]: ../api/server/v1alpha/server.proto#L510
 [pod-lbl]: ../internal/label/label.go#L8
+[srm]: ../cmd/core-recommenders/internal/engine/owned_metrics.go#L43
+[rate]: ../cmd/server/internal/store/aggregation/aggregation.go#L461
+[kub]: ../cmd/core-node-metrics-provider/internal/kubelet.go#L159
+[sw]: ../cmd/controller/internal/controller.go#L647
+[bps]: ../cmd/controller/internal/controller.go#L678
