@@ -99,7 +99,7 @@ func findMetricDefinition(policy *pb.Policy, owner, name string) *pb.MetricDefin
 }
 
 func (ms *MetricStore) ingestSample(policy *pb.Policy, workload map[string]*pb.PodState, podName, containerName string, sample *pb.MetricSample, ingestTime time.Time) error {
-	owner := sample.GetRecommenderName()
+	owner := sample.GetOwner()
 	def := findMetricDefinition(policy, owner, sample.GetName())
 	if def == nil {
 		if owner != "" {

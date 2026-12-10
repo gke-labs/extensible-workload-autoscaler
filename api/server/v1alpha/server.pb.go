@@ -980,7 +980,7 @@ type Policy_builder struct {
 	// recommender name.
 	//
 	// Metric names only need to be unique within their owner. The
-	// `recommender_name` field in the metric definition must match.
+	// `owner` field in the metric definition must match.
 	RecommenderMetrics map[string]*MetricDefinitionList
 	// The tag that holds the hash of the subset of the policy fields that are modified externally.
 	// The etag shows the freshness of the policy and ensures no updates derived from old policy states are accepted.
@@ -1296,7 +1296,7 @@ func (b0 WorkloadRef_builder) Build() *WorkloadRef {
 type MetricDefinition struct {
 	state                           protoimpl.MessageState        `protogen:"opaque.v1"`
 	xxx_hidden_Name                 *string                       `protobuf:"bytes,1,opt,name=name"`
-	xxx_hidden_RecommenderName      *string                       `protobuf:"bytes,15,opt,name=recommender_name,json=recommenderName"`
+	xxx_hidden_Owner                *string                       `protobuf:"bytes,15,opt,name=owner"`
 	xxx_hidden_Provider             *string                       `protobuf:"bytes,2,opt,name=provider"`
 	xxx_hidden_Params               map[string]string             `protobuf:"bytes,3,rep,name=params" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	xxx_hidden_Filter               map[string]string             `protobuf:"bytes,5,rep,name=filter" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
@@ -1348,10 +1348,10 @@ func (x *MetricDefinition) GetName() string {
 	return ""
 }
 
-func (x *MetricDefinition) GetRecommenderName() string {
+func (x *MetricDefinition) GetOwner() string {
 	if x != nil {
-		if x.xxx_hidden_RecommenderName != nil {
-			return *x.xxx_hidden_RecommenderName
+		if x.xxx_hidden_Owner != nil {
+			return *x.xxx_hidden_Owner
 		}
 		return ""
 	}
@@ -1439,8 +1439,8 @@ func (x *MetricDefinition) SetName(v string) {
 	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 12)
 }
 
-func (x *MetricDefinition) SetRecommenderName(v string) {
-	x.xxx_hidden_RecommenderName = &v
+func (x *MetricDefinition) SetOwner(v string) {
+	x.xxx_hidden_Owner = &v
 	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 12)
 }
 
@@ -1493,7 +1493,7 @@ func (x *MetricDefinition) HasName() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
 }
 
-func (x *MetricDefinition) HasRecommenderName() bool {
+func (x *MetricDefinition) HasOwner() bool {
 	if x == nil {
 		return false
 	}
@@ -1561,9 +1561,9 @@ func (x *MetricDefinition) ClearName() {
 	x.xxx_hidden_Name = nil
 }
 
-func (x *MetricDefinition) ClearRecommenderName() {
+func (x *MetricDefinition) ClearOwner() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
-	x.xxx_hidden_RecommenderName = nil
+	x.xxx_hidden_Owner = nil
 }
 
 func (x *MetricDefinition) ClearProvider() {
@@ -1606,8 +1606,8 @@ type MetricDefinition_builder struct {
 	// The name of the metric (used as key in ControlMetrics).
 	Name *string
 	// The name of the recommender that owns this metric. Empty for policy-wide metrics.
-	// The metric name is only unique within its recommender.
-	RecommenderName *string
+	// The metric name is only unique within its owner.
+	Owner *string
 	// The provider class to use (e.g., "kubelet", "prometheus").
 	Provider *string
 	// Provider-specific parameters (e.g., "type": "cpu").
@@ -1636,9 +1636,9 @@ func (b0 MetricDefinition_builder) Build() *MetricDefinition {
 		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 12)
 		x.xxx_hidden_Name = b.Name
 	}
-	if b.RecommenderName != nil {
+	if b.Owner != nil {
 		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 12)
-		x.xxx_hidden_RecommenderName = b.RecommenderName
+		x.xxx_hidden_Owner = b.Owner
 	}
 	if b.Provider != nil {
 		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 12)
@@ -6156,17 +6156,17 @@ func (b0 MetricBatch_builder) Build() *MetricBatch {
 
 // MetricSample represents a single data point.
 type MetricSample struct {
-	state                      protoimpl.MessageState `protogen:"opaque.v1"`
-	xxx_hidden_Name            *string                `protobuf:"bytes,1,opt,name=name"`
-	xxx_hidden_RecommenderName *string                `protobuf:"bytes,9,opt,name=recommender_name,json=recommenderName"`
-	xxx_hidden_Labels          map[string]string      `protobuf:"bytes,2,rep,name=labels" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	xxx_hidden_ResourceName    *string                `protobuf:"bytes,8,opt,name=resource_name,json=resourceName"`
-	xxx_hidden_Timestamp       *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=timestamp"`
-	xxx_hidden_Data            isMetricSample_Data    `protobuf_oneof:"data"`
-	XXX_raceDetectHookData     protoimpl.RaceDetectHookData
-	XXX_presence               [1]uint32
-	unknownFields              protoimpl.UnknownFields
-	sizeCache                  protoimpl.SizeCache
+	state                   protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Name         *string                `protobuf:"bytes,1,opt,name=name"`
+	xxx_hidden_Owner        *string                `protobuf:"bytes,9,opt,name=owner"`
+	xxx_hidden_Labels       map[string]string      `protobuf:"bytes,2,rep,name=labels" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	xxx_hidden_ResourceName *string                `protobuf:"bytes,8,opt,name=resource_name,json=resourceName"`
+	xxx_hidden_Timestamp    *timestamppb.Timestamp `protobuf:"bytes,4,opt,name=timestamp"`
+	xxx_hidden_Data         isMetricSample_Data    `protobuf_oneof:"data"`
+	XXX_raceDetectHookData  protoimpl.RaceDetectHookData
+	XXX_presence            [1]uint32
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
 }
 
 func (x *MetricSample) Reset() {
@@ -6204,10 +6204,10 @@ func (x *MetricSample) GetName() string {
 	return ""
 }
 
-func (x *MetricSample) GetRecommenderName() string {
+func (x *MetricSample) GetOwner() string {
 	if x != nil {
-		if x.xxx_hidden_RecommenderName != nil {
-			return *x.xxx_hidden_RecommenderName
+		if x.xxx_hidden_Owner != nil {
+			return *x.xxx_hidden_Owner
 		}
 		return ""
 	}
@@ -6270,8 +6270,8 @@ func (x *MetricSample) SetName(v string) {
 	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 6)
 }
 
-func (x *MetricSample) SetRecommenderName(v string) {
-	x.xxx_hidden_RecommenderName = &v
+func (x *MetricSample) SetOwner(v string) {
+	x.xxx_hidden_Owner = &v
 	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 6)
 }
 
@@ -6311,7 +6311,7 @@ func (x *MetricSample) HasName() bool {
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
 }
 
-func (x *MetricSample) HasRecommenderName() bool {
+func (x *MetricSample) HasOwner() bool {
 	if x == nil {
 		return false
 	}
@@ -6368,9 +6368,9 @@ func (x *MetricSample) ClearName() {
 	x.xxx_hidden_Name = nil
 }
 
-func (x *MetricSample) ClearRecommenderName() {
+func (x *MetricSample) ClearOwner() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
-	x.xxx_hidden_RecommenderName = nil
+	x.xxx_hidden_Owner = nil
 }
 
 func (x *MetricSample) ClearResourceName() {
@@ -6430,8 +6430,8 @@ type MetricSample_builder struct {
 
 	// The name of the metric.
 	Name *string
-	// The metric owning recommender (if any).
-	RecommenderName *string
+	// The name of the recommender that owns this metric. Empty for policy-wide metrics.
+	Owner *string
 	// Labels associated with the sample.
 	// TODO: Use the MetricLabel message.
 	Labels map[string]string
@@ -6469,9 +6469,9 @@ func (b0 MetricSample_builder) Build() *MetricSample {
 		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 6)
 		x.xxx_hidden_Name = b.Name
 	}
-	if b.RecommenderName != nil {
+	if b.Owner != nil {
 		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 6)
-		x.xxx_hidden_RecommenderName = b.RecommenderName
+		x.xxx_hidden_Owner = b.Owner
 	}
 	x.xxx_hidden_Labels = b.Labels
 	if b.ResourceName != nil {
@@ -6886,10 +6886,10 @@ const file_server_proto_rawDesc = "" +
 	"\aversion\x18\x02 \x01(\tB\x04\xe2A\x01\x01R\aversion\x12\x18\n" +
 	"\x04kind\x18\x03 \x01(\tB\x04\xe2A\x01\x01R\x04kind\x12\x18\n" +
 	"\x04name\x18\x04 \x01(\tB\x04\xe2A\x01\x01R\x04name\x12\"\n" +
-	"\tnamespace\x18\x05 \x01(\tB\x04\xe2A\x01\x01R\tnamespace\"\x82\b\n" +
+	"\tnamespace\x18\x05 \x01(\tB\x04\xe2A\x01\x01R\tnamespace\"\xed\a\n" +
 	"\x10MetricDefinition\x12\x18\n" +
-	"\x04name\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\x04name\x12/\n" +
-	"\x10recommender_name\x18\x0f \x01(\tB\x04\xe2A\x01\x01R\x0frecommenderName\x12 \n" +
+	"\x04name\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\x04name\x12\x1a\n" +
+	"\x05owner\x18\x0f \x01(\tB\x04\xe2A\x01\x01R\x05owner\x12 \n" +
 	"\bprovider\x18\x02 \x01(\tB\x04\xe2A\x01\x01R\bprovider\x12N\n" +
 	"\x06params\x18\x03 \x03(\v20.xas.server.v1alpha.MetricDefinition.ParamsEntryB\x04\xe2A\x01\x01R\x06params\x12N\n" +
 	"\x06filter\x18\x05 \x03(\v20.xas.server.v1alpha.MetricDefinition.FilterEntryB\x04\xe2A\x01\x01R\x06filter\x125\n" +
@@ -7100,10 +7100,10 @@ const file_server_proto_rawDesc = "" +
 	"\vMetricBatch\x12\x1f\n" +
 	"\bpod_name\x18\x01 \x01(\tB\x04\xe2A\x01\x01R\apodName\x12+\n" +
 	"\x0econtainer_name\x18\x03 \x01(\tB\x04\xe2A\x01\x01R\rcontainerName\x12@\n" +
-	"\asamples\x18\x02 \x03(\v2 .xas.server.v1alpha.MetricSampleB\x04\xe2A\x01\x01R\asamples\"\xc6\x03\n" +
+	"\asamples\x18\x02 \x03(\v2 .xas.server.v1alpha.MetricSampleB\x04\xe2A\x01\x01R\asamples\"\xb1\x03\n" +
 	"\fMetricSample\x12\x18\n" +
-	"\x04name\x18\x01 \x01(\tB\x04\xe2A\x01\x01R\x04name\x12/\n" +
-	"\x10recommender_name\x18\t \x01(\tB\x04\xe2A\x01\x01R\x0frecommenderName\x12J\n" +
+	"\x04name\x18\x01 \x01(\tB\x04\xe2A\x01\x01R\x04name\x12\x1a\n" +
+	"\x05owner\x18\t \x01(\tB\x04\xe2A\x01\x01R\x05owner\x12J\n" +
 	"\x06labels\x18\x02 \x03(\v2,.xas.server.v1alpha.MetricSample.LabelsEntryB\x04\xe2A\x01\x01R\x06labels\x12)\n" +
 	"\rresource_name\x18\b \x01(\tB\x04\xe2A\x01\x01R\fresourceName\x12>\n" +
 	"\ttimestamp\x18\x04 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x01R\ttimestamp\x12\x16\n" +

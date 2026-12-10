@@ -93,11 +93,11 @@ func newTestEngine(t *testing.T, client pb.XASServerClient, classes map[string]s
 }
 
 func cpuMetric(owner string) *pb.MetricDefinition {
-	return pb.MetricDefinition_builder{Name: new("cpu"), RecommenderName: new(owner), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build()
+	return pb.MetricDefinition_builder{Name: new("cpu"), Owner: new(owner), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build()
 }
 
 func memoryMetric(owner string) *pb.MetricDefinition {
-	return pb.MetricDefinition_builder{Name: new("memory"), RecommenderName: new(owner), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build()
+	return pb.MetricDefinition_builder{Name: new("memory"), Owner: new(owner), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build()
 }
 
 func TestSyncRecommenderMetrics(t *testing.T) {
@@ -216,7 +216,7 @@ func TestSyncRecommenderMetrics(t *testing.T) {
 			name: "Stamps the owner on the returned metrics",
 			owned: map[string][]*pb.MetricDefinition{"vpa": {
 				pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
-				pb.MetricDefinition_builder{Name: new("memory"), RecommenderName: new("someone-else"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("memory"), Owner: new("someone-else"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
 			}},
 			policy: pb.Policy_builder{Id: id, Scaling: scaling}.Build(),
 			wantRequests: []*pb.UpdatePolicyRequest{pb.UpdatePolicyRequest_builder{

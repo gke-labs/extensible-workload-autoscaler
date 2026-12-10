@@ -154,7 +154,7 @@ func (e *kubeletExporter) processKubeletMetric(pod corev1.Pod, m *pb.MetricDefin
 			continue
 		}
 		sample.SetName(m.GetName())
-		sample.SetRecommenderName(m.GetRecommenderName())
+		sample.SetOwner(m.GetOwner())
 		sample.SetResourceName(metricType)
 		if e.nodeName != "" {
 			sample.SetLabels(map[string]string{label.Hostname: e.nodeName})

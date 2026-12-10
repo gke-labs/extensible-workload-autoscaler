@@ -160,7 +160,7 @@ message Policy {
   // recommender name.
   //
   // Metric names only need to be unique within their owner. The
-  // `recommender_name` field in the metric definition must match.
+  // `owner` field in the metric definition must match.
   map<string, MetricDefinitionList> recommender_metrics = 10 [(google.api.field_behavior) = OPTIONAL];
 
   // The tag that holds the hash of the subset of the policy fields that are modified externally.
@@ -193,8 +193,8 @@ message MetricDefinition {
   // The name of the metric (used as key in ControlMetrics).
   string name = 1 [(google.api.field_behavior) = REQUIRED];
   // The name of the recommender that owns this metric. Empty for policy-wide metrics.
-  // The metric name is only unique within its recommender.
-  string recommender_name = 15 [(google.api.field_behavior) = OPTIONAL];
+  // The metric name is only unique within its owner.
+  string owner = 15 [(google.api.field_behavior) = OPTIONAL];
   // The provider class to use (e.g., "kubelet", "prometheus").
   string provider = 2 [(google.api.field_behavior) = OPTIONAL];
   // Provider-specific parameters (e.g., "type": "cpu").
@@ -657,8 +657,8 @@ message MetricBatch {
 message MetricSample {
   // The name of the metric.
   string name = 1 [(google.api.field_behavior) = OPTIONAL];
-  // The metric owning recommender (if any).
-  string recommender_name = 9 [(google.api.field_behavior) = OPTIONAL];
+  // The name of the recommender that owns this metric. Empty for policy-wide metrics.
+  string owner = 9 [(google.api.field_behavior) = OPTIONAL];
   // Labels associated with the sample.
   // TODO: Use the MetricLabel message.
   map<string, string> labels = 2 [(google.api.field_behavior) = OPTIONAL];

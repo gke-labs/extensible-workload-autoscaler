@@ -115,10 +115,10 @@ func (p *CoreClusterMetricsProvider) processCustomMetric(
 				PodName: new(podName),
 				Samples: []*pb.MetricSample{
 					pb.MetricSample_builder{
-						Name:            new(m.GetName()),
-						RecommenderName: new(m.GetRecommenderName()),
-						Gauge:           new(val),
-						Timestamp:       timestamppb.New(time.Unix(ts, 0)),
+						Name:      new(m.GetName()),
+						Owner:     new(m.GetOwner()),
+						Gauge:     new(val),
+						Timestamp: timestamppb.New(time.Unix(ts, 0)),
 					}.Build(),
 				},
 			}.Build())
@@ -151,6 +151,7 @@ func (p *CoreClusterMetricsProvider) processCustomMetric(
 			Samples: []*pb.MetricSample{
 				pb.MetricSample_builder{
 					Name:      new(m.GetName()),
+					Owner:     new(m.GetOwner()),
 					Gauge:     new(val),
 					Timestamp: timestamppb.New(time.Unix(ts, 0)),
 				}.Build(),
