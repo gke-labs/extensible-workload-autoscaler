@@ -291,6 +291,49 @@ func TestPushPolicySyncsAggregation(t *testing.T) {
 	}
 }
 
+func TestPushPolicySyncsLabelFiltering(t *testing.T) {
+	sp := &xasv1.ScalingPolicy{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "prod", Name: "web"},
+		Spec: xasv1.ScalingPolicySpec{
+			ScaleTargetRef: xasv1.CrossVersionObjectReference{Kind: "Deployment", Name: "web", APIVersion: "apps/v1"},
+			Horizontal:     &xasv1.HorizontalScaling{MaxReplicas: 10},
+			Metrics: []xasv1.MetricDefinition{
+				{
+					Name:     "api_latency",
+					Provider: "prometheus",
+					Label: &xasv1.LabelFiltering{
+						Filter: map[string]string{"path": "/api"},
+					},
+					Distribution: &xasv1.Distribution{Percentile: "p99"},
+				},
+			},
+		},
+	}
+
+	client := &fakePolicyClient{}
+	c := newPushPolicyController(t, client)
+	if err := c.pushPolicy(sp, "app=web"); err != nil {
+		t.Fatalf("pushPolicy() error = %v", err)
+	}
+	if len(client.requests) != 1 {
+		t.Fatalf("got %d UpdatePolicy requests, want 1", len(client.requests))
+	}
+
+	wantMetrics := []*pb.MetricDefinition{
+		pb.MetricDefinition_builder{
+			Name:     new("api_latency"),
+			Provider: new("prometheus"),
+			Label: pb.LabelFiltering_builder{
+				Filter: map[string]string{"path": "/api"},
+			}.Build(),
+			Distribution: pb.Distribution_builder{Percentile: new("p99")}.Build(),
+		}.Build(),
+	}
+	if diff := cmp.Diff(wantMetrics, client.requests[0].GetPolicy().GetMetrics(), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
+		t.Errorf("synced Metrics mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestPushPolicyHorizontalScaling(t *testing.T) {
 	zero := int32(0)
 	three := int32(3)

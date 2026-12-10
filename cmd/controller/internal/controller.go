@@ -545,9 +545,13 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 			Name:     new(m.Name),
 			Provider: new(m.Provider),
 			Params:   m.Params,
-			Filter:   m.Filter,
 			Scope:    new(m.Scope),
 		}.Build()
+		if m.Label != nil {
+			pm.SetLabel(pb.LabelFiltering_builder{
+				Filter: m.Label.Filter,
+			}.Build())
+		}
 		if m.Eligibility != nil {
 			e := pb.MetricDefinition_Eligibility_builder{
 				StartupSamples: new(m.Eligibility.StartupSamples),

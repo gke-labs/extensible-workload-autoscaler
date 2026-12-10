@@ -126,7 +126,7 @@ func (ms *MetricStore) ingestSample(policy *pb.Policy, workload map[string]*pb.P
 	}
 
 	// Filter early
-	if !model.MatchFilter(labels, def.GetFilter()) {
+	if !model.MatchFilter(labels, def.GetLabel().GetFilter()) {
 		return nil
 	}
 

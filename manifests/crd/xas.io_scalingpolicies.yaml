@@ -176,12 +176,6 @@ spec:
                             shutdown, which are ignored by default.
                           type: boolean
                       type: object
-                    filter:
-                      additionalProperties:
-                        type: string
-                      description: Filter allows selecting specific samples based
-                        on labels.
-                      type: object
                     gauge:
                       description: Gauge consumes raw scalar values and provides immediate
                         spatial aggregation.
@@ -191,6 +185,18 @@ spec:
                             Aggregation defines how to combine values from multiple pods.
                             Supported: "Avg", "Sum", "Max", "Min". Default: "Avg".
                           type: string
+                      type: object
+                    label:
+                      description: |-
+                        Label defines the filtering of samples based on label values, and the
+                        removal of labels from timeseries.
+                      properties:
+                        filter:
+                          additionalProperties:
+                            type: string
+                          description: Filter allows selecting specific samples based
+                            on labels.
+                          type: object
                       type: object
                     name:
                       description: Name is the unique identifier for this control

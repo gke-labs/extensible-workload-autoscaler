@@ -567,8 +567,9 @@ func TestHistogramWithFilterGRPC(t *testing.T) {
 			Id:       pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(),
 			Workload: pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("filter-app"), Namespace: new(ns)}.Build(),
 			Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{
-				Name: new("api_latency"), Provider: new("kubelet"),
-				Filter:       map[string]string{"path": "/api"},
+				Name:         new("api_latency"),
+				Provider:     new("kubelet"),
+				Label:        pb.LabelFiltering_builder{Filter: map[string]string{"path": "/api"}}.Build(),
 				Distribution: pb.Distribution_builder{Percentile: new("p99")}.Build(),
 			}.Build()},
 			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("target"), Type: new("Linear"), Params: map[string]string{"metric": "api_latency", "target": "0.2"}}.Build()},

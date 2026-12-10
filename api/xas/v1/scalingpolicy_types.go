@@ -111,8 +111,9 @@ type MetricDefinition struct {
 	// Params overrides the configuration from the MetricProviderClass.
 	Params map[string]string `json:"params,omitempty"`
 
-	// Filter allows selecting specific samples based on labels.
-	Filter map[string]string `json:"filter,omitempty"`
+	// Label defines the filtering of samples based on label values, and the
+	// removal of labels from timeseries.
+	Label *LabelFiltering `json:"label,omitempty"`
 
 	// Gauge consumes raw scalar values and provides immediate spatial aggregation.
 	Gauge *Gauge `json:"gauge,omitempty"`
@@ -139,6 +140,13 @@ type MetricDefinition struct {
 
 	// Eligibility defines which pod samples the metric considers.
 	Eligibility *Eligibility `json:"eligibility,omitempty"`
+}
+
+// LabelFiltering defines the filtering of samples based on label values,
+// and the removal of labels from timeseries.
+type LabelFiltering struct {
+	// Filter allows selecting specific samples based on labels.
+	Filter map[string]string `json:"filter,omitempty"`
 }
 
 // Eligibility defines which pod samples a metric considers.
