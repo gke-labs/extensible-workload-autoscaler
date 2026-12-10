@@ -121,7 +121,7 @@ func (prometheusExporter) Export(families map[string]*dto.MetricFamily, pod core
 	samples := familySamples(families, []string{getParam("metric")})
 	for i := range samples {
 		samples[i].SetName(m.GetName())
-		samples[i].SetRecommenderName(m.GetRecommenderName())
+		samples[i].SetOwner(m.GetOwner())
 	}
 
 	if len(samples) > 0 {

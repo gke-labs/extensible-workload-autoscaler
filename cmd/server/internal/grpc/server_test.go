@@ -1640,7 +1640,7 @@ func TestRecommenderOwnedMetricsGRPC(t *testing.T) {
 			},
 			RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 				"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-					pb.MetricDefinition_builder{Name: new("cpu"), RecommenderName: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
+					pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
 				}}.Build(),
 			},
 		}.Build(),
@@ -1669,13 +1669,13 @@ func TestRecommenderOwnedMetricsGRPC(t *testing.T) {
 				PodName: new("p1"),
 				Samples: []*pb.MetricSample{
 					pb.MetricSample_builder{Name: new("cpu"), Gauge: new(float64(2)), Timestamp: timestamppb.New(time.Unix(start.Unix(), 0))}.Build(),
-					pb.MetricSample_builder{Name: new("cpu"), RecommenderName: new("vpa"), Gauge: new(float64(20)), Timestamp: timestamppb.New(time.Unix(start.Unix(), 0))}.Build(),
+					pb.MetricSample_builder{Name: new("cpu"), Owner: new("vpa"), Gauge: new(float64(20)), Timestamp: timestamppb.New(time.Unix(start.Unix(), 0))}.Build(),
 				},
 			}.Build(), pb.MetricBatch_builder{
 				PodName: new("p2"),
 				Samples: []*pb.MetricSample{
 					pb.MetricSample_builder{Name: new("cpu"), Gauge: new(float64(4)), Timestamp: timestamppb.New(time.Unix(start.Unix(), 0))}.Build(),
-					pb.MetricSample_builder{Name: new("cpu"), RecommenderName: new("vpa"), Gauge: new(float64(40)), Timestamp: timestamppb.New(time.Unix(start.Unix(), 0))}.Build(),
+					pb.MetricSample_builder{Name: new("cpu"), Owner: new("vpa"), Gauge: new(float64(40)), Timestamp: timestamppb.New(time.Unix(start.Unix(), 0))}.Build(),
 				},
 			}.Build()},
 		}.Build()},
@@ -1732,7 +1732,7 @@ func TestRecommenderMetricsValidationGRPC(t *testing.T) {
 				Id: id,
 				RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 					"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-						pb.MetricDefinition_builder{Name: new("cpu"), RecommenderName: new("hpa"), Gauge: &pb.Gauge{}}.Build(),
+						pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("hpa"), Gauge: &pb.Gauge{}}.Build(),
 					}}.Build(),
 				},
 			}.Build(),
@@ -1756,7 +1756,7 @@ func TestRecommenderMetricsValidationGRPC(t *testing.T) {
 				Id: id,
 				RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 					"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-						pb.MetricDefinition_builder{Name: new("cpu"), RecommenderName: new("vpa")}.Build(),
+						pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa")}.Build(),
 					}}.Build(),
 				},
 			}.Build(),
@@ -1767,7 +1767,7 @@ func TestRecommenderMetricsValidationGRPC(t *testing.T) {
 			policy: pb.Policy_builder{
 				Id: id,
 				Metrics: []*pb.MetricDefinition{
-					pb.MetricDefinition_builder{Name: new("cpu"), RecommenderName: new("vpa"), Gauge: &pb.Gauge{}}.Build(),
+					pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa"), Gauge: &pb.Gauge{}}.Build(),
 				},
 			}.Build(),
 			wantCode: codes.InvalidArgument,
@@ -1778,7 +1778,7 @@ func TestRecommenderMetricsValidationGRPC(t *testing.T) {
 				Id: id,
 				RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 					"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-						pb.MetricDefinition_builder{Name: new("cpu"), RecommenderName: new("vpa"), Gauge: &pb.Gauge{}}.Build(),
+						pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa"), Gauge: &pb.Gauge{}}.Build(),
 					}}.Build(),
 				},
 			}.Build(),
@@ -1872,7 +1872,7 @@ func TestWatchControlMetricsGRPC(t *testing.T) {
 			},
 			RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 				"lin": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-					pb.MetricDefinition_builder{Name: new("owned"), RecommenderName: new("lin"), Provider: new("prometheus"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
+					pb.MetricDefinition_builder{Name: new("owned"), Owner: new("lin"), Provider: new("prometheus"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
 				}}.Build(),
 			},
 			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("lin"), Mode: new("Active"), Type: new("Linear"), Params: map[string]string{"metric": "qps", "target": "10"}}.Build()},
@@ -1891,7 +1891,7 @@ func TestWatchControlMetricsGRPC(t *testing.T) {
 				Namespace: new(ns), Name: new(policyName),
 				Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{
 					pb.MetricSample_builder{Name: new("qps"), Gauge: new(qps), Timestamp: ts}.Build(),
-					pb.MetricSample_builder{Name: new("owned"), RecommenderName: new("lin"), Gauge: new(owned), Timestamp: ts}.Build(),
+					pb.MetricSample_builder{Name: new("owned"), Owner: new("lin"), Gauge: new(owned), Timestamp: ts}.Build(),
 				}}.Build()},
 			}.Build()},
 		}.Build()); err != nil {

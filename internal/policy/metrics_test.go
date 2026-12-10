@@ -30,28 +30,28 @@ func TestMetrics(t *testing.T) {
 				Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("rps")}.Build()},
 				RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 					"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-						pb.MetricDefinition_builder{Name: new("cpu"), RecommenderName: new("vpa")}.Build(),
-						pb.MetricDefinition_builder{Name: new("memory"), RecommenderName: new("vpa")}.Build(),
+						pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa")}.Build(),
+						pb.MetricDefinition_builder{Name: new("memory"), Owner: new("vpa")}.Build(),
 					}}.Build(),
 					"hpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-						pb.MetricDefinition_builder{Name: new("cpu"), RecommenderName: new("hpa")}.Build(),
+						pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("hpa")}.Build(),
 					}}.Build(),
 				},
 			}.Build(),
 			want: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{Name: new("rps")}.Build(),
-				pb.MetricDefinition_builder{Name: new("cpu"), RecommenderName: new("hpa")}.Build(),
-				pb.MetricDefinition_builder{Name: new("cpu"), RecommenderName: new("vpa")}.Build(),
-				pb.MetricDefinition_builder{Name: new("memory"), RecommenderName: new("vpa")}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("hpa")}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa")}.Build(),
+				pb.MetricDefinition_builder{Name: new("memory"), Owner: new("vpa")}.Build(),
 			},
 		},
 	}
 
 	// Metrics are collected independently of each other, so their order does
-	// not matter. Identity is the <name, recommender> pair.
+	// not matter. Identity is the <name, owner> pair.
 	sortMetrics := cmpopts.SortSlices(func(a, b *pb.MetricDefinition) bool {
-		if a.GetRecommenderName() != b.GetRecommenderName() {
-			return a.GetRecommenderName() < b.GetRecommenderName()
+		if a.GetOwner() != b.GetOwner() {
+			return a.GetOwner() < b.GetOwner()
 		}
 		return a.GetName() < b.GetName()
 	})

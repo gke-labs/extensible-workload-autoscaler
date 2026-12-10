@@ -38,8 +38,8 @@ func validateCreateUpdateRequest(policy *pb.Policy) error {
 	}
 
 	for _, m := range policy.GetMetrics() {
-		if m.GetRecommenderName() != "" {
-			return status.Errorf(codes.InvalidArgument, "metric %s: recommender_name must be empty for policy-wide metrics", m.GetName())
+		if m.GetOwner() != "" {
+			return status.Errorf(codes.InvalidArgument, "metric %s: owner must be empty for policy-wide metrics", m.GetName())
 		}
 		if err := validateMetricDefinition(m); err != nil {
 			return err
@@ -50,8 +50,8 @@ func validateCreateUpdateRequest(policy *pb.Policy) error {
 			return status.Errorf(codes.InvalidArgument, "recommender_metrics: recommender name is required")
 		}
 		for _, m := range list.GetDefinitions() {
-			if m.GetRecommenderName() != owner {
-				return status.Errorf(codes.InvalidArgument, "metric %s: recommender_name %q must match its owner %q", m.GetName(), m.GetRecommenderName(), owner)
+			if m.GetOwner() != owner {
+				return status.Errorf(codes.InvalidArgument, "metric %s: owner %q must match %q", m.GetName(), m.GetOwner(), owner)
 			}
 			if err := validateMetricDefinition(m); err != nil {
 				return err

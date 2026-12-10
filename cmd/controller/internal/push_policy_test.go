@@ -96,7 +96,7 @@ func TestPushPolicy(t *testing.T) {
 		}.Build()
 	}
 	engineMetrics := map[string]*pb.MetricDefinitionList{
-		"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu"), RecommenderName: new("vpa")}.Build()}}.Build(),
+		"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa")}.Build()}}.Build(),
 	}
 
 	tests := []struct {
@@ -200,7 +200,7 @@ func (c *storeClient) UpdatePolicy(_ context.Context, req *pb.UpdatePolicyReques
 func TestPushPolicyRemovedRecommenderOwnedMetrics(t *testing.T) {
 	id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("prod"), Name: new("web")}.Build()
 	owned := func(owner string) *pb.MetricDefinitionList {
-		return pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu-target"), RecommenderName: new(owner)}.Build()}}.Build()
+		return pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu-target"), Owner: new(owner)}.Build()}}.Build()
 	}
 	// The Server has the policy with a vpa recommender and the metrics it owns.
 	s := &storeClient{policy: pb.Policy_builder{

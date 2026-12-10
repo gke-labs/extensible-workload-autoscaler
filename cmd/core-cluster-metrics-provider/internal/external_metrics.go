@@ -63,11 +63,11 @@ func (p *CoreClusterMetricsProvider) processExternalMetric(namespace string, m *
 		}
 
 		samples = append(samples, pb.MetricSample_builder{
-			Name:            new(m.GetName()),
-			RecommenderName: new(m.GetRecommenderName()),
-			Labels:          item.MetricLabels,
-			Gauge:           new(val),
-			Timestamp:       timestamppb.New(time.Unix(ts, 0)),
+			Name:      new(m.GetName()),
+			Owner:     new(m.GetOwner()),
+			Labels:    item.MetricLabels,
+			Gauge:     new(val),
+			Timestamp: timestamppb.New(time.Unix(ts, 0)),
 		}.Build())
 	}
 

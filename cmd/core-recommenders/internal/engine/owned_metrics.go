@@ -62,7 +62,7 @@ func (e *Engine) syncRecommenderMetrics(pol *pb.Policy) (*pb.Policy, error) {
 		stamped := make([]*pb.MetricDefinition, 0, len(ownedMetrics))
 		for _, m := range ownedMetrics {
 			m = proto.Clone(m).(*pb.MetricDefinition)
-			m.SetRecommenderName(recDef.GetName())
+			m.SetOwner(recDef.GetName())
 			stamped = append(stamped, m)
 		}
 		owned[recDef.GetName()] = pb.MetricDefinitionList_builder{Definitions: stamped}.Build()

@@ -36,28 +36,28 @@ func (id policyID) MarshalText() ([]byte, error) {
 }
 
 // metricID identifies the metric whose state is tracked. A metric is
-// identified by the <name, recommenderName> pair: its name is only unique
-// within its owner. Policy-wide metrics have no owner.
+// identified by the <name, owner> pair: its name is only unique within its
+// owner. Policy-wide metrics have no owner.
 type metricID struct {
 	// name is the name of the metric.
 	name string
-	// recommenderName is the name of the recommender owning the metric, or
-	// empty for policy-wide metrics.
-	recommenderName string
+	// owner is the name of the recommender owning the metric, or empty for
+	// policy-wide metrics.
+	owner string
 }
 
 // newMetricID returns the ID of the metric defined by def.
 func newMetricID(def *pb.MetricDefinition) metricID {
-	return metricID{name: def.GetName(), recommenderName: def.GetRecommenderName()}
+	return metricID{name: def.GetName(), owner: def.GetOwner()}
 }
 
-// String returns "<recommenderName>/<name>" for owned metrics and the bare
+// String returns "<owner>/<name>" for owned metrics and the bare
 // name for policy-wide metrics.
 func (id metricID) String() string {
-	if id.recommenderName == "" {
+	if id.owner == "" {
 		return id.name
 	}
-	return id.recommenderName + "/" + id.name
+	return id.owner + "/" + id.name
 }
 
 // MarshalText implements encoding.TextMarshaler so that maps keyed by metricID

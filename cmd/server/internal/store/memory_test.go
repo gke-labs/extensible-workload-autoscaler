@@ -1131,10 +1131,10 @@ func ingestOwned(s *MemoryStore, ts int64, ns, pol, pod, owner, metric string, v
 			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{
 				PodName: new(pod),
 				Samples: []*pb.MetricSample{pb.MetricSample_builder{
-					Name:            new(metric),
-					RecommenderName: new(owner),
-					Gauge:           new(val),
-					Timestamp:       timestamppb.New(time.Unix(ts, 0)),
+					Name:      new(metric),
+					Owner:     new(owner),
+					Gauge:     new(val),
+					Timestamp: timestamppb.New(time.Unix(ts, 0)),
 				}.Build()},
 			}.Build()},
 		}.Build()},
@@ -1143,7 +1143,7 @@ func ingestOwned(s *MemoryStore, ts int64, ns, pol, pod, owner, metric string, v
 
 // TestRecommenderOwnedMetrics checks that metrics owned by a recommender are
 // aggregated like policy-wide ones, but reported apart, keyed by their owner.
-// A metric is identified by the <name, recommender> pair, so the same name can
+// A metric is identified by the <name, owner> pair, so the same name can
 // be used by several owners without them colliding.
 func TestRecommenderOwnedMetrics(t *testing.T) {
 	s := NewMemoryStore()
@@ -1159,11 +1159,11 @@ func TestRecommenderOwnedMetrics(t *testing.T) {
 		Scaling: []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("vpa")}.Build(), pb.RecommenderDefinition_builder{Name: new("hpa")}.Build(), pb.RecommenderDefinition_builder{Name: new("other")}.Build()},
 		RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 			"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu"), RecommenderName: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
-				pb.MetricDefinition_builder{Name: new("memory"), RecommenderName: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("memory"), Owner: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
 			}}.Build(),
 			"hpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu"), RecommenderName: new("hpa"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("hpa"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
 			}}.Build(),
 		},
 	}.Build()
@@ -1228,7 +1228,7 @@ func TestRecommenderOwnedMetricsCleanup(t *testing.T) {
 		Scaling: []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("vpa")}.Build()},
 		RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 			"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu"), RecommenderName: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
 			}}.Build(),
 		},
 	}.Build()
@@ -1240,7 +1240,7 @@ func TestRecommenderOwnedMetricsCleanup(t *testing.T) {
 	ingestOwned(s, now, ns, name, "p1", "vpa", "cpu", 10)
 
 	dump := s.Dump().(map[policyID]*PolicyState)
-	if _, ok := dump[policyID{cluster: "default", ns: "default", name: "pol"}].Metrics.Series[metricID{name: "cpu", recommenderName: "vpa"}]; !ok {
+	if _, ok := dump[policyID{cluster: "default", ns: "default", name: "pol"}].Metrics.Series[metricID{name: "cpu", owner: "vpa"}]; !ok {
 		t.Fatal("Owned metric series was not tracked under its metric key")
 	}
 
@@ -1251,7 +1251,7 @@ func TestRecommenderOwnedMetricsCleanup(t *testing.T) {
 	s.CalculateAll()
 
 	series := s.Dump().(map[policyID]*PolicyState)[policyID{cluster: "default", ns: "default", name: "pol"}].Metrics.Series
-	if _, ok := series[metricID{name: "cpu", recommenderName: "vpa"}]; ok {
+	if _, ok := series[metricID{name: "cpu", owner: "vpa"}]; ok {
 		t.Error("Orphaned owned metric still exists in series map")
 	}
 	if _, ok := series[metricID{name: "cpu"}]; !ok {
@@ -1555,7 +1555,7 @@ func TestRemovedRecommenderOwnedMetricsGC(t *testing.T) {
 	id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(name)}.Build()
 	owned := func(owner string) *pb.MetricDefinitionList {
 		return pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-			pb.MetricDefinition_builder{Name: new("cpu"), RecommenderName: new(owner), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+			pb.MetricDefinition_builder{Name: new("cpu"), Owner: new(owner), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
 		}}.Build()
 	}
 
@@ -1590,10 +1590,10 @@ func TestRemovedRecommenderOwnedMetricsGC(t *testing.T) {
 		t.Errorf("recommender_metrics after removing vpa = %v, want [other]", got)
 	}
 	series := s.Dump().(map[policyID]*PolicyState)[key].Metrics.Series
-	if _, ok := series[metricID{name: "cpu", recommenderName: "vpa"}]; ok {
+	if _, ok := series[metricID{name: "cpu", owner: "vpa"}]; ok {
 		t.Error("series of the removed recommender's metric still exists")
 	}
-	if _, ok := series[metricID{name: "cpu", recommenderName: "other"}]; !ok {
+	if _, ok := series[metricID{name: "cpu", owner: "other"}]; !ok {
 		t.Error("series of the remaining recommender's metric was deleted")
 	}
 
@@ -1629,8 +1629,8 @@ func TestOwnedMetricStatuses(t *testing.T) {
 		Scaling: []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("vpa")}.Build()},
 		RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 			"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu-target"), RecommenderName: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
-				pb.MetricDefinition_builder{Name: new("memory-target"), RecommenderName: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu-target"), Owner: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("memory-target"), Owner: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
 			}}.Build(),
 		},
 	}.Build()
