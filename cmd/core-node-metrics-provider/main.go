@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -66,6 +67,15 @@ func main() {
 		os.Exit(1)
 	}
 
+	if err := run(ctx, kubeClient, xasClient, serverAddress, nodeName, hostIP, clusterName); err != nil {
+		slog.Error("Error running the provider", "error", err)
+		os.Exit(1)
+	}
+}
+
+// run starts the informers, wires the provider's event handlers, waits for the
+// caches to sync, and runs the provider until ctx is cancelled.
+func run(ctx context.Context, kubeClient kubernetes.Interface, xasClient clientset.Interface, serverAddress, nodeName, hostIP, clusterName string) error {
 	factory := informers.NewSharedInformerFactory(xasClient, time.Second*30)
 	providerLister := factory.XAS().V1().MetricProviderClasses().Lister()
 
@@ -86,36 +96,37 @@ func main() {
 
 	p, err := provider.NewCoreNodeMetricsProvider(podLister, providerLister, serverAddress, nodeName, hostIP, clusterName)
 	if err != nil {
-		slog.Error("Error creating the provider", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("creating the provider: %w", err)
 	}
 
 	// Reconcile as soon as a pod or a MetricProviderClass changes.
 	if _, err := kubeFactory.Core().V1().Pods().Informer().AddEventHandler(p.PodEventHandler()); err != nil {
-		slog.Error("Error watching pods", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("watching pods: %w", err)
 	}
 	if _, err := factory.XAS().V1().MetricProviderClasses().Informer().AddEventHandler(p.ClassEventHandler()); err != nil {
-		slog.Error("Error watching MetricProviderClasses", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("watching MetricProviderClasses: %w", err)
 	}
 
-	factory.Start(ctx.Done())
-	kubeFactory.Start(ctx.Done())
-	for informer, synced := range factory.WaitForCacheSync(ctx.Done()) {
+	runCtx, cancel := context.WithCancel(ctx)
+	factory.Start(runCtx.Done())
+	defer factory.Shutdown()
+	kubeFactory.Start(runCtx.Done())
+	defer kubeFactory.Shutdown()
+	defer cancel()
+
+	for informer, synced := range factory.WaitForCacheSync(runCtx.Done()) {
 		if !synced {
-			slog.Error("Failed to sync informer cache", "informer", informer.String())
-			os.Exit(1)
+			return fmt.Errorf("failed to sync informer cache %s", informer)
 		}
 	}
-	for informer, synced := range kubeFactory.WaitForCacheSync(ctx.Done()) {
+	for informer, synced := range kubeFactory.WaitForCacheSync(runCtx.Done()) {
 		if !synced {
-			slog.Error("Failed to sync informer cache", "informer", informer.String())
-			os.Exit(1)
+			return fmt.Errorf("failed to sync informer cache %s", informer)
 		}
 	}
 
 	slog.Info("xAS Core Node Metrics Provider starting...")
-	p.Run(ctx)
+	p.Run(runCtx)
 	slog.Info("xAS Core Node Metrics Provider shutting down")
+	return nil
 }
