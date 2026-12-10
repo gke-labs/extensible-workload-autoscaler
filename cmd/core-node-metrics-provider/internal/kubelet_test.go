@@ -1,6 +1,9 @@
 package internal
 
 import (
+	"bytes"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
 
@@ -268,15 +271,11 @@ func TestProcessKubeletMetric(t *testing.T) {
 	}
 }
 
-// TestKubeletNodeLabel checks that the kubelet samples are labeled with the
-// node name, unless it's unknown.
+// TestKubeletNodeLabel checks that kubelet samples are only labeled with the
+// node name when the nodeLabel param is set to kubernetes.io/hostname, and
+// that unsupported nodeLabel values log a warning without labeling samples.
 func TestKubeletNodeLabel(t *testing.T) {
 	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"}}
-	def := pb.MetricDefinition_builder{
-		Name:     new("mem_bytes"),
-		Provider: new("kubelet"),
-		Params:   map[string]string{"type": "memory"},
-	}.Build()
 	metrics := map[string]*KubeletPodMetrics{"default/test-pod": {Containers: map[string]*KubeletContainerMetrics{
 		"main": {MemoryBytes: new(1024.0)},
 	}}}
@@ -284,19 +283,66 @@ func TestKubeletNodeLabel(t *testing.T) {
 	tests := []struct {
 		name     string
 		nodeName string
+		params   map[string]string
+		class    *xasv1.MetricProviderClass
 		want     map[string]string
+		wantWarn bool
 	}{
-		{name: "node_name", nodeName: "node-1", want: map[string]string{"kubernetes.io/hostname": "node-1"}},
-		{name: "no_node_name", nodeName: "", want: nil},
+		{
+			name:     "unset",
+			nodeName: "node-1",
+			params:   map[string]string{"type": "memory"},
+		},
+		{
+			name:     "hostname",
+			nodeName: "node-1",
+			params:   map[string]string{"type": "memory", "nodeLabel": "kubernetes.io/hostname"},
+			want:     map[string]string{"kubernetes.io/hostname": "node-1"},
+		},
+		{
+			name:     "hostname_from_class",
+			nodeName: "node-1",
+			params:   map[string]string{"type": "memory"},
+			class: &xasv1.MetricProviderClass{
+				Spec: xasv1.MetricProviderClassSpec{
+					Config: map[string]string{"nodeLabel": "kubernetes.io/hostname"},
+				},
+			},
+			want: map[string]string{"kubernetes.io/hostname": "node-1"},
+		},
+		{
+			name:     "no_node_name",
+			nodeName: "",
+			params:   map[string]string{"type": "memory", "nodeLabel": "kubernetes.io/hostname"},
+		},
+		{
+			name:     "unsupported_label",
+			nodeName: "node-1",
+			params:   map[string]string{"type": "memory", "nodeLabel": "topology.kubernetes.io/zone"},
+			wantWarn: true,
+		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			batches := newKubeletExporter(tc.nodeName).processKubeletMetric(pod, def, metrics, nil)
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			def := pb.MetricDefinition_builder{
+				Name:     new("mem_bytes"),
+				Provider: new("kubelet"),
+				Params:   tc.params,
+			}.Build()
+			batches := newKubeletExporter(tc.nodeName).processKubeletMetric(pod, def, metrics, tc.class)
 			if len(batches) != 1 || len(batches[0].GetSamples()) != 1 {
 				t.Fatalf("processKubeletMetric() = %v, want 1 batch of 1 sample", batches)
 			}
 			if diff := cmp.Diff(tc.want, batches[0].GetSamples()[0].GetLabels(), cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("sample labels mismatch (-want +got):\n%s", diff)
+			}
+			if gotWarn := strings.Contains(logs.String(), "level=WARN"); gotWarn != tc.wantWarn {
+				t.Errorf("warn logged = %v, want %v; logs:\n%s", gotWarn, tc.wantWarn, logs.String())
 			}
 		})
 	}

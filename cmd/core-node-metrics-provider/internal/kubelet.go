@@ -2,6 +2,7 @@ package internal
 
 import (
 	"fmt"
+	"log/slog"
 	"sort"
 	"time"
 
@@ -25,12 +26,13 @@ type KubeletContainerMetrics struct {
 }
 
 // kubeletExporter exports the CPU and memory usage of containers scraped
-// from the kubelet's /metrics/resource endpoint, labeled with the node they
-// run on. It keeps the previous CPU samples of the containers, which the CPU
-// utilization is computed from.
+// from the kubelet's /metrics/resource endpoint. Samples are labeled with the
+// node name when the nodeLabel param is set to kubernetes.io/hostname. It
+// keeps the previous CPU samples of the containers, which the CPU utilization
+// is computed from.
 type kubeletExporter struct {
-	// nodeName is the node of the kubelet. Samples aren't labeled with it
-	// when it's empty.
+	// nodeName is the node of the kubelet, used when the nodeLabel param
+	// requests kubernetes.io/hostname.
 	nodeName    string
 	lastSamples map[string]SampleState
 	// seen holds the keys of the samples used since the last forgetUnseen.
@@ -140,6 +142,15 @@ func (e *kubeletExporter) processKubeletMetric(pod corev1.Pod, m *pb.MetricDefin
 
 	metricType := getParam("type")
 	metricMode := getParam("mode")
+	nodeLabel := getParam("nodeLabel")
+	attachHostname := false
+	switch nodeLabel {
+	case "":
+	case label.Hostname:
+		attachHostname = e.nodeName != ""
+	default:
+		slog.Warn("Unsupported nodeLabel param; only kubernetes.io/hostname is supported", "nodeLabel", nodeLabel, "metric", m.GetName())
+	}
 
 	// Everything is computed and emitted per container: one batch per
 	// container, each carrying that container's own sample. The Server
@@ -156,7 +167,7 @@ func (e *kubeletExporter) processKubeletMetric(pod corev1.Pod, m *pb.MetricDefin
 		sample.SetName(m.GetName())
 		sample.SetOwner(m.GetOwner())
 		sample.SetResourceName(metricType)
-		if e.nodeName != "" {
+		if attachHostname {
 			sample.SetLabels(map[string]string{label.Hostname: e.nodeName})
 		}
 
