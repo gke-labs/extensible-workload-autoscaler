@@ -209,6 +209,21 @@ func TestScalingPolicyValidationValidCases(t *testing.T) {
 				}
 			}),
 		},
+		{
+			name: "label_filtering_drop",
+			obj: newValidScalingPolicy(func(p *ScalingPolicy) {
+				p.Spec.Metrics = []MetricDefinition{
+					{
+						Name:     "active_requests",
+						Provider: "prometheus",
+						Label: &LabelFiltering{
+							Filter: map[string]string{"env": "prod"},
+							Drop:   []string{"path"},
+						},
+					},
+				}
+			}),
+		},
 	}
 
 	cleanupCtx := t.Context()

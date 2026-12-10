@@ -550,6 +550,7 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 		if m.Label != nil {
 			pm.SetLabel(pb.LabelFiltering_builder{
 				Filter: m.Label.Filter,
+				Drop:   m.Label.Drop,
 			}.Build())
 		}
 		if m.Eligibility != nil {

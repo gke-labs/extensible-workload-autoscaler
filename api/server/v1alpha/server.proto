@@ -237,6 +237,10 @@ message MetricDefinition {
 message LabelFiltering {
   // Label filters to apply to raw samples before processing.
   map<string, string> filter = 1 [(google.api.field_behavior) = OPTIONAL];
+  // Labels to remove from incoming samples before filtering and temporal
+  // aggregation, effectively merging timeseries. A dropped label cannot be
+  // filtered on. Only supported for gauge metrics.
+  repeated string drop = 2 [(google.api.field_behavior) = OPTIONAL];
 }
 
 message Gauge {

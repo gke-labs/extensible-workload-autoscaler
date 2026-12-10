@@ -303,6 +303,7 @@ func TestPushPolicySyncsLabelFiltering(t *testing.T) {
 					Provider: "prometheus",
 					Label: &xasv1.LabelFiltering{
 						Filter: map[string]string{"path": "/api"},
+						Drop:   []string{"path", "method"},
 					},
 					Distribution: &xasv1.Distribution{Percentile: "p99"},
 				},
@@ -325,6 +326,7 @@ func TestPushPolicySyncsLabelFiltering(t *testing.T) {
 			Provider: new("prometheus"),
 			Label: pb.LabelFiltering_builder{
 				Filter: map[string]string{"path": "/api"},
+				Drop:   []string{"path", "method"},
 			}.Build(),
 			Distribution: pb.Distribution_builder{Percentile: new("p99")}.Build(),
 		}.Build(),

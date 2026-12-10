@@ -1676,6 +1676,7 @@ func (b0 MetricDefinition_builder) Build() *MetricDefinition {
 type LabelFiltering struct {
 	state             protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Filter map[string]string      `protobuf:"bytes,1,rep,name=filter" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	xxx_hidden_Drop   []string               `protobuf:"bytes,2,rep,name=drop"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
 }
@@ -1712,8 +1713,19 @@ func (x *LabelFiltering) GetFilter() map[string]string {
 	return nil
 }
 
+func (x *LabelFiltering) GetDrop() []string {
+	if x != nil {
+		return x.xxx_hidden_Drop
+	}
+	return nil
+}
+
 func (x *LabelFiltering) SetFilter(v map[string]string) {
 	x.xxx_hidden_Filter = v
+}
+
+func (x *LabelFiltering) SetDrop(v []string) {
+	x.xxx_hidden_Drop = v
 }
 
 type LabelFiltering_builder struct {
@@ -1721,6 +1733,10 @@ type LabelFiltering_builder struct {
 
 	// Label filters to apply to raw samples before processing.
 	Filter map[string]string
+	// Labels to remove from incoming samples before filtering and temporal
+	// aggregation, effectively merging timeseries. A dropped label cannot be
+	// filtered on. Only supported for gauge metrics.
+	Drop []string
 }
 
 func (b0 LabelFiltering_builder) Build() *LabelFiltering {
@@ -1728,6 +1744,7 @@ func (b0 LabelFiltering_builder) Build() *LabelFiltering {
 	b, x := &b0, m0
 	_, _ = b, x
 	x.xxx_hidden_Filter = b.Filter
+	x.xxx_hidden_Drop = b.Drop
 	return m0
 }
 
@@ -6978,9 +6995,10 @@ const file_server_proto_rawDesc = "" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\x1a\x8f\x01\n" +
 	"\vEligibility\x12-\n" +
 	"\x0fstartup_samples\x18\x01 \x01(\bB\x04\xe2A\x01\x01R\x0estartupSamples\x12Q\n" +
-	"\x14startup_grace_period\x18\x02 \x01(\v2\x19.google.protobuf.DurationB\x04\xe2A\x01\x01R\x12startupGracePeriod\"\x99\x01\n" +
+	"\x14startup_grace_period\x18\x02 \x01(\v2\x19.google.protobuf.DurationB\x04\xe2A\x01\x01R\x12startupGracePeriod\"\xb3\x01\n" +
 	"\x0eLabelFiltering\x12L\n" +
-	"\x06filter\x18\x01 \x03(\v2..xas.server.v1alpha.LabelFiltering.FilterEntryB\x04\xe2A\x01\x01R\x06filter\x1a9\n" +
+	"\x06filter\x18\x01 \x03(\v2..xas.server.v1alpha.LabelFiltering.FilterEntryB\x04\xe2A\x01\x01R\x06filter\x12\x18\n" +
+	"\x04drop\x18\x02 \x03(\tB\x04\xe2A\x01\x01R\x04drop\x1a9\n" +
 	"\vFilterEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value:\x028\x01\"/\n" +

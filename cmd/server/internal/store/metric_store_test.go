@@ -428,32 +428,43 @@ func TestGCSeries_KeepsLaggingSources(t *testing.T) {
 	}
 }
 
-func TestIngest_SameTimestampIgnored(t *testing.T) {
+func TestIngestSameTimestampRecorded(t *testing.T) {
 	policy := newRatePolicy("reqs")
 	ms := NewMetricStore()
 
 	ingestSample(t, ms, policy, newSample("reqs", t0, 0), t0)
 	ingestSample(t, ms, policy, newSample("reqs", at(10*time.Second), 100), at(10*time.Second))
-	// A re-scrape within the same second is ignored: the first sample wins.
+	// A sample carrying the same timestamp is recorded without resetting LastRawWindow.
 	ingestSample(t, ms, policy, newSample("reqs", at(10*time.Second), 200), at(20*time.Second))
 
 	ser := onlySeries(t, ms, "reqs")
-	if got, want := apply(t, ser).Value, 10.0; got != want {
+	if got, want := apply(t, ser).Value, 20.0; got != want {
 		t.Errorf("rate = %v, want %v", got, want)
 	}
-	if got, want := ser.LastRaw.Value, 100.0; got != want {
+	if got, want := ser.LastRaw.Value, 200.0; got != want {
 		t.Errorf("LastRaw.Value = %v, want %v", got, want)
 	}
 	if got, want := ser.LastRawWindow, 10*time.Second; got != want {
 		t.Errorf("LastRawWindow = %v, want %v", got, want)
 	}
-	// The ignored sample still shows that the series is being reported.
 	if got, want := ser.LastIngested, at(20*time.Second); !got.Equal(want) {
 		t.Errorf("LastIngested = %v, want %v", got, want)
 	}
+
+	// An older timestamp is dropped.
+	ingestSample(t, ms, policy, newSample("reqs", at(5*time.Second), 300), at(30*time.Second))
+	if got, want := apply(t, ser).Value, 20.0; got != want {
+		t.Errorf("after out of order: rate = %v, want %v", got, want)
+	}
+	if got, want := ser.LastRaw.Value, 200.0; got != want {
+		t.Errorf("after out of order: LastRaw.Value = %v, want %v", got, want)
+	}
+	if got, want := ser.LastIngested, at(20*time.Second); !got.Equal(want) {
+		t.Errorf("after out of order: LastIngested = %v, want %v", got, want)
+	}
 }
 
-func TestIngest_DecayingDistributionDuplicatesAndOutOfOrder(t *testing.T) {
+func TestIngestDecayingDistributionSameTimestampAndOutOfOrder(t *testing.T) {
 	policy := newDecayingDistributionPolicy("cpu")
 	ms := NewMetricStore()
 	totalWeight := func(ser *model.Series) float64 {
@@ -466,40 +477,30 @@ func TestIngest_DecayingDistributionDuplicatesAndOutOfOrder(t *testing.T) {
 		t.Errorf("TotalWeight = %v, want %v", got, want)
 	}
 
-	// Duplicate: the source re-reports its last sample. No new observation,
-	// but the series is still being reported.
-	ingestSample(t, ms, policy, newSample("cpu", at(-10*time.Second), 1), at(10*time.Second))
-	if got, want := totalWeight(ser), 1.0; got != want {
-		t.Errorf("after duplicate: TotalWeight = %v, want %v", got, want)
-	}
-	if got, want := ser.LastIngested, at(10*time.Second); !got.Equal(want) {
-		t.Errorf("after duplicate: LastIngested = %v, want %v", got, want)
-	}
-
-	// Same timestamp, different value: ignored, the first sample wins.
-	ingestSample(t, ms, policy, newSample("cpu", at(-10*time.Second), 3), at(20*time.Second))
-	if got, want := totalWeight(ser), 1.0; got != want {
+	// Same timestamp: recorded in the histogram and updates LastRaw.
+	ingestSample(t, ms, policy, newSample("cpu", at(-10*time.Second), 3), at(10*time.Second))
+	if got, want := totalWeight(ser), 2.0; got != want {
 		t.Errorf("after same timestamp: TotalWeight = %v, want %v", got, want)
 	}
-	if got, want := ser.LastRaw.Value, 1.0; got != want {
+	if got, want := ser.LastRaw.Value, 3.0; got != want {
 		t.Errorf("after same timestamp: LastRaw.Value = %v, want %v", got, want)
 	}
-	if got, want := ser.LastIngested, at(20*time.Second); !got.Equal(want) {
+	if got, want := ser.LastIngested, at(10*time.Second); !got.Equal(want) {
 		t.Errorf("after same timestamp: LastIngested = %v, want %v", got, want)
 	}
 
 	// Out of order: dropped entirely.
-	ingestSample(t, ms, policy, newSample("cpu", at(-15*time.Second), 5), at(30*time.Second))
-	if got, want := totalWeight(ser), 1.0; got != want {
+	ingestSample(t, ms, policy, newSample("cpu", at(-15*time.Second), 5), at(20*time.Second))
+	if got, want := totalWeight(ser), 2.0; got != want {
 		t.Errorf("after out of order: TotalWeight = %v, want %v", got, want)
 	}
-	if got, want := ser.LastIngested, at(20*time.Second); !got.Equal(want) {
+	if got, want := ser.LastIngested, at(10*time.Second); !got.Equal(want) {
 		t.Errorf("after out of order: LastIngested = %v, want %v", got, want)
 	}
 
 	// New sample: added at its measurement time.
-	ingestSample(t, ms, policy, newSample("cpu", t0, 2), at(40*time.Second))
-	if got, want := totalWeight(ser), 2.0; !cmp.Equal(got, want, cmpopts.EquateApprox(0, 0.01)) {
+	ingestSample(t, ms, policy, newSample("cpu", t0, 2), at(30*time.Second))
+	if got, want := totalWeight(ser), 3.0; !cmp.Equal(got, want, cmpopts.EquateApprox(0, 0.01)) {
 		t.Errorf("after new sample: TotalWeight = %v, want ~%v", got, want)
 	}
 	if got, want := apply(t, ser).DecayingHistogram.ReferenceTime, t0; !got.Equal(want) {
@@ -507,7 +508,7 @@ func TestIngest_DecayingDistributionDuplicatesAndOutOfOrder(t *testing.T) {
 	}
 }
 
-func TestIngest_SharedDecayingDistributionRepeats(t *testing.T) {
+func TestIngestSharedDecayingDistributionSameTimestamp(t *testing.T) {
 	// Global decaying distributions share a single workload-wide histogram
 	// between all the series.
 	policy := newDecayingDistributionPolicy("cpu")
@@ -531,14 +532,180 @@ func TestIngest_SharedDecayingDistributionRepeats(t *testing.T) {
 		return s.DecayingHistogram.TotalWeight
 	}
 
-	// Samples from different pods measured at the same time all count...
+	// Samples from different pods measured at the same time all count.
 	ingestPods(t0)
 	if got, want := totalWeight(), 2.0; got != want {
 		t.Errorf("TotalWeight = %v, want %v", got, want)
 	}
-	// ...but their re-reports do not.
+	// Subsequent samples at the same timestamp are also recorded.
 	ingestPods(at(10 * time.Second))
-	if got, want := totalWeight(), 2.0; got != want {
-		t.Errorf("after re-reports: TotalWeight = %v, want %v", got, want)
+	if got, want := totalWeight(), 4.0; got != want {
+		t.Errorf("after second ingest: TotalWeight = %v, want %v", got, want)
 	}
+}
+
+func TestIngestLabelDrop(t *testing.T) {
+	newAggPolicy := func(labelCfg *pb.LabelFiltering, temporalOp string, seriesSteps ...*pb.SeriesAggregation) *pb.Policy {
+		return pb.Policy_builder{Metrics: []*pb.MetricDefinition{
+			pb.MetricDefinition_builder{
+				Name:  new("active"),
+				Label: labelCfg,
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new(temporalOp),
+						Window: durationpb.New(time.Minute),
+					}.Build(),
+					Series: seriesSteps,
+				}.Build(),
+			}.Build(),
+		}}.Build()
+	}
+
+	t.Run("merges_gauge_series_with_same_timestamp", func(t *testing.T) {
+		policy := newAggPolicy(
+			pb.LabelFiltering_builder{Drop: []string{"path"}}.Build(),
+			"Avg",
+			pb.SeriesAggregation_builder{Op: new("Avg"), Label: new("xas.dev/pod")}.Build(),
+		)
+		ms := NewMetricStore()
+		workload := readyPods("pod-a")
+		batches := []*pb.MetricBatch{
+			pb.MetricBatch_builder{
+				PodName: new("pod-a"),
+				Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("active"), Labels: map[string]string{"path": "/"}, Gauge: new(10.0)}.Build(),
+					pb.MetricSample_builder{Name: new("active"), Labels: map[string]string{"path": "/latency"}, Gauge: new(20.0)}.Build(),
+					pb.MetricSample_builder{Name: new("active"), Labels: map[string]string{"path": "/burn"}, Gauge: new(30.0)}.Build(),
+				},
+			}.Build(),
+		}
+		if err := ms.IngestMetrics(policy, workload, batches, t0); err != nil {
+			t.Fatalf("IngestMetrics() = %v", err)
+		}
+
+		// All three paths merged into a single series without the path label.
+		ser := onlySeries(t, ms, "active")
+		if diff := cmp.Diff(map[string]string{"xas.dev/pod": "pod-a"}, ser.Labels); diff != "" {
+			t.Errorf("series Labels mismatch (-want +got):\n%s", diff)
+		}
+		// Avg of 10, 20, 30 recorded at the same timestamp is 20.
+		cm := ms.calculate(policy.GetMetrics(), workload, t0)
+		if got, want := cm.GetValues()["active"], 20.0; got != want {
+			t.Errorf("control metric = %v, want %v", got, want)
+		}
+
+		// A subsequent scrape adds more samples to the same merged series.
+		batches2 := []*pb.MetricBatch{
+			pb.MetricBatch_builder{
+				PodName: new("pod-a"),
+				Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("active"), Labels: map[string]string{"path": "/"}, Gauge: new(40.0)}.Build(),
+					pb.MetricSample_builder{Name: new("active"), Labels: map[string]string{"path": "/latency"}, Gauge: new(50.0)}.Build(),
+				},
+			}.Build(),
+		}
+		if err := ms.IngestMetrics(policy, workload, batches2, at(10*time.Second)); err != nil {
+			t.Fatalf("IngestMetrics() = %v", err)
+		}
+		// Avg of 10, 20, 30, 40, 50 is 30.
+		cm = ms.calculate(policy.GetMetrics(), workload, at(10*time.Second))
+		if got, want := cm.GetValues()["active"], 30.0; got != want {
+			t.Errorf("control metric after second scrape = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("rejects_counter_samples", func(t *testing.T) {
+		policy := newAggPolicy(pb.LabelFiltering_builder{Drop: []string{"path"}}.Build(), "Max")
+		ms := NewMetricStore()
+		sample := pb.MetricSample_builder{Name: new("active"), Labels: map[string]string{"path": "/"}, Counter: new(10.0)}.Build()
+		ingestSample(t, ms, policy, sample, t0)
+		if metric := ms.Series[metricID{name: "active"}]; !metric.isEmpty() {
+			t.Errorf("got series %v for counter sample with label.drop, want none", metric)
+		}
+	})
+
+	t.Run("drops_before_filtering", func(t *testing.T) {
+		policy := newAggPolicy(
+			pb.LabelFiltering_builder{
+				Filter: map[string]string{"env": "prod"},
+				Drop:   []string{"path"},
+			}.Build(),
+			"Max",
+			pb.SeriesAggregation_builder{Op: new("Avg")}.Build(),
+		)
+		ms := NewMetricStore()
+		workload := readyPods("pod-a")
+		batches := []*pb.MetricBatch{
+			pb.MetricBatch_builder{
+				PodName: new("pod-a"),
+				Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("active"), Labels: map[string]string{"path": "/api", "env": "prod"}, Gauge: new(12.0)}.Build(),
+					pb.MetricSample_builder{Name: new("active"), Labels: map[string]string{"path": "/other", "env": "prod"}, Gauge: new(20.0)}.Build(),
+					pb.MetricSample_builder{Name: new("active"), Labels: map[string]string{"path": "/api", "env": "staging"}, Gauge: new(88.0)}.Build(),
+				},
+			}.Build(),
+		}
+		if err := ms.IngestMetrics(policy, workload, batches, t0); err != nil {
+			t.Fatalf("IngestMetrics() = %v", err)
+		}
+
+		ser := onlySeries(t, ms, "active")
+		if diff := cmp.Diff(map[string]string{"xas.dev/pod": "pod-a", "env": "prod"}, ser.Labels); diff != "" {
+			t.Errorf("series Labels mismatch (-want +got):\n%s", diff)
+		}
+		cm := ms.calculate(policy.GetMetrics(), workload, t0)
+		if got, want := cm.GetValues()["active"], 20.0; got != want {
+			t.Errorf("control metric = %v, want %v", got, want)
+		}
+
+		// Filtering on a dropped label never matches because drop runs before filter.
+		droppedFilterPolicy := newAggPolicy(
+			pb.LabelFiltering_builder{
+				Filter: map[string]string{"path": "/api"},
+				Drop:   []string{"path"},
+			}.Build(),
+			"Max",
+		)
+		ms2 := NewMetricStore()
+		if err := ms2.IngestMetrics(droppedFilterPolicy, workload, batches, t0); err != nil {
+			t.Fatalf("IngestMetrics() = %v", err)
+		}
+		if metric := ms2.Series[metricID{name: "active"}]; !metric.isEmpty() {
+			t.Errorf("got series %v when filtering on dropped label, want none", metric)
+		}
+	})
+
+	t.Run("checks_pod_eligibility_before_dropping_pod_label", func(t *testing.T) {
+		policy := newAggPolicy(
+			pb.LabelFiltering_builder{Drop: []string{"xas.dev/pod"}}.Build(),
+			"Max",
+		)
+		ms := NewMetricStore()
+		workload := map[string]*pb.PodState{
+			"pod-ready":     pb.PodState_builder{Name: new("pod-ready"), IsReady: new(true)}.Build(),
+			"pod-not-ready": pb.PodState_builder{Name: new("pod-not-ready"), IsReady: new(false)}.Build(),
+		}
+		batches := []*pb.MetricBatch{
+			pb.MetricBatch_builder{
+				PodName: new("pod-ready"),
+				Samples: []*pb.MetricSample{newSample("active", t0, 15.0)},
+			}.Build(),
+			pb.MetricBatch_builder{
+				PodName: new("pod-not-ready"),
+				Samples: []*pb.MetricSample{newSample("active", t0, 100.0)},
+			}.Build(),
+		}
+		if err := ms.IngestMetrics(policy, workload, batches, t0); err != nil {
+			t.Fatalf("IngestMetrics() = %v", err)
+		}
+
+		ser := onlySeries(t, ms, "active")
+		if len(ser.Labels) != 0 {
+			t.Errorf("expected empty labels after dropping xas.dev/pod, got %v", ser.Labels)
+		}
+		cm := ms.calculate(policy.GetMetrics(), workload, t0)
+		if got, want := cm.GetValues()["active"], 15.0; got != want {
+			t.Errorf("control metric = %v, want %v", got, want)
+		}
+	})
 }

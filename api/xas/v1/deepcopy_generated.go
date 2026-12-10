@@ -190,6 +190,11 @@ func (in *LabelFiltering) DeepCopyInto(out *LabelFiltering) {
 			(*out)[key] = val
 		}
 	}
+	if in.Drop != nil {
+		in, out := &in.Drop, &out.Drop
+		*out = make([]string, len(*in))
+		copy(*out, *in)
+	}
 	return
 }
 

@@ -191,6 +191,14 @@ spec:
                         Label defines the filtering of samples based on label values, and the
                         removal of labels from timeseries.
                       properties:
+                        drop:
+                          description: |-
+                            Drop is a list of labels to remove. This effectively merges timeseries.
+                            Labels are dropped before Filter is applied, so a dropped label cannot
+                            be filtered on. This can not be done with counter metrics.
+                          items:
+                            type: string
+                          type: array
                         filter:
                           additionalProperties:
                             type: string

@@ -147,6 +147,11 @@ type MetricDefinition struct {
 type LabelFiltering struct {
 	// Filter allows selecting specific samples based on labels.
 	Filter map[string]string `json:"filter,omitempty"`
+
+	// Drop is a list of labels to remove. This effectively merges timeseries.
+	// Labels are dropped before Filter is applied, so a dropped label cannot
+	// be filtered on. This can not be done with counter metrics.
+	Drop []string `json:"drop,omitempty"`
 }
 
 // Eligibility defines which pod samples a metric considers.
