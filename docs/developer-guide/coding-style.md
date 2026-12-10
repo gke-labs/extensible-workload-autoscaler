@@ -37,3 +37,7 @@ Test functions names follow the pattern `Test<Subject>` (e.g.`TestScaleUp`) or
 
 Favor table-driven tests. Use `t.Run` and name subtests using snake_case as
 those can be individually run using `go test -v -run TestMyTable/my_test`.
+
+Report errors using calls to standard `t.Errorf`, t.Fatalf`, and other variants
+for these functions. The error message follows normal log message convention,
+e.g. it normally starts with an uppercase.
