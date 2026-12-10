@@ -116,7 +116,7 @@ type config struct {
 
 // OwnedMetrics returns the metrics VPA owns: one per slot the user didn't
 // configure, for each controlled resource. Owned metrics copy the source
-// (provider, params, filter, scope, eligibility) and the half-life and bucket
+// (provider, params, label filtering, scope, eligibility) and the half-life and bucket
 // size of the user's metrics for the same resource, if any, so all the metrics
 // of a resource share them; otherwise they use the defaults, which consider
 // the samples of the pods that start up or shut down, as the VPA does.
@@ -198,7 +198,7 @@ func (r *VPARecommender) OwnedMetrics(def *pb.RecommenderDefinition, policyMetri
 				Name:        new(ref.name),
 				Provider:    new(template.GetProvider()),
 				Params:      maps.Clone(template.GetParams()),
-				Filter:      maps.Clone(template.GetFilter()),
+				Label:       proto.CloneOf(template.GetLabel()),
 				Scope:       new(template.GetScope()),
 				Eligibility: proto.CloneOf(template.GetEligibility()),
 				DecayingDistribution: pb.DecayingDistribution_builder{

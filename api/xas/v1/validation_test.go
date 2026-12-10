@@ -193,6 +193,37 @@ func TestScalingPolicyValidationValidCases(t *testing.T) {
 			name: "series_aggregation_op_omitted",
 			obj:  policyWithSeriesAggregationOp(""),
 		},
+
+		// Label filtering.
+		{
+			name: "label_filtering_filter",
+			obj: newValidScalingPolicy(func(p *ScalingPolicy) {
+				p.Spec.Metrics = []MetricDefinition{
+					{
+						Name:     "api_latency",
+						Provider: "prometheus",
+						Label: &LabelFiltering{
+							Filter: map[string]string{"path": "/api"},
+						},
+					},
+				}
+			}),
+		},
+		{
+			name: "label_filtering_drop",
+			obj: newValidScalingPolicy(func(p *ScalingPolicy) {
+				p.Spec.Metrics = []MetricDefinition{
+					{
+						Name:     "active_requests",
+						Provider: "prometheus",
+						Label: &LabelFiltering{
+							Filter: map[string]string{"env": "prod"},
+							Drop:   []string{"path"},
+						},
+					},
+				}
+			}),
+		},
 	}
 
 	cleanupCtx := t.Context()

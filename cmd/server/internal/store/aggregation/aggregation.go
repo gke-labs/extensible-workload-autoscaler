@@ -160,7 +160,7 @@ func (a *PipelineSeriesAggregation) Reduce(series iter.Seq[*model.Series], workl
 // empty if the series describes a resource (e.g. CPU or memory usage).
 func CreateSeriesAggregation(def *pb.MetricDefinition, typ model.SampleType, resourceName string, labels map[string]string) SeriesAggregation {
 	seriesFilters := []SeriesFilter{
-		CreateLabelSeriesFilter(def.GetFilter()), // Apply label filters
+		CreateLabelSeriesFilter(def.GetLabel().GetFilter()), // Apply label filters
 	}
 	// The metrics whose startup samples are eligible consider the series of
 	// every pod, even once the workload no longer reports it, until the

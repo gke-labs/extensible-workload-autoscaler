@@ -60,7 +60,7 @@ type TimeWindow interface {
 	// timestamp (the clock of the series' source) rather than on the time
 	// the sample was ingested, so that a source lagging behind by more than
 	// the window duration still fills its window. The samples of a series
-	// are fed in strictly increasing timestamp order (see Series.AddSample).
+	// are fed in non-decreasing timestamp order (see Series.AddSample).
 	AddSample(sample Sample)
 }
 
@@ -110,20 +110,17 @@ func NewSeries(resourceName string, labels map[string]string, typ SampleType, wi
 // liveness of the series: the time window advances on the sample timestamp
 // (see TimeWindow.AddSample).
 //
-// A sample carrying the same timestamp as the last one (e.g. a source
-// re-reporting its last value, or a re-scrape of a source within the same
-// second) is ignored: the first sample wins, as in the VPA recommender. It
-// only shows that the series is still being reported.
+// A sample carrying an older timestamp than the last one is ignored.
 func (s *Series) AddSample(sample Sample, ingestTime time.Time) {
 	// Requests may be delivered out of order.
 	if ingestTime.After(s.LastIngested) {
 		s.LastIngested = ingestTime
 	}
-	if !s.LastRaw.Timestamp.IsZero() && sample.Timestamp.Equal(s.LastRaw.Timestamp) {
+	if !s.LastRaw.Timestamp.IsZero() && sample.Timestamp.Before(s.LastRaw.Timestamp) {
 		return
 	}
 	s.TimeWindow.AddSample(sample)
-	if !s.LastRaw.Timestamp.IsZero() {
+	if !s.LastRaw.Timestamp.IsZero() && sample.Timestamp.After(s.LastRaw.Timestamp) {
 		s.LastRawWindow = sample.Timestamp.Sub(s.LastRaw.Timestamp)
 	}
 	s.LastRaw = sample

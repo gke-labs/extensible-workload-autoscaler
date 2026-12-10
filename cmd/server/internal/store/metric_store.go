@@ -125,19 +125,26 @@ func (ms *MetricStore) ingestSample(policy *pb.Policy, workload map[string]*pb.P
 		}
 	}
 
-	// Filter early
-	if !model.MatchFilter(labels, def.GetFilter()) {
+	// Drop ineligible pods (e.g. still starting up, within the metric's startup
+	// grace period, or unknown to the workload).
+	if pod := labels[label.Pod]; pod != "" &&
+		!podutil.IsPodEligible(workload, pod, def.GetEligibility(), ingestTime) {
 		return nil
 	}
 
-	// The samples of the pods that aren't eligible for the metric (e.g.
-	// still starting up, within the metric's startup grace period, or
-	// unknown to the workload) are dropped: they must not enter the time
-	// windows, and the samples of the global decaying distributions can't be
-	// told apart once in the workload-wide histogram. Eligibility can also
-	// change after a sample was ingested (e.g. the pod starts terminating),
-	// which the aggregation handles by filtering the series.
-	if pod := labels[label.Pod]; pod != "" && !podutil.IsPodEligible(workload, pod, def.GetEligibility(), ingestTime) {
+	// Drop labels, i.e. merge timeseries. Not valid for counters.
+	// Labels are dropped before label filtering (i.e. it's an error to filter
+	// on the value of a label that's been dropped).
+	droppedLabels := def.GetLabel().GetDrop()
+	if len(droppedLabels) > 0 && typ == model.SampleTypeCounter {
+		return nil
+	}
+	for _, k := range droppedLabels {
+		delete(labels, k)
+	}
+
+	// Remove timeseries that do not match the label filters.
+	if !model.MatchFilter(labels, def.GetLabel().GetFilter()) {
 		return nil
 	}
 

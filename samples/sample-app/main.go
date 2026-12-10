@@ -21,10 +21,10 @@ var (
 		Help: "Total requests",
 	}, []string{"path"})
 
-	requestActive = prometheus.NewGauge(prometheus.GaugeOpts{
+	requestActive = prometheus.NewGaugeVec(prometheus.GaugeOpts{
 		Name: "http_requests_active",
 		Help: "Active requests",
-	})
+	}, []string{"path"})
 
 	requestDuration = prometheus.NewHistogram(prometheus.HistogramOpts{
 		Name:    "http_request_duration_seconds",
@@ -71,6 +71,10 @@ func init() {
 	requestCount.WithLabelValues("/")
 	requestCount.WithLabelValues("/latency")
 	requestCount.WithLabelValues("/burn")
+
+	requestActive.WithLabelValues("/")
+	requestActive.WithLabelValues("/latency")
+	requestActive.WithLabelValues("/burn")
 }
 
 func startCpuBurnWorkers(count int) {
@@ -141,8 +145,8 @@ func main() {
 
 	// 1. App Endpoint
 	http.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		requestActive.Inc()
-		defer requestActive.Dec()
+		requestActive.WithLabelValues("/").Inc()
+		defer requestActive.WithLabelValues("/").Dec()
 
 		timer := prometheus.NewTimer(requestDuration)
 		defer timer.ObserveDuration()
@@ -154,8 +158,8 @@ func main() {
 
 	// Latency Endpoint
 	http.HandleFunc("/latency", func(w http.ResponseWriter, r *http.Request) {
-		requestActive.Inc()
-		defer requestActive.Dec()
+		requestActive.WithLabelValues("/latency").Inc()
+		defer requestActive.WithLabelValues("/latency").Dec()
 
 		timer := prometheus.NewTimer(requestDuration)
 		defer timer.ObserveDuration()
@@ -169,8 +173,8 @@ func main() {
 
 	// 2. CPU Burn Endpoint
 	http.HandleFunc("/burn", func(w http.ResponseWriter, r *http.Request) {
-		requestActive.Inc()
-		defer requestActive.Dec()
+		requestActive.WithLabelValues("/burn").Inc()
+		defer requestActive.WithLabelValues("/burn").Dec()
 
 		timer := prometheus.NewTimer(requestDuration)
 		defer timer.ObserveDuration()

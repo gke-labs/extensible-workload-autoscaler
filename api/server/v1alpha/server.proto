@@ -199,8 +199,9 @@ message MetricDefinition {
   string provider = 2 [(google.api.field_behavior) = OPTIONAL];
   // Provider-specific parameters (e.g., "type": "cpu").
   map<string, string> params = 3 [(google.api.field_behavior) = OPTIONAL];
-  // Label filters to apply to raw samples before processing.
-  map<string, string> filter = 5 [(google.api.field_behavior) = OPTIONAL];
+  // Defines the filtering of samples based on label values, and the removal of
+  // labels from timeseries.
+  LabelFiltering label = 18 [(google.api.field_behavior) = OPTIONAL];
 
   // --- Intents ---
   // Exactly one of gauge, rate, distribution, decaying_distribution or
@@ -229,6 +230,17 @@ message MetricDefinition {
   }
   // Which pod samples the metric considers.
   Eligibility eligibility = 16 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// LabelFiltering defines the filtering of samples based on label values, and
+// the removal of labels from timeseries.
+message LabelFiltering {
+  // Label filters to apply to raw samples before processing.
+  map<string, string> filter = 1 [(google.api.field_behavior) = OPTIONAL];
+  // Labels to remove from incoming samples before filtering and temporal
+  // aggregation, effectively merging timeseries. A dropped label cannot be
+  // filtered on. Only supported for gauge metrics.
+  repeated string drop = 2 [(google.api.field_behavior) = OPTIONAL];
 }
 
 message Gauge {

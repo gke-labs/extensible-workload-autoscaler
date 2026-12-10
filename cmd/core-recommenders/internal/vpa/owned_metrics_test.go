@@ -50,12 +50,12 @@ func TestOwnedMetrics(t *testing.T) {
 	memLower := defaultOwned("memory", "-lower-bound", "p50")
 	memUpper := defaultOwned("memory", "-upper-bound", "p99")
 
-	// A user CPU metric with its own source, filter, half-life and bucket size.
+	// A user CPU metric with its own source, label filtering, half-life and bucket size.
 	userCPU := pb.MetricDefinition_builder{
 		Name:     new("cpu_p95"),
 		Provider: new("prometheus"),
 		Params:   map[string]string{"query": "container_cpu"},
-		Filter:   map[string]string{"env": "prod"},
+		Label:    pb.LabelFiltering_builder{Filter: map[string]string{"env": "prod"}}.Build(),
 		Scope:    new("PodContainer"),
 		// Explicitly without the startup samples, unlike the defaults.
 		Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(false)}.Build(),
@@ -72,7 +72,7 @@ func TestOwnedMetrics(t *testing.T) {
 			Name:        new(name),
 			Provider:    new("prometheus"),
 			Params:      map[string]string{"query": "container_cpu"},
-			Filter:      map[string]string{"env": "prod"},
+			Label:       pb.LabelFiltering_builder{Filter: map[string]string{"env": "prod"}}.Build(),
 			Scope:       new("PodContainer"),
 			Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(false)}.Build(),
 			DecayingDistribution: pb.DecayingDistribution_builder{
