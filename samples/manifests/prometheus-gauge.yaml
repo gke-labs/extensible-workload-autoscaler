@@ -58,7 +58,7 @@ spec:
   horizontal:
     minReplicas: 1
     maxReplicas: 10
-  
+
   metrics:
     - name: "active_requests"
       provider: "prometheus"
@@ -66,11 +66,10 @@ spec:
         metric: "http_requests_active"
       gauge:
         aggregation: "Avg"
-      
+
   scaling:
     - recommender: "linear"
       name: "active_target"
       params:
         metric: "active_requests"
         target: "5.0"
-        mode: "Active"
