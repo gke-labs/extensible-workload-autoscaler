@@ -91,7 +91,7 @@ func TestPushPolicy(t *testing.T) {
 			Workload:    pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("web"), Namespace: new("prod")}.Build(),
 			MinReplicas: new(int32(2)),
 			MaxReplicas: new(int32(10)),
-			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("linear"), Recommender: new("linear-class"), Type: new("Linear")}.Build()},
+			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("linear"), Recommender: new("linear-class"), Mode: new(""), Type: new("Linear")}.Build()},
 			Selector:    new("app=web"),
 		}.Build()
 	}
@@ -135,6 +135,16 @@ func TestPushPolicy(t *testing.T) {
 			}(),
 		},
 		{
+			name: "Skips UpdatePolicy when the server already has the identical policy",
+			serverHas: func() []*pb.Policy {
+				stored := fromCRD()
+				stored.SetRecommenderMetrics(engineMetrics)
+				stored.SetEtag("v1")
+				return []*pb.Policy{stored}
+			}(),
+			wantRequests: nil,
+		},
+		{
 			name:    "Does not write when the policy cannot be read",
 			getErr:  errors.New("server unavailable"),
 			wantErr: true,
@@ -166,20 +176,31 @@ func TestPushPolicy(t *testing.T) {
 
 // storeClient serves the policy calls of pushPolicy from a single stored
 // policy, mimicking the Server's behavior of dropping the metrics owned by
-// recommenders that are no longer in the policy on UpdatePolicy.
+// recommenders that are no longer in the policy on UpdatePolicy and
+// round-tripping through protobuf wire encoding.
 type storeClient struct {
 	pb.XASServerClient
-	policy *pb.Policy
+	policy      *pb.Policy
+	updateCount int
 }
 
 func (c *storeClient) GetPolicy(_ context.Context, req *pb.GetPolicyRequest, _ ...grpc.CallOption) (*pb.Policy, error) {
 	if c.policy == nil || !proto.Equal(c.policy.GetId(), req.GetId()) {
 		return nil, status.Error(codes.NotFound, "policy not found")
 	}
-	return proto.Clone(c.policy).(*pb.Policy), nil
+	b, err := proto.Marshal(c.policy)
+	if err != nil {
+		return nil, err
+	}
+	out := &pb.Policy{}
+	if err := proto.Unmarshal(b, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func (c *storeClient) UpdatePolicy(_ context.Context, req *pb.UpdatePolicyRequest, _ ...grpc.CallOption) (*pb.Policy, error) {
+	c.updateCount++
 	p := proto.Clone(req.GetPolicy()).(*pb.Policy)
 	names := make(map[string]bool, len(p.GetScaling()))
 	for _, r := range p.GetScaling() {
@@ -190,6 +211,7 @@ func (c *storeClient) UpdatePolicy(_ context.Context, req *pb.UpdatePolicyReques
 			delete(p.GetRecommenderMetrics(), rName)
 		}
 	}
+	p.SetEtag("etag-v1")
 	c.policy = p
 	return proto.Clone(p).(*pb.Policy), nil
 }
@@ -233,6 +255,52 @@ func TestPushPolicyRemovedRecommenderOwnedMetrics(t *testing.T) {
 	want := map[string]*pb.MetricDefinitionList{"linear": owned("linear")}
 	if diff := cmp.Diff(want, got.GetRecommenderMetrics(), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
 		t.Errorf("RecommenderMetrics mismatch (-want +got):\n%s", diff)
+	}
+}
+
+// TestPushPolicySkipsUnchangedRoundTrip checks that repeated pushPolicy calls
+// with an unchanged ScalingPolicy and selector (including after status-only
+// updates or periodic polling) do not issue redundant UpdatePolicy RPCs, while
+// real changes to the policy or selector do.
+func TestPushPolicySkipsUnchangedRoundTrip(t *testing.T) {
+	sp := &xasv1.ScalingPolicy{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "prod", Name: "web"},
+		Spec: xasv1.ScalingPolicySpec{
+			ScaleTargetRef: xasv1.CrossVersionObjectReference{Kind: "Deployment", Name: "web", APIVersion: "apps/v1"},
+			Horizontal:     &xasv1.HorizontalScaling{MaxReplicas: 10},
+			Metrics: []xasv1.MetricDefinition{
+				{Name: "cpu", Provider: "kubelet", Gauge: &xasv1.Gauge{Aggregation: "Avg"}},
+			},
+			Scaling: []xasv1.RecommenderDefinition{{Name: "linear", Recommender: "linear-class"}},
+		},
+	}
+	s := &storeClient{}
+	c := newPushPolicyController(t, s)
+
+	if err := c.pushPolicy(sp, "app=web"); err != nil {
+		t.Fatalf("First pushPolicy() error = %v", err)
+	}
+	if s.updateCount != 1 {
+		t.Fatalf("UpdatePolicy count after create = %d, want 1", s.updateCount)
+	}
+
+	// A status-only change or periodic re-sync must not call UpdatePolicy.
+	spStatusUpdated := sp.DeepCopy()
+	spStatusUpdated.Status.CurrentReplicas = 3
+	spStatusUpdated.Status.MetricStatuses = []xasv1.MetricStatus{{Name: "cpu", Value: "0.5"}}
+	if err := c.pushPolicy(spStatusUpdated, "app=web"); err != nil {
+		t.Fatalf("Unchanged pushPolicy() error = %v", err)
+	}
+	if s.updateCount != 1 {
+		t.Fatalf("UpdatePolicy count after unchanged push = %d, want 1", s.updateCount)
+	}
+
+	// A selector change must call UpdatePolicy.
+	if err := c.pushPolicy(spStatusUpdated, "app=web-v2"); err != nil {
+		t.Fatalf("Selector-changed pushPolicy() error = %v", err)
+	}
+	if s.updateCount != 2 {
+		t.Fatalf("UpdatePolicy count after selector change = %d, want 2", s.updateCount)
 	}
 }
 

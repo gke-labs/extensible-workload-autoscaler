@@ -10,6 +10,7 @@ import (
 
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -121,13 +122,7 @@ func NewController(
 	}
 
 	slog.Info("Setting up event handlers")
-	policyInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
-		AddFunc: c.enqueuePolicy,
-		UpdateFunc: func(old, new interface{}) {
-			c.enqueuePolicy(new)
-		},
-		DeleteFunc: c.enqueuePolicy,
-	})
+	policyInformer.Informer().AddEventHandler(c.policyEventHandler())
 
 	return c
 }
@@ -658,7 +653,9 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 		Selector: new(selector),
 	}.Build()
 	if err == nil {
-		pol.SetEtag(sp.GetEtag())
+		if sp.HasEtag() {
+			pol.SetEtag(sp.GetEtag())
+		}
 		pol.SetRecommenderMetrics(sp.GetRecommenderMetrics())
 	}
 	if p.Spec.Horizontal != nil {
@@ -670,6 +667,10 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 		pol.SetMaxReplicas(p.Spec.Horizontal.MaxReplicas)
 	}
 
+	if err == nil && proto.Equal(pol, sp) {
+		return nil
+	}
+
 	updatePolicyRequest := pb.UpdatePolicyRequest_builder{
 		Policy:       pol,
 		AllowMissing: new(true),
@@ -677,6 +678,31 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 
 	_, err = c.grpcClient.UpdatePolicy(ctx, updatePolicyRequest)
 	return err
+}
+
+// policyEventHandler returns the event handler of the ScalingPolicy informer:
+// it enqueues a policy on add, delete, or updates that affect reconciliation,
+// ignoring status-only updates and periodic resyncs.
+func (c *Controller) policyEventHandler() cache.ResourceEventHandler {
+	return cache.ResourceEventHandlerFuncs{
+		AddFunc: c.enqueuePolicy,
+		UpdateFunc: func(oldObj, newObj any) {
+			oldPolicy, ok1 := oldObj.(*xasv1.ScalingPolicy)
+			newPolicy, ok2 := newObj.(*xasv1.ScalingPolicy)
+			if !ok1 || !ok2 || !policyEqual(oldPolicy, newPolicy) {
+				c.enqueuePolicy(newObj)
+			}
+		},
+		DeleteFunc: c.enqueuePolicy,
+	}
+}
+
+// policyEqual checkss whether two ScalingPolicies are equal for reconciliation
+// purposes (e.g. ignoring changes to the Status field).
+func policyEqual(a, b *xasv1.ScalingPolicy) bool {
+	return a.Generation == b.Generation &&
+		a.DeletionTimestamp.Equal(b.DeletionTimestamp) &&
+		equality.Semantic.DeepEqual(a.Spec, b.Spec)
 }
 
 func (c *Controller) enqueuePolicy(obj interface{}) {
