@@ -245,3 +245,14 @@ Feature: Per-pod vertical scaling
       And pod "api-7f9b" reports "PodResizePending" with reason "Infeasible"
       When the controller actuates vertical scaling for "api"
       Then pod "api-7f9b" should not be evicted
+
+    Example: Admission webhook injects per-pod resources onto recreated StatefulSet pod
+      Given the recommendation for StatefulSet "cache" includes:
+        | source   | key         | value   | container | cpuRequest | memoryRequest |
+        | labelled | xas.dev/pod | cache-0 | redis     | 300m       | 512Mi         |
+        | labelled | xas.dev/pod | cache-1 | redis     | 800m       | 1Gi           |
+        | workload | (none)      | (none)  | redis     | 800m       | 1Gi           |
+      When replacement pod "cache-0" for "cache" is submitted for admission
+      Then admitted pod "cache-0" should request for "redis":
+        | cpuRequest | memoryRequest |
+        | 300m       | 512Mi         |
