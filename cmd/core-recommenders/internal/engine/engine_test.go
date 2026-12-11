@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc"
@@ -11,6 +12,8 @@ import (
 	"google.golang.org/protobuf/testing/protocmp"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/cron"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/clock"
 )
 
 // recommendClient serves what Tick and processPolicy read, echoes policy
@@ -64,6 +67,23 @@ func (r *recordingRecommender) Recommend(def *pb.RecommenderDefinition, metrics,
 	}
 	r.got[def.GetName()] = recommenderInput{metrics: metrics, ownedMetrics: ownedMetrics, readyReplicas: readyReplicas, workload: workload}
 	return pb.Recommendation_builder{Replicas: new(int32(1))}.Build()
+}
+
+// recordingPeriodicRecommender returns nil on control metric updates and
+// records each PeriodicRecommend invocation by instance name, returning a
+// fixed recommendation (or nil).
+type recordingPeriodicRecommender struct {
+	got []string
+	rec *pb.Recommendation
+}
+
+func (r *recordingPeriodicRecommender) Recommend(*pb.RecommenderDefinition, *pb.ControlMetrics, *pb.ControlMetrics, int32, *pb.Workload) *pb.Recommendation {
+	return nil
+}
+
+func (r *recordingPeriodicRecommender) PeriodicRecommend(def *pb.RecommenderDefinition) *pb.Recommendation {
+	r.got = append(r.got, def.GetName())
+	return r.rec
 }
 
 func policyID(cluster, ns, name string) *pb.PolicyId {
@@ -155,7 +175,7 @@ func TestTick(t *testing.T) {
 		e := newTestEngine(t, client, map[string]string{"rec-class": "Plain"}, map[string]Recommender{"Plain": plainRecommender{}})
 		e.state[goneID] = &PolicyState{policy: gone, workload: workload}
 
-		e.Tick()
+		e.Tick(context.Background())
 
 		want := State{
 			webID: {policy: web, workload: workload},
@@ -171,7 +191,7 @@ func TestTick(t *testing.T) {
 		e := newTestEngine(t, client, map[string]string{"rec-class": "Plain"}, map[string]Recommender{"Plain": plainRecommender{}})
 		e.state[webID] = &PolicyState{policy: web, workload: workload}
 
-		e.Tick()
+		e.Tick(context.Background())
 
 		if diff := cmp.Diff(State{}, e.state, stateCmpOpts...); diff != "" {
 			t.Errorf("state after Tick() mismatch (-want +got):\n%s", diff)
@@ -183,7 +203,7 @@ func TestTick(t *testing.T) {
 		client := &recommendClient{policies: []*pb.Policy{other, api}, workload: workload}
 		e := newTestEngine(t, client, map[string]string{"rec-class": "Plain"}, map[string]Recommender{"Plain": plainRecommender{}})
 
-		e.Tick()
+		e.Tick(context.Background())
 
 		want := State{apiID: {policy: api, workload: workload}}
 		if diff := cmp.Diff(want, e.state, stateCmpOpts...); diff != "" {
@@ -196,11 +216,56 @@ func TestTick(t *testing.T) {
 		e := newTestEngine(t, client, map[string]string{"rec-class": "Plain"}, map[string]Recommender{"Plain": plainRecommender{}})
 		e.state[webID] = &PolicyState{policy: web, workload: workload}
 
-		e.Tick()
+		e.Tick(context.Background())
 
 		want := State{webID: {policy: web, workload: workload}}
 		if diff := cmp.Diff(want, e.state, stateCmpOpts...); diff != "" {
 			t.Errorf("state after Tick() mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("runs_cron_recommender_without_control_metrics", func(t *testing.T) {
+		cronID := policyID("default", "sample-cron", "cron-policy")
+		cronPolicy := pb.Policy_builder{
+			Id: cronID,
+			Scaling: []*pb.RecommenderDefinition{
+				pb.RecommenderDefinition_builder{
+					Name:        new("schedule-gate"),
+					Recommender: new("cron"),
+					Params: map[string]string{
+						"start":    "*/2 * * * *",
+						"end":      "1-59/2 * * * *",
+						"timezone": "UTC",
+						"replicas": "2",
+					},
+				}.Build(),
+			},
+		}.Build()
+
+		clk := &clock.FakeClock{CurrentTime: time.Date(2024, 1, 1, 10, 0, 5, 0, time.UTC)}
+		client := &recommendClient{policies: []*pb.Policy{cronPolicy}, workload: workload}
+		e := newTestEngine(t, client, map[string]string{"cron": "Cron"}, map[string]Recommender{
+			"Cron": &cron.Recommender{Clock: clk},
+		})
+
+		e.Tick(context.Background())
+		clk.CurrentTime = time.Date(2024, 1, 1, 10, 1, 5, 0, time.UTC)
+		e.Tick(context.Background())
+
+		want := []*pb.UpdateRecommenderStateRequest{
+			pb.UpdateRecommenderStateRequest_builder{
+				Id:              cronID,
+				RecommenderName: new("schedule-gate"),
+				Recommendation:  pb.Recommendation_builder{Replicas: new(int32(2))}.Build(),
+			}.Build(),
+			pb.UpdateRecommenderStateRequest_builder{
+				Id:              cronID,
+				RecommenderName: new("schedule-gate"),
+				Recommendation:  pb.Recommendation_builder{Replicas: new(int32(0))}.Build(),
+			}.Build(),
+		}
+		if diff := cmp.Diff(want, client.pushed, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
+			t.Errorf("Pushed recommendations mismatch (-want +got):\n%s", diff)
 		}
 	})
 }
@@ -340,6 +405,131 @@ func TestHandleControlMetricsUpdate(t *testing.T) {
 		}
 		if len(client.pushed) != 2 {
 			t.Errorf("pushed %d recommendations, want 2", len(client.pushed))
+		}
+	})
+
+	t.Run("skips_periodic_recommenders", func(t *testing.T) {
+		mixedPolicy := pb.Policy_builder{
+			Id: id,
+			Scaling: []*pb.RecommenderDefinition{
+				pb.RecommenderDefinition_builder{
+					Name:        new("lin"),
+					Recommender: new("rec-class"),
+				}.Build(),
+				pb.RecommenderDefinition_builder{
+					Name:        new("schedule-gate"),
+					Recommender: new("cron-class"),
+				}.Build(),
+			},
+		}.Build()
+
+		client := &recommendClient{}
+		metricRec := &recordingRecommender{}
+		periodicRec := &recordingPeriodicRecommender{rec: pb.Recommendation_builder{Replicas: new(int32(5))}.Build()}
+		classes := map[string]string{
+			"rec-class":  "Rec",
+			"cron-class": "Cron",
+		}
+		e := newTestEngine(t, client, classes, map[string]Recommender{"Rec": metricRec, "Cron": periodicRec})
+		e.state[webID] = &PolicyState{policy: mixedPolicy, workload: workload}
+
+		e.handleControlMetricsUpdate(context.Background(), update)
+
+		if len(periodicRec.got) != 0 {
+			t.Errorf("Periodic recommender called %d times on control metrics update, want 0", len(periodicRec.got))
+		}
+		want := []*pb.UpdateRecommenderStateRequest{
+			pb.UpdateRecommenderStateRequest_builder{
+				Id:              id,
+				RecommenderName: new("lin"),
+				Recommendation:  pb.Recommendation_builder{Replicas: new(int32(1))}.Build(),
+			}.Build(),
+		}
+		if diff := cmp.Diff(want, client.pushed, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
+			t.Errorf("Pushed recommendations mismatch (-want +got):\n%s", diff)
+		}
+	})
+}
+
+func TestRunPeriodicRecommenders(t *testing.T) {
+	id := policyID("default", "prod", "web")
+	webID, _ := PolicyIDFromProto(id)
+	workload := testWorkload("web-1")
+
+	t.Run("runs_only_periodic_recommenders_and_skips_others", func(t *testing.T) {
+		mixedPolicy := pb.Policy_builder{
+			Id: id,
+			Scaling: []*pb.RecommenderDefinition{
+				pb.RecommenderDefinition_builder{
+					Name:        new("lin"),
+					Recommender: new("rec-class"),
+				}.Build(),
+				pb.RecommenderDefinition_builder{
+					Name:        new("unknown-type"),
+					Recommender: new("third-party-class"),
+				}.Build(),
+				pb.RecommenderDefinition_builder{
+					Name:        new("missing-class"),
+					Recommender: new("nonexistent-class"),
+				}.Build(),
+				pb.RecommenderDefinition_builder{
+					Name:        new("schedule-gate"),
+					Recommender: new("cron-class"),
+				}.Build(),
+			},
+		}.Build()
+
+		client := &recommendClient{}
+		metricRec := &recordingRecommender{}
+		periodicRec := &recordingPeriodicRecommender{rec: pb.Recommendation_builder{Replicas: new(int32(3))}.Build()}
+		classes := map[string]string{
+			"rec-class":         "Rec",
+			"third-party-class": "ThirdParty",
+			"cron-class":        "Cron",
+		}
+		e := newTestEngine(t, client, classes, map[string]Recommender{"Rec": metricRec, "Cron": periodicRec})
+		e.state[webID] = &PolicyState{policy: mixedPolicy, workload: workload}
+
+		e.periodicRun(context.Background())
+
+		if len(metricRec.got) != 0 {
+			t.Errorf("Metric recommender called %d times, want 0", len(metricRec.got))
+		}
+		want := []*pb.UpdateRecommenderStateRequest{
+			pb.UpdateRecommenderStateRequest_builder{
+				Id:              id,
+				RecommenderName: new("schedule-gate"),
+				Recommendation:  pb.Recommendation_builder{Replicas: new(int32(3))}.Build(),
+			}.Build(),
+		}
+		if diff := cmp.Diff(want, client.pushed, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
+			t.Errorf("Pushed recommendations mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("pushes_nothing_when_periodic_recommender_returns_nil", func(t *testing.T) {
+		policy := pb.Policy_builder{
+			Id: id,
+			Scaling: []*pb.RecommenderDefinition{
+				pb.RecommenderDefinition_builder{
+					Name:        new("schedule-gate"),
+					Recommender: new("cron-class"),
+				}.Build(),
+			},
+		}.Build()
+
+		client := &recommendClient{}
+		periodicRec := &recordingPeriodicRecommender{rec: nil}
+		e := newTestEngine(t, client, map[string]string{"cron-class": "Cron"}, map[string]Recommender{"Cron": periodicRec})
+		e.state[webID] = &PolicyState{policy: policy, workload: workload}
+
+		e.periodicRun(context.Background())
+
+		if len(periodicRec.got) != 1 {
+			t.Errorf("Periodic recommender called %d times, want 1", len(periodicRec.got))
+		}
+		if len(client.pushed) != 0 {
+			t.Errorf("Pushed %d recommendations, want 0", len(client.pushed))
 		}
 	})
 }

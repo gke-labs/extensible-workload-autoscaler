@@ -27,12 +27,23 @@ type Recommender interface {
 	// policy-wide metrics, the metrics it owns (nil if it owns none), the
 	// number of ready replicas the metrics were calculated against, and the
 	// workload's pods with their current requests (e.g. to only resize the
-	// pods that need it).
+	// pods that need it). Returns nil if the recommender has no recommendation.
 	Recommend(def *pb.RecommenderDefinition, metrics, ownedMetrics *pb.ControlMetrics, readyReplicas int32, workload *pb.Workload) *pb.Recommendation
+}
+
+// PeriodicRecommender as an interface for recommenders that need to periodically
+// provide recommendations, even in the absence of new control metrics.
+type PeriodicRecommender interface {
+	// PeriodicRecommend returns a recommendation without a need for any
+	// control metric. Returns nil if the recommender has no recommendation.
+	PeriodicRecommend(def *pb.RecommenderDefinition) *pb.Recommendation
 }
 
 // The VPA recommender owns the metrics the user doesn't configure.
 var _ MetricsOwner = (*vpa.VPARecommender)(nil)
+
+// The Cron recommender runs periodically without needing control metrics.
+var _ PeriodicRecommender = (*cron.Recommender)(nil)
 
 type Engine struct {
 	grpcConn               *grpc.ClientConn
@@ -75,7 +86,7 @@ func (e *Engine) Run(ctx context.Context) {
 	defer ticker.Stop()
 
 	// Learn the policies before watching their metrics.
-	e.Tick()
+	e.Tick(ctx)
 
 	ch := make(chan *pb.ControlMetricsEvent, 100)
 	cmc := watchclient.NewControlMetricsClient(e.grpcConn, e.clusterName)
@@ -86,7 +97,7 @@ func (e *Engine) Run(ctx context.Context) {
 		case metric := <-ch:
 			e.handleControlMetricsUpdate(ctx, metric)
 		case <-ticker.C:
-			e.Tick()
+			e.Tick(ctx)
 		case <-ctx.Done():
 			return
 		}
@@ -132,10 +143,10 @@ func (e *Engine) handleControlMetricsUpdate(ctx context.Context, metric *pb.Cont
 	}
 }
 
-// Tick refreshes the engine's state from the policies the Server lists: the
-// recommenders run against it when control metrics arrive. Policies that are
-// no longer listed, or that can't be processed, are dropped from the state.
-func (e *Engine) Tick() {
+// Tick refreshes the engine's state from the policies the Server lists and calls
+// [PeriodicRecommender.PeriodicRecommend]. Policies that are no longer listed,
+// or that can't be processed, are dropped from the state.
+func (e *Engine) Tick(ctx context.Context) {
 	policies, err := e.fetchPolicies()
 	if err != nil {
 		slog.Error("Error fetching policies", "error", err)
@@ -153,6 +164,33 @@ func (e *Engine) Tick() {
 		}
 	}
 	e.state = state
+	e.periodicRun(ctx)
+}
+
+// periodicRun calls [PeriodicRecommender.PeriodicRecommend] on every
+// recommender that implements [PeriodicRecommender].
+func (e *Engine) periodicRun(ctx context.Context) {
+	for _, ps := range e.state {
+		policy := ps.policy
+		var recommendations []namedRecommendation
+		for _, def := range policy.GetScaling() {
+			rec, err := e.recommenderFor(def.GetRecommender())
+			if err != nil {
+				continue
+			}
+			periodicRec, ok := rec.(PeriodicRecommender)
+			if !ok {
+				continue
+			}
+			if v := periodicRec.PeriodicRecommend(def); v != nil {
+				recommendations = append(recommendations, namedRecommendation{name: def.GetName(), recommendation: v})
+			}
+		}
+		if len(recommendations) > 0 {
+			slog.Debug("Periodic recommendations generated", "policy", policy.GetId().GetName(), "count", len(recommendations))
+			e.pushRecommendations(ctx, policy, recommendations)
+		}
+	}
 }
 
 // processPolicy prepares a policy for its recommenders: it registers the

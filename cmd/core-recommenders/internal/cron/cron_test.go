@@ -92,10 +92,13 @@ func TestCronRecommend(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := rec.Recommend(tc.def, nil, nil, 0, nil)
+			if got := rec.Recommend(tc.def, nil, nil, 0, nil); got != nil {
+				t.Errorf("Recommend() = %v, want nil", got)
+			}
+			got := rec.PeriodicRecommend(tc.def)
 			// Message varies slightly by library version, check prefix or simple diff
 			if diff := cmp.Diff(tc.want, got, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
-				t.Errorf("Recommend() mismatch (-want +got):\n%s", diff)
+				t.Errorf("PeriodicRecommend() mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}

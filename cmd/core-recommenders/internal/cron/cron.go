@@ -22,7 +22,11 @@ type config struct {
 	replicas int32
 }
 
-func (r *Recommender) Recommend(def *pb.RecommenderDefinition, _, _ *pb.ControlMetrics, _ int32, _ *pb.Workload) *pb.Recommendation {
+func (r *Recommender) Recommend(*pb.RecommenderDefinition, *pb.ControlMetrics, *pb.ControlMetrics, int32, *pb.Workload) *pb.Recommendation {
+	return nil
+}
+
+func (r *Recommender) PeriodicRecommend(def *pb.RecommenderDefinition) *pb.Recommendation {
 	cfg, err := parseConfig(def)
 	if err != nil {
 		return pb.Recommendation_builder{
