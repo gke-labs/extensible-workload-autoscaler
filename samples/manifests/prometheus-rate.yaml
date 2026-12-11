@@ -58,7 +58,7 @@ spec:
   horizontal:
     minReplicas: 1
     maxReplicas: 10
-  
+
   metrics:
     - name: "qps"
       provider: "prometheus"
@@ -67,11 +67,10 @@ spec:
       rate:
         window: "1m"
         aggregation: "Sum" # Total QPS across all pods
-      
+
   scaling:
     - recommender: "linear"
       name: "qps_target"
       params:
         metric: "qps"
         target: "10.0" # Scale to maintain 10 QPS per pod
-        mode: "Active"
