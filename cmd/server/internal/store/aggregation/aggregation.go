@@ -202,7 +202,7 @@ func CreateSeriesAggregation(def *pb.MetricDefinition, typ model.SampleType, res
 
 	// A workload-wide temporal aggregation. Used by decaying distributions over
 	// long time windows.
-	workloadDecayingDistribution := model.TimeWindow(nil)
+	workloadDeprecatedDecayingDistribution := model.TimeWindow(nil)
 
 	switch {
 	case def.HasGauge() && def.GetGauge().GetAggregation() != "":
@@ -219,16 +219,16 @@ func CreateSeriesAggregation(def *pb.MetricDefinition, typ model.SampleType, res
 		finalTransform = CreatePercentileTransform(parsePercentile(def.GetDistribution().GetPercentile()))
 	// For global metrics with decaying distributions, we only build one
 	// distribution for the whole workload (i.e. not one-per-series).
-	case def.HasDecayingDistribution() && (def.GetScope() == "" || def.GetScope() == model.ScopeGlobal):
-		workloadDecayingDistribution = NewDecayingDistributionAggregation(def.GetDecayingDistribution(), typ)
+	case def.HasDeprecatedDecayingDistribution() && (def.GetScope() == "" || def.GetScope() == model.ScopeGlobal):
+		workloadDeprecatedDecayingDistribution = NewDeprecatedDecayingDistributionAggregation(def.GetDeprecatedDecayingDistribution(), typ)
 		// Don't aggregate series, only use the workload-wide time window.
 		podReducer, containerReducer, labelsReducer = nil, nil, nil
-		finalTransform = CreatePercentileTransform(parsePercentile(def.GetDecayingDistribution().GetPercentile()))
-	case def.HasDecayingDistribution():
+		finalTransform = CreatePercentileTransform(parsePercentile(def.GetDeprecatedDecayingDistribution().GetPercentile()))
+	case def.HasDeprecatedDecayingDistribution():
 		// Idem, with the decaying histograms.
-		merge := CreateMergeDecayingDistributionSeriesReducer(def.GetDecayingDistribution())
+		merge := CreateMergeDeprecatedDecayingDistributionSeriesReducer(def.GetDeprecatedDecayingDistribution())
 		labelsReducer, containerReducer, podReducer = merge, merge, merge
-		finalTransform = CreatePercentileTransform(parsePercentile(def.GetDecayingDistribution().GetPercentile()))
+		finalTransform = CreatePercentileTransform(parsePercentile(def.GetDeprecatedDecayingDistribution().GetPercentile()))
 	}
 
 	// The scope decides which dimensions are kept.
@@ -260,7 +260,7 @@ func CreateSeriesAggregation(def *pb.MetricDefinition, typ model.SampleType, res
 		PodReducer:         podReducer,
 		FinalTransform:     finalTransform,
 		ResourceName:       resourceName,
-		WorkloadTimeWindow: workloadDecayingDistribution,
+		WorkloadTimeWindow: workloadDeprecatedDecayingDistribution,
 	}
 }
 
@@ -424,8 +424,8 @@ func NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) model.TimeWin
 	case def.HasDistribution():
 		// Bucket rates over the same freshness window as gauges.
 		return NewDistributionAggregation(time.Minute)
-	case def.HasDecayingDistribution():
-		return NewDecayingDistributionAggregation(def.GetDecayingDistribution(), typ)
+	case def.HasDeprecatedDecayingDistribution():
+		return NewDeprecatedDecayingDistributionAggregation(def.GetDeprecatedDecayingDistribution(), typ)
 	case def.HasAggregation():
 		return newTemporalTimeWindow(def.GetAggregation().GetTemporal())
 	default:
@@ -620,14 +620,14 @@ func (m *LatestTimeWindow) Apply() (model.Sample, bool) {
 	return m.newest(), true
 }
 
-// DecayingDistributionAggregation accumulates the samples of a series into a
+// DeprecatedDecayingDistributionAggregation accumulates the samples of a series into a
 // time-decaying histogram. When a rate window is configured, the histogram
 // accumulates the rate of the samples computed over that window instead.
 //
 // Apply returns the histogram itself rather than a percentile, so that the
 // distributions of several series can be merged by the series reducers
 // before the percentile is extracted.
-type DecayingDistributionAggregation struct {
+type DeprecatedDecayingDistributionAggregation struct {
 	// histogram is nil when the definition could not be parsed, in which case
 	// the aggregation never reports a value.
 	histogram *model.DecayingHistogram
@@ -636,22 +636,22 @@ type DecayingDistributionAggregation struct {
 	rate *RateAggregation
 }
 
-var _ model.TimeWindow = (*DecayingDistributionAggregation)(nil)
+var _ model.TimeWindow = (*DeprecatedDecayingDistributionAggregation)(nil)
 
-// NewDecayingDistributionAggregation returns the decaying distribution def
+// NewDeprecatedDecayingDistributionAggregation returns the decaying distribution def
 // describes, for a series of samples of type typ.
-func NewDecayingDistributionAggregation(def *pb.DecayingDistribution, typ model.SampleType) *DecayingDistributionAggregation {
+func NewDeprecatedDecayingDistributionAggregation(def *pb.DeprecatedDecayingDistribution, typ model.SampleType) *DeprecatedDecayingDistributionAggregation {
 	halfLife := def.GetHalfLife().AsDuration()
 	// The reference time is set by the first sample.
 	histogram, _ := model.NewDecayingHistogram(time.Time{}, halfLife, def.GetBucketSize())
-	a := &DecayingDistributionAggregation{histogram: histogram}
+	a := &DeprecatedDecayingDistributionAggregation{histogram: histogram}
 	if def.HasRate() {
 		a.rate = NewRateAggregation(def.GetRate().AsDuration(), typ)
 	}
 	return a
 }
 
-func (d *DecayingDistributionAggregation) AddSample(sample model.Sample) {
+func (d *DeprecatedDecayingDistributionAggregation) AddSample(sample model.Sample) {
 	if d.rate != nil {
 		d.rate.AddSample(sample)
 		rate, ok := d.rate.Apply()
@@ -667,7 +667,7 @@ func (d *DecayingDistributionAggregation) AddSample(sample model.Sample) {
 	d.histogram.Add(sample.Value, t)
 }
 
-func (d *DecayingDistributionAggregation) Apply() (model.Sample, bool) {
+func (d *DeprecatedDecayingDistributionAggregation) Apply() (model.Sample, bool) {
 	if d.histogram == nil || d.histogram.TotalWeight == 0 {
 		return model.Sample{}, false
 	}

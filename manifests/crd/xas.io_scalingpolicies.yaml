@@ -115,9 +115,9 @@ spec:
                               type: string
                           type: object
                       type: object
-                    decayingDistribution:
-                      description: DecayingDistribution builds a temporal distribution
-                        of scalar samples.
+                    deprecatedDecayingDistribution:
+                      description: DeprecatedDecayingDistribution builds a temporal
+                        distribution of scalar samples.
                       properties:
                         bucketSize:
                           description: |-

@@ -100,19 +100,19 @@ func validateMetricDefinition(m *pb.MetricDefinition) error {
 			return status.Errorf(codes.InvalidArgument, "metric %s: percentile is required for distribution intent", m.GetName())
 		}
 	}
-	if m.HasDecayingDistribution() {
+	if m.HasDeprecatedDecayingDistribution() {
 		intents++
-		if m.GetDecayingDistribution().GetHalfLife().AsDuration() <= 0 {
-			return status.Errorf(codes.InvalidArgument, "metric %s: a positive half_life is required for decaying_distribution intent", m.GetName())
+		if m.GetDeprecatedDecayingDistribution().GetHalfLife().AsDuration() <= 0 {
+			return status.Errorf(codes.InvalidArgument, "metric %s: a positive half_life is required for deprecated_decaying_distribution intent", m.GetName())
 		}
-		if m.GetDecayingDistribution().GetBucketSize() == "" {
-			return status.Errorf(codes.InvalidArgument, "metric %s: bucket_size is required for decaying_distribution intent", m.GetName())
+		if m.GetDeprecatedDecayingDistribution().GetBucketSize() == "" {
+			return status.Errorf(codes.InvalidArgument, "metric %s: bucket_size is required for deprecated_decaying_distribution intent", m.GetName())
 		}
-		if m.GetDecayingDistribution().GetPercentile() == "" {
-			return status.Errorf(codes.InvalidArgument, "metric %s: percentile is required for decaying_distribution intent", m.GetName())
+		if m.GetDeprecatedDecayingDistribution().GetPercentile() == "" {
+			return status.Errorf(codes.InvalidArgument, "metric %s: percentile is required for deprecated_decaying_distribution intent", m.GetName())
 		}
-		if m.GetDecayingDistribution().GetRate().AsDuration() < 0 {
-			return status.Errorf(codes.InvalidArgument, "metric %s: the rate of a decaying_distribution intent must not be negative", m.GetName())
+		if m.GetDeprecatedDecayingDistribution().GetRate().AsDuration() < 0 {
+			return status.Errorf(codes.InvalidArgument, "metric %s: the rate of a deprecated_decaying_distribution intent must not be negative", m.GetName())
 		}
 	}
 	if m.HasAggregation() {

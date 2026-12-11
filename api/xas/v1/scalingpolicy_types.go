@@ -124,8 +124,8 @@ type MetricDefinition struct {
 	// Distribution consumes native buckets and extracts a specific rank.
 	Distribution *Distribution `json:"distribution,omitempty"`
 
-	// DecayingDistribution builds a temporal distribution of scalar samples.
-	DecayingDistribution *DecayingDistribution `json:"decayingDistribution,omitempty"`
+	// DeprecatedDecayingDistribution builds a temporal distribution of scalar samples.
+	DeprecatedDecayingDistribution *DeprecatedDecayingDistribution `json:"deprecatedDecayingDistribution,omitempty"`
 
 	// Aggregation defines custom temporal and cross-series aggregation.
 	Aggregation *Aggregation `json:"aggregation,omitempty"`
@@ -192,7 +192,7 @@ type Distribution struct {
 	Aggregation string `json:"aggregation,omitempty"`
 }
 
-type DecayingDistribution struct {
+type DeprecatedDecayingDistribution struct {
 	// HalfLife is the duration after which a sample's weight is halved.
 	// Example: "24h".
 	HalfLife metav1.Duration `json:"halfLife"`

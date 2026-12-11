@@ -103,10 +103,10 @@ func newGaugePolicy(name string) *pb.Policy {
 	}}.Build()
 }
 
-func newDecayingDistributionPolicy(name string) *pb.Policy {
+func newDeprecatedDecayingDistributionPolicy(name string) *pb.Policy {
 	return pb.Policy_builder{Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{
 		Name: new(name),
-		DecayingDistribution: pb.DecayingDistribution_builder{
+		DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
 			HalfLife:   durationpb.New(time.Hour),
 			BucketSize: new("0.1"),
 		}.Build(),
@@ -233,12 +233,12 @@ func TestIngest_CounterAsGauge(t *testing.T) {
 	}
 }
 
-func TestIngest_CounterDecayingDistributionReset(t *testing.T) {
+func TestIngest_CounterDeprecatedDecayingDistributionReset(t *testing.T) {
 	// A decaying distribution of the rate of a counter accounts for its
 	// resets too.
 	policy := pb.Policy_builder{Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{
 		Name: new("reqs"),
-		DecayingDistribution: pb.DecayingDistribution_builder{
+		DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
 			HalfLife:   durationpb.New(time.Hour),
 			BucketSize: new("1"),
 			Percentile: new("p50"),
@@ -464,8 +464,8 @@ func TestIngestSameTimestampRecorded(t *testing.T) {
 	}
 }
 
-func TestIngestDecayingDistributionSameTimestampAndOutOfOrder(t *testing.T) {
-	policy := newDecayingDistributionPolicy("cpu")
+func TestIngestDeprecatedDecayingDistributionSameTimestampAndOutOfOrder(t *testing.T) {
+	policy := newDeprecatedDecayingDistributionPolicy("cpu")
 	ms := NewMetricStore()
 	totalWeight := func(ser *model.Series) float64 {
 		return apply(t, ser).DecayingHistogram.TotalWeight
@@ -508,10 +508,10 @@ func TestIngestDecayingDistributionSameTimestampAndOutOfOrder(t *testing.T) {
 	}
 }
 
-func TestIngestSharedDecayingDistributionSameTimestamp(t *testing.T) {
+func TestIngestSharedDeprecatedDecayingDistributionSameTimestamp(t *testing.T) {
 	// Global decaying distributions share a single workload-wide histogram
 	// between all the series.
-	policy := newDecayingDistributionPolicy("cpu")
+	policy := newDeprecatedDecayingDistributionPolicy("cpu")
 	ms := NewMetricStore()
 	ingestPods := func(ingestTime time.Time) {
 		t.Helper()

@@ -130,14 +130,14 @@ func TestRateAggregation(t *testing.T) {
 	}
 }
 
-func TestDecayingDistributionAggregation_InstantaneousRate(t *testing.T) {
+func TestDeprecatedDecayingDistributionAggregation_InstantaneousRate(t *testing.T) {
 	// A zero rate window feeds the histogram with the instantaneous rates.
-	def := pb.DecayingDistribution_builder{
+	def := pb.DeprecatedDecayingDistribution_builder{
 		HalfLife:   durationpb.New(time.Hour),
 		BucketSize: new("1"),
 		Rate:       durationpb.New(0),
 	}.Build()
-	d := NewDecayingDistributionAggregation(def, model.SampleTypeCounter)
+	d := NewDeprecatedDecayingDistributionAggregation(def, model.SampleTypeCounter)
 	if d.rate == nil {
 		t.Fatalf("no rate window for a zero rate")
 	}
@@ -165,12 +165,12 @@ func TestDecayingDistributionAggregation_InstantaneousRate(t *testing.T) {
 	}
 }
 
-func TestNewDecayingDistributionAggregation_NoRate(t *testing.T) {
-	def := pb.DecayingDistribution_builder{
+func TestNewDeprecatedDecayingDistributionAggregation_NoRate(t *testing.T) {
+	def := pb.DeprecatedDecayingDistribution_builder{
 		HalfLife:   durationpb.New(time.Hour),
 		BucketSize: new("1"),
 	}.Build()
-	if d := NewDecayingDistributionAggregation(def, model.SampleTypeGauge); d.rate != nil {
+	if d := NewDeprecatedDecayingDistributionAggregation(def, model.SampleTypeGauge); d.rate != nil {
 		t.Errorf("got a rate window without a rate configured")
 	}
 }

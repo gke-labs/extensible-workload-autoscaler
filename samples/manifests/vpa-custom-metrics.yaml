@@ -65,7 +65,7 @@ spec:
       params:
         type: "cpu"
         mode: "usage"
-      decayingDistribution:
+      deprecatedDecayingDistribution:
         percentile: "p95"
         halfLife: "12h"
         bucketSize: "0.05"

@@ -88,11 +88,11 @@ func MergeDistributionSeriesReducer(samples iter.Seq[model.Sample]) model.Sample
 	return model.Sample{Distribution: merged}
 }
 
-// CreateMergeDecayingDistributionSeriesReducer returns a reducer
+// CreateMergeDeprecatedDecayingDistributionSeriesReducer returns a reducer
 // merging the decaying histograms carried by the samples into a single one,
 // i.e. the resulting distribution holds the samples of every input
 // distribution. The input histograms are left untouched.
-func CreateMergeDecayingDistributionSeriesReducer(def *pb.DecayingDistribution) SeriesReducer {
+func CreateMergeDeprecatedDecayingDistributionSeriesReducer(def *pb.DeprecatedDecayingDistribution) SeriesReducer {
 	halfLife := def.GetHalfLife().AsDuration()
 	return func(samples iter.Seq[model.Sample]) model.Sample {
 		// The reference time is set by the first merged histogram.

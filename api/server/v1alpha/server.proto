@@ -204,12 +204,12 @@ message MetricDefinition {
   LabelFiltering label = 18 [(google.api.field_behavior) = OPTIONAL];
 
   // --- Intents ---
-  // Exactly one of gauge, rate, distribution, decaying_distribution or
+  // Exactly one of gauge, rate, distribution, deprecated_decaying_distribution or
   // aggregation is required.
   Gauge gauge = 10 [(google.api.field_behavior) = OPTIONAL];
   Rate rate = 11 [(google.api.field_behavior) = OPTIONAL];
   Distribution distribution = 12 [(google.api.field_behavior) = OPTIONAL];
-  DecayingDistribution decaying_distribution = 13 [(google.api.field_behavior) = OPTIONAL];
+  DeprecatedDecayingDistribution deprecated_decaying_distribution = 13 [(google.api.field_behavior) = OPTIONAL];
   Aggregation aggregation = 17 [(google.api.field_behavior) = OPTIONAL];
 
   // The scope of the metric: "Global" (default), "Pod", "PodContainer", or "Container".
@@ -263,7 +263,7 @@ message Distribution {
   string aggregation = 2 [(google.api.field_behavior) = OPTIONAL];
 }
 
-message DecayingDistribution {
+message DeprecatedDecayingDistribution {
   // Half-life of the samples weight.
   google.protobuf.Duration half_life = 1 [(google.api.field_behavior) = REQUIRED];
   // Bucket size string (e.g. "0.1").
