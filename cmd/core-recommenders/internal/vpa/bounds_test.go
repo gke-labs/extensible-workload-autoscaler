@@ -108,7 +108,7 @@ func TestRecommendBounds(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &VPARecommender{}
-			got := r.Recommend(pb.RecommenderDefinition_builder{Params: tt.params}.Build(), boundsState, nil, 0, workload)
+			got := r.Recommend(pb.RecommenderDefinition_builder{Params: tt.params}.Build(), boundsState, nil, 0, workload, nil)
 			if len(got.GetWorkloadResources()) == 0 {
 				t.Fatalf("Recommend() returned no workload resources: %s", got.GetMessage())
 			}
@@ -228,7 +228,7 @@ func TestRecommendWorkload(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &VPARecommender{}
-			got := r.Recommend(pb.RecommenderDefinition_builder{Params: tt.params}.Build(), boundsState, nil, 0, pb.Workload_builder{Pods: tt.pods}.Build())
+			got := r.Recommend(pb.RecommenderDefinition_builder{Params: tt.params}.Build(), boundsState, nil, 0, pb.Workload_builder{Pods: tt.pods}.Build(), nil)
 			if len(got.GetPodContainerResources()) != 0 {
 				t.Errorf("Recommend() PodContainerResources = %v, want none", got.GetPodContainerResources())
 			}
@@ -326,7 +326,7 @@ func TestRecommendLimits(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &VPARecommender{}
-			got := r.Recommend(pb.RecommenderDefinition_builder{Params: tt.params}.Build(), boundsState, nil, 0, pb.Workload_builder{Pods: tt.pods}.Build())
+			got := r.Recommend(pb.RecommenderDefinition_builder{Params: tt.params}.Build(), boundsState, nil, 0, pb.Workload_builder{Pods: tt.pods}.Build(), nil)
 			if len(got.GetWorkloadResources()) == 0 {
 				t.Fatalf("Recommend() returned no workload resources: %s", got.GetMessage())
 			}

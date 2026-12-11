@@ -25,10 +25,11 @@ import (
 type Recommender interface {
 	// Recommend returns the recommendation of a recommender, given the
 	// policy-wide metrics, the metrics it owns (nil if it owns none), the
-	// number of ready replicas the metrics were calculated against, and the
+	// number of ready replicas the metrics were calculated against, the
 	// workload's pods with their current requests (e.g. to only resize the
-	// pods that need it). Returns nil if the recommender has no recommendation.
-	Recommend(def *pb.RecommenderDefinition, metrics, ownedMetrics *pb.ControlMetrics, readyReplicas int32, workload *pb.Workload) *pb.Recommendation
+	// pods that need it), and the policy's target workload reference (may be
+	// nil). Returns nil if the recommender has no recommendation.
+	Recommend(def *pb.RecommenderDefinition, metrics, ownedMetrics *pb.ControlMetrics, readyReplicas int32, workload *pb.Workload, workloadRef *pb.WorkloadRef) *pb.Recommendation
 }
 
 // PeriodicRecommender as an interface for recommenders that need to periodically
@@ -132,7 +133,7 @@ func (e *Engine) handleControlMetricsUpdate(ctx context.Context, metric *pb.Cont
 		}
 		// Recommenders that own no metric have no entry: ownedMetrics is nil.
 		ownedMetrics := metric.GetRecommenderControlMetrics()[recName]
-		if v := rec.Recommend(def, metric.GetControlMetrics(), ownedMetrics, metric.GetReadyReplicas(), workload); v != nil {
+		if v := rec.Recommend(def, metric.GetControlMetrics(), ownedMetrics, metric.GetReadyReplicas(), workload, policy.GetWorkload()); v != nil {
 			recommendations = append(recommendations, namedRecommendation{name: recName, recommendation: v})
 		}
 	}

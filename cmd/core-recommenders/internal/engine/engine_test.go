@@ -53,6 +53,7 @@ type recommenderInput struct {
 	metrics, ownedMetrics *pb.ControlMetrics
 	readyReplicas         int32
 	workload              *pb.Workload
+	workloadRef           *pb.WorkloadRef
 }
 
 // recordingRecommender records what each recommender instance is given, keyed
@@ -61,11 +62,11 @@ type recordingRecommender struct {
 	got map[string]recommenderInput
 }
 
-func (r *recordingRecommender) Recommend(def *pb.RecommenderDefinition, metrics, ownedMetrics *pb.ControlMetrics, readyReplicas int32, workload *pb.Workload) *pb.Recommendation {
+func (r *recordingRecommender) Recommend(def *pb.RecommenderDefinition, metrics, ownedMetrics *pb.ControlMetrics, readyReplicas int32, workload *pb.Workload, workloadRef *pb.WorkloadRef) *pb.Recommendation {
 	if r.got == nil {
 		r.got = make(map[string]recommenderInput)
 	}
-	r.got[def.GetName()] = recommenderInput{metrics: metrics, ownedMetrics: ownedMetrics, readyReplicas: readyReplicas, workload: workload}
+	r.got[def.GetName()] = recommenderInput{metrics: metrics, ownedMetrics: ownedMetrics, readyReplicas: readyReplicas, workload: workload, workloadRef: workloadRef}
 	return pb.Recommendation_builder{Replicas: new(int32(1))}.Build()
 }
 
@@ -77,7 +78,7 @@ type recordingPeriodicRecommender struct {
 	rec *pb.Recommendation
 }
 
-func (r *recordingPeriodicRecommender) Recommend(*pb.RecommenderDefinition, *pb.ControlMetrics, *pb.ControlMetrics, int32, *pb.Workload) *pb.Recommendation {
+func (r *recordingPeriodicRecommender) Recommend(*pb.RecommenderDefinition, *pb.ControlMetrics, *pb.ControlMetrics, int32, *pb.Workload, *pb.WorkloadRef) *pb.Recommendation {
 	return nil
 }
 
@@ -94,7 +95,8 @@ func policyID(cluster, ns, name string) *pb.PolicyId {
 // both backed by the "rec-class" RecommenderClass.
 func testPolicy(id *pb.PolicyId) *pb.Policy {
 	return pb.Policy_builder{
-		Id: id,
+		Id:       id,
+		Workload: pb.WorkloadRef_builder{Kind: new("Deployment"), Name: new("web")}.Build(),
 		Scaling: []*pb.RecommenderDefinition{
 			pb.RecommenderDefinition_builder{Name: new("lin"), Recommender: new("rec-class")}.Build(),
 			pb.RecommenderDefinition_builder{Name: new("vpa"), Recommender: new("rec-class")}.Build(),
@@ -293,8 +295,9 @@ func TestHandleControlMetricsUpdate(t *testing.T) {
 	}
 
 	// A single update feeds every recommender: all get the policy-wide
-	// metrics, the ready replicas and the stored workload, and each gets the
-	// metrics it owns, or nil if it owns none.
+	// metrics, the ready replicas, the stored workload, and the target
+	// workload reference, and each gets the metrics it owns, or nil if it owns
+	// none.
 	t.Run("feeds every recommender", func(t *testing.T) {
 		rec := &recordingRecommender{}
 		e := newEngine(t, &recommendClient{}, rec)
@@ -302,8 +305,8 @@ func TestHandleControlMetricsUpdate(t *testing.T) {
 		e.handleControlMetricsUpdate(context.Background(), update)
 
 		want := map[string]recommenderInput{
-			"lin": {metrics: policyWide, ownedMetrics: nil, readyReplicas: 3, workload: workload},
-			"vpa": {metrics: policyWide, ownedMetrics: vpaOwned, readyReplicas: 3, workload: workload},
+			"lin": {metrics: policyWide, ownedMetrics: nil, readyReplicas: 3, workload: workload, workloadRef: policy.GetWorkload()},
+			"vpa": {metrics: policyWide, ownedMetrics: vpaOwned, readyReplicas: 3, workload: workload, workloadRef: policy.GetWorkload()},
 		}
 		if diff := cmp.Diff(want, rec.got, cmp.AllowUnexported(recommenderInput{}), protocmp.Transform()); diff != "" {
 			t.Errorf("inputs given to Recommend mismatch (-want +got):\n%s", diff)
