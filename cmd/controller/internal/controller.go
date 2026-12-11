@@ -213,9 +213,12 @@ func (c *Controller) handleRecommendation(resp *pb.ArbitratedRecommendationsEven
 	}.Build()
 
 	if recResp.HasRecommendation() {
+		c.state.setRecommendation(id, recResp.GetRecommendation())
 		if err := c.actuate(policy, target, selector, recResp.GetRecommendation()); err != nil {
 			return fmt.Errorf("actuating: %w", err)
 		}
+	} else {
+		c.state.setRecommendation(id, nil)
 	}
 	return c.updateStatus(policy, target, selector, recResp)
 }

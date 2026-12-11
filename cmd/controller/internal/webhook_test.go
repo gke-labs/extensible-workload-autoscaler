@@ -1,0 +1,136 @@
+package internal
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	admissionv1 "k8s.io/api/admission/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/types"
+
+	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
+)
+
+func TestWebhookAdmitPod(t *testing.T) {
+	tests := []struct {
+		name      string
+		policyID  policyID
+		selector  string
+		nodes     []*corev1.Node
+		rec       *pb.Recommendation
+		pod       *corev1.Pod
+		wantPatch []jsonPatchOp
+	}{
+		{
+			name:     "recreated_statefulset_pod_gets_per_pod_resources",
+			policyID: policyID{namespace: "default", name: "cache"},
+			selector: "app=cache",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Pod, "cache-0", "redis", map[string]string{"cpu": "300m", "memory": "512Mi"}, nil),
+					labelledContainerRes(label.Pod, "cache-1", "redis", map[string]string{"cpu": "800m", "memory": "1Gi"}, nil),
+				},
+				WorkloadResources: []*pb.ContainerResource{
+					workloadContainerRes("redis", map[string]string{"cpu": "800m", "memory": "1Gi"}, nil),
+				},
+			}.Build(),
+			pod: newPod(
+				withMeta("default", "cache-0", map[string]string{"app": "cache"}),
+				withContainer("redis", rl("cpu", "100m", "memory", "128Mi"), nil),
+			),
+			wantPatch: []jsonPatchOp{
+				{
+					Op:   "add",
+					Path: "/spec/containers/0/resources",
+					Value: corev1.ResourceRequirements{
+						Requests: rl("cpu", "300m", "memory", "512Mi"),
+					},
+				},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			st := NewState()
+			st.setSelector(tc.policyID, tc.selector)
+			st.setRecommendation(tc.policyID, tc.rec)
+
+			ctrl := &Controller{
+				state:      st,
+				nodeLister: newTestNodeLister(t, tc.nodes...),
+			}
+
+			rawPod, err := json.Marshal(tc.pod)
+			if err != nil {
+				t.Fatalf("marshal pod: %v", err)
+			}
+			review := admissionv1.AdmissionReview{
+				TypeMeta: metav1.TypeMeta{
+					APIVersion: admissionv1.SchemeGroupVersion.String(),
+					Kind:       "AdmissionReview",
+				},
+				Request: &admissionv1.AdmissionRequest{
+					UID:       types.UID("req-1"),
+					Kind:      metav1.GroupVersionKind{Group: "", Version: "v1", Kind: "Pod"},
+					Operation: admissionv1.Create,
+					Namespace: tc.pod.Namespace,
+					Name:      tc.pod.Name,
+					Object:    runtime.RawExtension{Raw: rawPod},
+				},
+			}
+			body, err := json.Marshal(review)
+			if err != nil {
+				t.Fatalf("marshal review: %v", err)
+			}
+
+			req := httptest.NewRequest(http.MethodPost, "/mutate", bytes.NewReader(body))
+			rr := httptest.NewRecorder()
+			ctrl.WebhookHandler().ServeHTTP(rr, req)
+
+			if rr.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", rr.Code, rr.Body.String())
+			}
+
+			var out admissionv1.AdmissionReview
+			if err := json.Unmarshal(rr.Body.Bytes(), &out); err != nil {
+				t.Fatalf("unmarshal response: %v", err)
+			}
+			if out.Response == nil || !out.Response.Allowed {
+				t.Fatalf("unexpected admission response: %+v", out.Response)
+			}
+			if len(tc.wantPatch) == 0 {
+				if len(out.Response.Patch) != 0 {
+					t.Errorf("expected no patch, got %s", out.Response.Patch)
+				}
+				return
+			}
+			if out.Response.PatchType == nil || *out.Response.PatchType != admissionv1.PatchTypeJSONPatch {
+				t.Fatalf("patchType = %v, want JSONPatch", out.Response.PatchType)
+			}
+
+			// Re-marshal wantPatch through JSON so ResourceRequirements fields normalize identically.
+			wantJSON, err := json.Marshal(tc.wantPatch)
+			if err != nil {
+				t.Fatalf("marshal wantPatch: %v", err)
+			}
+			var wantNormalized, gotNormalized []map[string]any
+			if err := json.Unmarshal(wantJSON, &wantNormalized); err != nil {
+				t.Fatalf("unmarshal wantJSON: %v", err)
+			}
+			if err := json.Unmarshal(out.Response.Patch, &gotNormalized); err != nil {
+				t.Fatalf("unmarshal gotPatch: %v", err)
+			}
+			if diff := cmp.Diff(wantNormalized, gotNormalized); diff != "" {
+				t.Errorf("patch mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

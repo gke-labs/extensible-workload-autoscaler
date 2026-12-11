@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
@@ -28,11 +30,17 @@ func main() {
 	var serverAddress string
 	var clusterName string
 	var kubeconfig string
+	var webhookBindAddress string
+	var webhookCertFile string
+	var webhookKeyFile string
 	var debug bool
 
 	flag.StringVar(&serverAddress, "server-address", "xas-server:8080", "Address of the xAS Server (host:port)")
 	flag.StringVar(&clusterName, "cluster-name", "default", "Name of the cluster this controller is running in")
 	flag.StringVar(&kubeconfig, "kubeconfig", "", "Path to a kubeconfig. Only required if out-of-cluster.")
+	flag.StringVar(&webhookBindAddress, "webhook-bind-address", ":9443", "Address to serve the mutating admission webhook over HTTPS")
+	flag.StringVar(&webhookCertFile, "webhook-cert-file", "", "Path to TLS certificate for the mutating admission webhook")
+	flag.StringVar(&webhookKeyFile, "webhook-key-file", "", "Path to TLS private key for the mutating admission webhook")
 	flag.BoolVar(&debug, "debug", false, "Enable debug logging")
 	flag.Parse()
 
@@ -94,6 +102,28 @@ func main() {
 
 	kubeInformerFactory.Start(ctx.Done())
 	xasInformerFactory.Start(ctx.Done())
+
+	if (webhookCertFile != "") != (webhookKeyFile != "") {
+		slog.Error("Both --webhook-cert-file and --webhook-key-file must be set to enable the webhook server")
+		os.Exit(1)
+	}
+	if webhookCertFile != "" && webhookKeyFile != "" {
+		srv := &http.Server{
+			Addr:              webhookBindAddress,
+			Handler:           ctl.WebhookHandler(),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			slog.Info("Starting mutating admission webhook server", "addr", webhookBindAddress)
+			if err := srv.ListenAndServeTLS(webhookCertFile, webhookKeyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				slog.Error("Webhook server failed", "error", err)
+			}
+		}()
+		go func() {
+			<-ctx.Done()
+			_ = srv.Shutdown(context.Background())
+		}()
+	}
 
 	if err = ctl.Run(2, ctx); err != nil {
 		slog.Error("Error running controller", "error", err)
