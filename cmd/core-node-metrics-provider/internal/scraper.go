@@ -49,11 +49,6 @@ const (
 	sendFlushTimeout = 5 * time.Second
 )
 
-type SampleState struct {
-	Timestamp int64
-	Value     float64
-}
-
 type CoreNodeMetricsProvider struct {
 	// podLister lists the pods of this node, from the cache of a pod informer.
 	podLister      corelisters.PodLister

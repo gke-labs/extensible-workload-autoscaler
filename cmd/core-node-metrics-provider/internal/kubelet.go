@@ -25,16 +25,21 @@ type KubeletContainerMetrics struct {
 	Timestamp       *int64 // Milliseconds
 }
 
+type sampleState struct {
+	timestamp time.Time
+	value     float64
+}
+
 // kubeletExporter exports the CPU and memory usage of containers scraped
 // from the kubelet's /metrics/resource endpoint. Samples are labeled with the
 // node name when the nodeLabel param is set to kubernetes.io/hostname. It
-// keeps the previous CPU samples of the containers, which the CPU utilization
-// is computed from.
+// keeps the previous CPU samples of the containers, from which CPU usage is
+// computed.
 type kubeletExporter struct {
 	// nodeName is the node of the kubelet, used when the nodeLabel param
 	// requests kubernetes.io/hostname.
 	nodeName    string
-	lastSamples map[string]SampleState
+	lastSamples map[string]sampleState
 	// seen holds the keys of the samples used since the last forgetUnseen.
 	seen map[string]bool
 }
@@ -42,7 +47,7 @@ type kubeletExporter struct {
 func newKubeletExporter(nodeName string) *kubeletExporter {
 	return &kubeletExporter{
 		nodeName:    nodeName,
-		lastSamples: make(map[string]SampleState),
+		lastSamples: make(map[string]sampleState),
 		seen:        make(map[string]bool),
 	}
 }
@@ -160,13 +165,30 @@ func (e *kubeletExporter) processKubeletMetric(pod corev1.Pod, m *pb.MetricDefin
 	batches := make([]*pb.MetricBatch, 0, len(podStats.Containers))
 
 	for cName, cStats := range podStats.Containers {
-		sample, ok := e.containerSample(pod, cName, cStats, metricType, metricMode, m.GetName())
+		val, ts, ok := e.containerUsage(pod, cName, cStats, metricType, m.GetOwner(), m.GetName())
 		if !ok {
 			continue
 		}
-		sample.SetName(m.GetName())
-		sample.SetOwner(m.GetOwner())
-		sample.SetResourceName(metricType)
+
+		if metricMode == "utilization" {
+			// Utilization is a per-container ratio: the container usage over
+			// the request of that very same container. A container without a
+			// request for this resource has no meaningful ratio, so it is
+			// skipped.
+			req, ok := getContainerRequest(&pod, cName, metricType)
+			if !ok || req <= 0 {
+				continue
+			}
+			val /= req
+		}
+
+		sample := pb.MetricSample_builder{
+			Name:         new(m.GetName()),
+			Owner:        new(m.GetOwner()),
+			ResourceName: new(metricType),
+			Gauge:        new(val),
+			Timestamp:    timestamppb.New(ts),
+		}.Build()
 		if attachHostname {
 			sample.SetLabels(map[string]string{label.Hostname: e.nodeName})
 		}
@@ -187,64 +209,18 @@ func (e *kubeletExporter) processKubeletMetric(pod corev1.Pod, m *pb.MetricDefin
 	return batches
 }
 
-// containerSample returns the sample of a single container for the given
-// metric type and mode, reporting false when there is nothing to report.
-//
-// CPU usage is reported as a counter: the raw kubelet counter, i.e. the
-// cumulative CPU time of the container in seconds, timestamped as measured by
-// the kubelet. The Server derives the usage rate (cores) from consecutive
-// samples, accounting for the resets of the counter (container restarts).
-//
-// Every other sample is a gauge of the current usage of the container (see
-// containerUsage). A utilization is a per-container ratio: the container
-// usage over the request of that very same container. A container without a
-// request for the resource has no meaningful ratio, so it is skipped.
-func (e *kubeletExporter) containerSample(pod corev1.Pod, containerName string, cStats *KubeletContainerMetrics, metricType, metricMode, metricName string) (*pb.MetricSample, bool) {
-	if metricType == "cpu" && metricMode != "utilization" {
-		if cStats.CPUUsageSeconds == nil {
-			return nil, false
-		}
-		ts := time.Now()
-		if cStats.Timestamp != nil {
-			ts = time.UnixMilli(*cStats.Timestamp)
-		}
-		return pb.MetricSample_builder{
-			Counter:   cStats.CPUUsageSeconds,
-			Timestamp: timestamppb.New(ts),
-		}.Build(), true
-	}
-
-	val, ts, ok := e.containerUsage(pod, containerName, cStats, metricType, metricName)
-	if !ok {
-		return nil, false
-	}
-	if metricMode == "utilization" {
-		req, ok := getContainerRequest(&pod, containerName, metricType)
-		if !ok || req <= 0 {
-			return nil, false
-		}
-		val /= req
-	}
-	return pb.MetricSample_builder{
-		Gauge:     new(val),
-		Timestamp: timestamppb.New(time.Unix(ts, 0)),
-	}.Build(), true
-}
-
 // containerUsage returns the current usage of a single container for the given
-// metric type as a gauge, along with the timestamp of the sample (in seconds).
+// metric type as a gauge, along with the timestamp of the sample.
 //
 // For "cpu" the raw kubelet counter is converted into a rate (cores) using the
 // previously scraped sample, so no value is reported on the very first scrape.
-// This only serves the CPU utilization: the CPU usage itself is reported as a
-// counter, see containerSample.
 // For "memory" the working set gauge is reported as is (bytes).
-func (e *kubeletExporter) containerUsage(pod corev1.Pod, containerName string, cStats *KubeletContainerMetrics, metricType, metricName string) (float64, int64, bool) {
-	timestamp := func() int64 {
+func (e *kubeletExporter) containerUsage(pod corev1.Pod, containerName string, cStats *KubeletContainerMetrics, metricType, metricOwner, metricName string) (float64, time.Time, bool) {
+	timestamp := func() time.Time {
 		if cStats.Timestamp != nil {
-			return *cStats.Timestamp / 1000
+			return time.UnixMilli(*cStats.Timestamp)
 		}
-		return time.Now().Unix()
+		return time.Now()
 	}
 
 	switch {
@@ -252,29 +228,29 @@ func (e *kubeletExporter) containerUsage(pod corev1.Pod, containerName string, c
 		rawVal := *cStats.CPUUsageSeconds
 		ts := timestamp()
 
-		stateKey := fmt.Sprintf("%s/%s/%s/cpu/%s", pod.Namespace, pod.Name, containerName, metricName)
+		stateKey := fmt.Sprintf("%s/%s/%s/cpu/%s/%s", pod.Namespace, pod.Name, containerName, metricOwner, metricName)
 		e.seen[stateKey] = true
 
 		last, ok := e.lastSamples[stateKey]
-		e.lastSamples[stateKey] = SampleState{Timestamp: ts, Value: rawVal}
+		e.lastSamples[stateKey] = sampleState{timestamp: ts, value: rawVal}
 
-		if !ok || ts <= last.Timestamp {
-			return 0, 0, false
+		if !ok || !ts.After(last.timestamp) {
+			return 0, time.Time{}, false
 		}
 
-		diff := rawVal - last.Value
+		diff := rawVal - last.value
 		if diff < 0 {
 			// Counter reset (container restart): treat the current value as
 			// the delta.
 			diff = rawVal
 		}
-		return diff / float64(ts-last.Timestamp), ts, true
+		return diff / ts.Sub(last.timestamp).Seconds(), ts, true
 
 	case metricType == "memory" && cStats.MemoryBytes != nil:
 		return *cStats.MemoryBytes, timestamp(), true
 	}
 
-	return 0, 0, false
+	return 0, time.Time{}, false
 }
 
 func getContainerRequest(pod *corev1.Pod, containerName, metricType string) (float64, bool) {

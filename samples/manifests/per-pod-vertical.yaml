@@ -69,8 +69,7 @@ spec:
       params:
         type: "cpu"
         mode: "usage"
-      rate: # CPU usage is a counter (cumulative CPU seconds): its instantaneous rate is the usage in cores
-        window: "0s"
+      gauge:
         aggregation: "Avg"
 
   scaling:
@@ -78,8 +77,8 @@ spec:
       name: "cpu_vpa"
       params:
         metric: "pod_cpu_usage"
-        target: "2.5"       # Target 2.5 CPU cores per pod
+        target: "2.5" # Target 2.5 CPU cores per pod
         safetyMargin: "1.2" # 20% headroom
-        container: "main"   # Target container name
-        minCpu: "100m"     # Floor bound per pod
-        maxCpu: "1800m"    # Ceiling bound per pod
+        container: "main" # Target container name
+        minCpu: "100m" # Floor bound per pod
+        maxCpu: "1800m" # Ceiling bound per pod

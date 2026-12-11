@@ -57,13 +57,9 @@ func TestProcessKubeletMetric(t *testing.T) {
 		want     []*pb.MetricBatch
 	}{
 		{
-			// CPU usage is the raw kubelet counter (cumulative CPU seconds),
-			// reported as is: the Server derives the usage rate (cores) from
-			// consecutive samples. Nothing is computed from the previous
-			// scrape: its samples were reported on their own.
-			name: "cpu_usage_counter_per_container",
+			name: "cpu_rate_cores_per_container",
 			def: pb.MetricDefinition_builder{
-				Name:     new("cpu_usage"),
+				Name:     new("cpu_cores"),
 				Provider: new("kubelet"),
 				Params:   map[string]string{"type": "cpu", "mode": "usage"},
 			}.Build(),
@@ -72,6 +68,9 @@ func TestProcessKubeletMetric(t *testing.T) {
 				"sidecar": {CPUUsageSeconds: new(5.0), Timestamp: new(int64(1000000000))},
 			}},
 			metrics2: &KubeletPodMetrics{Containers: map[string]*KubeletContainerMetrics{
+				// Main: +1.0s in 10s -> 0.1 cores.
+				// Sidecar: +0.5s in 10s -> 0.05 cores.
+				// The Server sums them back to 0.15 cores for the pod.
 				"main":    {CPUUsageSeconds: new(11.0), Timestamp: new(int64(1000010000))},
 				"sidecar": {CPUUsageSeconds: new(5.5), Timestamp: new(int64(1000010000))},
 			}},
@@ -79,21 +78,17 @@ func TestProcessKubeletMetric(t *testing.T) {
 				pb.MetricBatch_builder{
 					PodName:       new("test-pod"),
 					ContainerName: new("main"),
-					Samples:       []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_usage"), ResourceName: new("cpu"), Counter: new(11.0), Timestamp: timestamppb.New(time.UnixMilli(1000010000))}.Build()},
+					Samples:       []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_cores"), ResourceName: new("cpu"), Gauge: new(0.1), Timestamp: timestamppb.New(time.Unix(1000010, 0))}.Build()},
 				}.Build(),
 				pb.MetricBatch_builder{
 					PodName:       new("test-pod"),
 					ContainerName: new("sidecar"),
-					Samples:       []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_usage"), ResourceName: new("cpu"), Counter: new(5.5), Timestamp: timestamppb.New(time.UnixMilli(1000010000))}.Build()},
+					Samples:       []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_cores"), ResourceName: new("cpu"), Gauge: new(0.05), Timestamp: timestamppb.New(time.Unix(1000010, 0))}.Build()},
 				}.Build(),
 			},
 		},
 		{
-			// Unlike a rate, a counter needs no previous sample: it is
-			// reported from the very first scrape. The kubelet timestamp is
-			// kept to the millisecond, as the rate the Server derives is only
-			// as accurate as the time elapsed between two samples.
-			name: "cpu_usage_counter_first_scrape",
+			name: "cpu_usage_first_scrape",
 			def: pb.MetricDefinition_builder{
 				Name:     new("cpu_usage"),
 				Provider: new("kubelet"),
@@ -102,15 +97,11 @@ func TestProcessKubeletMetric(t *testing.T) {
 			metrics1: &KubeletPodMetrics{Containers: map[string]*KubeletContainerMetrics{
 				"main": {CPUUsageSeconds: new(10.25), Timestamp: new(int64(1000000250))},
 			}},
-			want: []*pb.MetricBatch{pb.MetricBatch_builder{
-				PodName:       new("test-pod"),
-				ContainerName: new("main"),
-				Samples:       []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_usage"), ResourceName: new("cpu"), Counter: new(10.25), Timestamp: timestamppb.New(time.UnixMilli(1000000250))}.Build()},
-			}.Build()},
+			want: nil, // A rate needs a previous sample.
 		},
 		{
-			// A counter reset (container restart) is reported as is too: the
-			// Server accounts for it when it derives the rate.
+			// A counter reset (container restart) treats the current value as
+			// the delta over the elapsed interval.
 			name: "cpu_usage_counter_reset",
 			def: pb.MetricDefinition_builder{
 				Name:     new("cpu_usage"),
@@ -126,12 +117,46 @@ func TestProcessKubeletMetric(t *testing.T) {
 			want: []*pb.MetricBatch{pb.MetricBatch_builder{
 				PodName:       new("test-pod"),
 				ContainerName: new("main"),
-				Samples:       []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_usage"), ResourceName: new("cpu"), Counter: new(0.5), Timestamp: timestamppb.New(time.UnixMilli(1000010000))}.Build()},
+				Samples:       []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_usage"), ResourceName: new("cpu"), Gauge: new(0.05), Timestamp: timestamppb.New(time.Unix(1000010, 0))}.Build()},
 			}.Build()},
 		},
 		{
-			// The CPU utilization is unchanged: a gauge, the usage rate since
-			// the previous scrape over the container request.
+			// Sub-second kubelet timestamps are preserved for accurate deltaTime.
+			name: "cpu_usage_subsecond_timestamps",
+			def: pb.MetricDefinition_builder{
+				Name:     new("cpu_usage"),
+				Provider: new("kubelet"),
+				Params:   map[string]string{"type": "cpu", "mode": "usage"},
+			}.Build(),
+			metrics1: &KubeletPodMetrics{Containers: map[string]*KubeletContainerMetrics{
+				"main": {CPUUsageSeconds: new(10.0), Timestamp: new(int64(1000000250))},
+			}},
+			metrics2: &KubeletPodMetrics{Containers: map[string]*KubeletContainerMetrics{
+				// +1.1s in 5.5s -> 0.2 cores.
+				"main": {CPUUsageSeconds: new(11.1), Timestamp: new(int64(1000005750))},
+			}},
+			want: []*pb.MetricBatch{pb.MetricBatch_builder{
+				PodName:       new("test-pod"),
+				ContainerName: new("main"),
+				Samples:       []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_usage"), ResourceName: new("cpu"), Gauge: new(0.2), Timestamp: timestamppb.New(time.UnixMilli(1000005750))}.Build()},
+			}.Build()},
+		},
+		{
+			name: "cpu_usage_same_timestamp",
+			def: pb.MetricDefinition_builder{
+				Name:     new("cpu_usage"),
+				Provider: new("kubelet"),
+				Params:   map[string]string{"type": "cpu", "mode": "usage"},
+			}.Build(),
+			metrics1: &KubeletPodMetrics{Containers: map[string]*KubeletContainerMetrics{
+				"main": {CPUUsageSeconds: new(10.0), Timestamp: new(int64(1000000000))},
+			}},
+			metrics2: &KubeletPodMetrics{Containers: map[string]*KubeletContainerMetrics{
+				"main": {CPUUsageSeconds: new(10.0), Timestamp: new(int64(1000000000))},
+			}},
+			want: nil,
+		},
+		{
 			name: "cpu_utilization_first_scrape",
 			def: pb.MetricDefinition_builder{
 				Name:     new("cpu_util"),
@@ -250,8 +275,7 @@ func TestProcessKubeletMetric(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			e := newKubeletExporter("")
 
-			// T0: a previous scrape, which a rate (utilization) needs. The
-			// samples it reports are not checked.
+			// T0 (Initialization for Rate)
 			if tc.metrics2 != nil {
 				e.processKubeletMetric(pod, tc.def, map[string]*KubeletPodMetrics{"default/test-pod": tc.metrics1}, tc.class)
 			}
@@ -345,5 +369,58 @@ func TestKubeletNodeLabel(t *testing.T) {
 				t.Errorf("warn logged = %v, want %v; logs:\n%s", gotWarn, tc.wantWarn, logs.String())
 			}
 		})
+	}
+}
+
+// TestKubeletCPUUsageDistinctOwners checks that metrics with the same name but
+// different owners keep independent previous CPU samples.
+func TestKubeletCPUUsageDistinctOwners(t *testing.T) {
+	pod := corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "test-pod", Namespace: "default"}}
+	defA := pb.MetricDefinition_builder{
+		Name:     new("cpu-target"),
+		Owner:    new("vpa-main"),
+		Provider: new("kubelet"),
+		Params:   map[string]string{"type": "cpu"},
+	}.Build()
+	defB := pb.MetricDefinition_builder{
+		Name:     new("cpu-target"),
+		Owner:    new("vpa-sidecar"),
+		Provider: new("kubelet"),
+		Params:   map[string]string{"type": "cpu"},
+	}.Build()
+
+	scrape1 := map[string]*KubeletPodMetrics{"default/test-pod": {Containers: map[string]*KubeletContainerMetrics{
+		"main": {CPUUsageSeconds: new(10.0), Timestamp: new(int64(1000000000))},
+	}}}
+	scrape2 := map[string]*KubeletPodMetrics{"default/test-pod": {Containers: map[string]*KubeletContainerMetrics{
+		"main": {CPUUsageSeconds: new(11.0), Timestamp: new(int64(1000010000))},
+	}}}
+
+	e := newKubeletExporter("")
+	e.processKubeletMetric(pod, defA, scrape1, nil)
+	e.processKubeletMetric(pod, defB, scrape1, nil)
+
+	gotA := e.processKubeletMetric(pod, defA, scrape2, nil)
+	gotB := e.processKubeletMetric(pod, defB, scrape2, nil)
+
+	wantFor := func(owner string) []*pb.MetricBatch {
+		return []*pb.MetricBatch{pb.MetricBatch_builder{
+			PodName:       new("test-pod"),
+			ContainerName: new("main"),
+			Samples: []*pb.MetricSample{pb.MetricSample_builder{
+				Name:         new("cpu-target"),
+				Owner:        new(owner),
+				ResourceName: new("cpu"),
+				Gauge:        new(0.1),
+				Timestamp:    timestamppb.New(time.Unix(1000010, 0)),
+			}.Build()},
+		}.Build()}
+	}
+
+	if diff := cmp.Diff(wantFor("vpa-main"), gotA, protocmp.Transform(), protocmp.IgnoreDefaultScalars(), cmpopts.EquateApprox(0, 0.0001)); diff != "" {
+		t.Errorf("vpa-main mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(wantFor("vpa-sidecar"), gotB, protocmp.Transform(), protocmp.IgnoreDefaultScalars(), cmpopts.EquateApprox(0, 0.0001)); diff != "" {
+		t.Errorf("vpa-sidecar mismatch (-want +got):\n%s", diff)
 	}
 }
