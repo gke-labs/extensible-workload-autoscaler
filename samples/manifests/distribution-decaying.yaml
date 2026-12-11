@@ -48,7 +48,7 @@ spec:
   horizontal:
     minReplicas: 1
     maxReplicas: 10
-  
+
   metrics:
     - name: "cpu_distribution"
       provider: "kubelet"
@@ -56,7 +56,6 @@ spec:
         type: "cpu"
         mode: "usage"
       decayingDistribution:
-        rate: "0s" # CPU usage is a counter (cumulative CPU seconds): its instantaneous rate is the usage in cores
         halfLife: "24h"
         bucketSize: "0.1"
         percentile: "p90"
