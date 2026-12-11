@@ -25,7 +25,7 @@ type MetricsOwner interface {
 	// An error means the definition is invalid: the engine then drops the
 	// metrics the recommender owns, logs the error and skips the whole policy,
 	// i.e. none of its recommenders run until the definition is fixed.
-	OwnedMetrics(def *pb.RecommenderDefinition, policyMetrics []*pb.MetricDefinition) ([]*pb.MetricDefinition, error)
+	OwnedMetrics(def *pb.RecommenderDefinition, policyMetrics []*pb.MetricDefinition, workloadRef *pb.WorkloadRef) ([]*pb.MetricDefinition, error)
 }
 
 // syncRecommenderMetrics registers the metrics owned by the recommenders of a
@@ -54,7 +54,7 @@ func (e *Engine) syncRecommenderMetrics(pol *pb.Policy) (*pb.Policy, error) {
 			continue
 		}
 
-		ownedMetrics, err := owner.OwnedMetrics(recDef, pol.GetMetrics())
+		ownedMetrics, err := owner.OwnedMetrics(recDef, pol.GetMetrics(), pol.GetWorkload())
 		if err != nil {
 			errs = append(errs, fmt.Errorf("policy %s metric %s: getting owned metrics: %w", pol.GetId().String(), recDef.GetName(), err))
 			ownedMetrics = nil
