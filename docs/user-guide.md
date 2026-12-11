@@ -1,5 +1,87 @@
 # xAS User Guide
 
+## Installing xAS
+
+### Installing on an Existing Cluster (e.g. GKE)
+
+#### Prerequisites
+
+-   A Kubernetes cluster (such as GKE Standard or GKE Autopilot; Kubernetes
+    >= 1.33 is recommended for in-place vertical pod resizing).
+-   `kubectl` configured to point to your cluster.
+-   Go (to build images with `ko`, invoked automatically via `hack/run-tool.sh`)
+    and a container registry your cluster can pull from (for example, Google
+    Cloud Artifact Registry).
+
+#### Build, Push, and Deploy (GKE Example)
+
+1.  Create a container registry and configure authentication:
+
+    ```sh
+    export PROJECT_ID="<your-gcp-project>"
+    export REGION="<your-gcp-region>"
+    export CLUSTER_NAME="<your-gke-cluster>"
+
+    gcloud artifacts repositories create xas \
+      --repository-format=docker \
+      --location="${REGION}" \
+      --project="${PROJECT_ID}"
+
+    gcloud auth configure-docker "${REGION}-docker.pkg.dev"
+    ```
+
+2.  Point `kubectl` at your cluster, then build, push, and deploy xAS:
+
+    ```sh
+    gcloud container clusters get-credentials "${CLUSTER_NAME}" \
+      --region="${REGION}" \
+      --project="${PROJECT_ID}"
+
+    export KO_DOCKER_REPO="${REGION}-docker.pkg.dev/${PROJECT_ID}/xas"
+    ./hack/deploy.sh
+    ```
+
+3.  Verify that all xAS components are running in the `xas-system` namespace:
+
+    ```sh
+    kubectl get pods -n xas-system
+    ```
+
+4.  To uninstall xAS:
+
+    ```sh
+    kubectl delete -f manifests/xas-core-cluster-metrics-provider.yaml \
+      -f manifests/xas-core-node-metrics-provider.yaml \
+      -f manifests/xas-core-recommenders.yaml \
+      -f manifests/xas-server.yaml \
+      -f manifests/crd/
+    ```
+
+### Local Development with KinD
+
+To run locally on a [KinD](https://kind.sigs.k8s.io/#installation-and-usage)
+cluster without an external container registry:
+
+```sh
+# Create a KinD cluster.
+./hack/create-kind-cluster.sh
+
+# Build and deploy xAS.
+./hack/deploy.sh
+
+# Optionally deploy the metrics-server (enables `kubectl top`).
+./hack/deploy-metrics-server.sh
+
+# Deploy the samples.
+kubectl apply -f samples/manifests
+
+# Observe a sample scaling policy.
+kubectl describe scalingpolicy kubelet-cpu -n sample-kubelet-cpu
+```
+
+Re-run `./hack/deploy.sh` after code or CRD changes. To delete the KinD cluster,
+run `./hack/delete-kind-cluster.sh`.
+
 ## Description of the `ScalingPolicy` Resource
 
 With xAS, autoscaling is configured using `ScalingPolicy` objects.

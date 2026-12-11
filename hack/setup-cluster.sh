@@ -4,7 +4,6 @@ set -o nounset
 set -o pipefail
 
 export CLUSTER_NAME="${CLUSTER_NAME:-xas-e2e}"
-IMAGE_TAG="e2e"
 
 # 1. Create Cluster
 ./hack/create-kind-cluster.sh
@@ -14,7 +13,7 @@ echo "Setting up xAS on Kind..."
 echo "=========================================================="
 
 # 2. Deploy System using shared script
-./hack/deploy.sh kind "$IMAGE_TAG"
+./hack/deploy.sh
 
 echo "=========================================================="
 echo "Setup Complete!"
