@@ -48,40 +48,15 @@ For more details, see our
 
 ## Quickstart
 
-### Prerequisites
+xAS can be deployed to any existing Kubernetes cluster (such as GKE Standard or
+GKE Autopilot) or locally on a KinD cluster:
 
-The only prerequisite is to install the *KinD* tool for running local clusters.
-
-xAS is in an early stage of development and only supports KinD clusters.
-Refer to the
-[KinD website](https://kind.sigs.k8s.io/#installation-and-usage) for
-installation instructions.
-
-### Getting Started
-
-To set up the development environment on a KinD cluster:
-
-```sh
-# Create a KinD cluster.
-$ hack/create-kind-cluster.sh
-
-# Build and deploy xAS.
-$ hack/deploy.sh
-
-# Optionally deploy the metrics-server (enables `kubectl top`).
-$ hack/deploy-metrics-server.sh
-
-# Deploy the samples.
-$ kubectl apply -f samples/manifests
-
-# Observe a sample scaling policy.
-$ kubectl describe scalingpolicy kubelet-cpu -n sample-kubelet-cpu
-
-# Update codebase and CRDs.
-# Re-run `hack/deploy.sh` to re-deploy to your KinD cluster.
-```
-
-To cleanup and delete the cluster, run `hack/delete-kind-cluster.sh`.
+-   **Existing cluster (e.g. GKE):** See
+    [Installing on an Existing Cluster](docs/user-guide.md#installing-on-an-existing-cluster-eg-gke)
+    in the user guide.
+-   **Local development (KinD):** See
+    [Local Development with KinD](docs/user-guide.md#local-development-with-kind)
+    in the user guide.
 
 ## How Does xAS Work?
 
