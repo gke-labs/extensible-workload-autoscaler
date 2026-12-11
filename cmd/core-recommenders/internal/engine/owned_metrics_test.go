@@ -49,14 +49,16 @@ type owningRecommender struct {
 	errs    map[string]error
 	// gotPolicyMetrics records the policy-wide metrics passed to OwnedMetrics.
 	gotPolicyMetrics []*pb.MetricDefinition
+	gotWorkloadRef   *pb.WorkloadRef
 }
 
 func (r *owningRecommender) Recommend(*pb.RecommenderDefinition, *pb.ControlMetrics, *pb.ControlMetrics, int32, *pb.Workload, *pb.WorkloadRef) *pb.Recommendation {
 	return nil
 }
 
-func (r *owningRecommender) OwnedMetrics(def *pb.RecommenderDefinition, policyMetrics []*pb.MetricDefinition) ([]*pb.MetricDefinition, error) {
+func (r *owningRecommender) OwnedMetrics(def *pb.RecommenderDefinition, policyMetrics []*pb.MetricDefinition, workloadRef *pb.WorkloadRef) ([]*pb.MetricDefinition, error) {
 	r.gotPolicyMetrics = policyMetrics
+	r.gotWorkloadRef = workloadRef
 	if err := r.errs[def.GetName()]; err != nil {
 		return nil, err
 	}
@@ -356,18 +358,27 @@ func TestSyncRecommenderMetricsDoesNotMutateInput(t *testing.T) {
 }
 
 // TestSyncRecommenderMetricsPassesPolicyMetrics checks that OwnedMetrics gets
-// the policy-wide metrics.
+// the policy-wide metrics and workloadRef.
 func TestSyncRecommenderMetricsPassesPolicyMetrics(t *testing.T) {
 	id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("prod"), Name: new("web")}.Build()
+	wlRef := pb.WorkloadRef_builder{Kind: new("DaemonSet"), Name: new("agent")}.Build()
 	rec := &owningRecommender{}
 	e := newTestEngine(t, &fakeXASServerClient{}, map[string]string{"owning-class": "Owning"}, map[string]Recommender{"Owning": rec})
 	policyMetrics := []*pb.MetricDefinition{cpuMetric("")}
-	pol := pb.Policy_builder{Id: id, Metrics: policyMetrics, Scaling: []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("vpa"), Recommender: new("owning-class")}.Build()}}.Build()
+	pol := pb.Policy_builder{
+		Id:       id,
+		Workload: wlRef,
+		Metrics:  policyMetrics,
+		Scaling:  []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("vpa"), Recommender: new("owning-class")}.Build()},
+	}.Build()
 
 	e.syncRecommenderMetrics(pol)
 
 	if diff := cmp.Diff(policyMetrics, rec.gotPolicyMetrics, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
 		t.Errorf("OwnedMetrics() policy metrics mismatch (-want +got):\n%s", diff)
+	}
+	if diff := cmp.Diff(wlRef, rec.gotWorkloadRef, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
+		t.Errorf("OwnedMetrics() workloadRef mismatch (-want +got):\n%s", diff)
 	}
 }
 

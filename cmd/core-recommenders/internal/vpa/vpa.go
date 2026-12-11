@@ -121,7 +121,7 @@ type config struct {
 // configured metric isn't defined in the policy, isn't a decaying
 // distribution, or differs from the other metrics of its resource in half-life
 // or bucket size.
-func (r *VPARecommender) OwnedMetrics(def *pb.RecommenderDefinition, policyMetrics []*pb.MetricDefinition) ([]*pb.MetricDefinition, error) {
+func (r *VPARecommender) OwnedMetrics(def *pb.RecommenderDefinition, policyMetrics []*pb.MetricDefinition, _ *pb.WorkloadRef) ([]*pb.MetricDefinition, error) {
 	cfg, err := parseConfig(def)
 	if err != nil {
 		return nil, err

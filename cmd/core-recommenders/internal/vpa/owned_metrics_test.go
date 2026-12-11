@@ -181,7 +181,7 @@ func TestOwnedMetrics(t *testing.T) {
 				params[k] = v
 			}
 			r := &VPARecommender{}
-			got, err := r.OwnedMetrics(pb.RecommenderDefinition_builder{Name: new("vpa-sizing"), Params: params}.Build(), tt.policyMetrics)
+			got, err := r.OwnedMetrics(pb.RecommenderDefinition_builder{Name: new("vpa-sizing"), Params: params}.Build(), tt.policyMetrics, nil)
 			if tt.wantErr != "" {
 				if err == nil || !strings.Contains(err.Error(), tt.wantErr) {
 					t.Fatalf("OwnedMetrics() error = %v, want it to contain %q", err, tt.wantErr)
