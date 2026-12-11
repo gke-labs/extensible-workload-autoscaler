@@ -1,12 +1,15 @@
 package perpodvertical
 
 import (
+	stdcmp "cmp"
 	"testing"
 
 	"github.com/google/go-cmp/cmp"
 	"google.golang.org/protobuf/testing/protocmp"
+	"k8s.io/apimachinery/pkg/api/resource"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 )
 
 // podContainers builds a PodContainerMetrics entry: container name -> metric
@@ -19,17 +22,64 @@ func podContainers(byContainer map[string]map[string]float64) *pb.ContainerMetri
 	return cm
 }
 
+func labelledRes(key, value, container string, requests, limits map[string]string) *pb.LabelledContainerResource {
+	return pb.LabelledContainerResource_builder{
+		Label: pb.MetricLabel_builder{Key: new(key), Value: new(value)}.Build(),
+		ContainerResources: pb.ContainerResource_builder{
+			ContainerName: new(container),
+			Requests:      requests,
+			Limits:        limits,
+		}.Build(),
+	}.Build()
+}
+
+func workloadRes(container string, requests, limits map[string]string) *pb.ContainerResource {
+	return pb.ContainerResource_builder{
+		ContainerName: new(container),
+		Requests:      requests,
+		Limits:        limits,
+	}.Build()
+}
+
 func TestPerPodVerticalRecommender(t *testing.T) {
 	rec := &PerPodVerticalRecommender{}
 
 	tests := []struct {
-		name     string
-		def      *pb.RecommenderDefinition
-		state    *pb.ControlMetrics
-		wantVote *pb.Recommendation
+		name        string
+		def         *pb.RecommenderDefinition
+		state       *pb.ControlMetrics
+		workload    *pb.Workload
+		workloadRef *pb.WorkloadRef
+		wantVote    *pb.Recommendation
 	}{
 		{
-			name: "Basic CPU recommendation with safety margin",
+			name: "statefulset_keys_per_pod_by_pod_name_with_fallback",
+			def: pb.RecommenderDefinition_builder{
+				Params: map[string]string{
+					"metric":    "pod_cpu",
+					"target":    "1.0",
+					"container": "redis",
+				},
+			}.Build(),
+			state: pb.ControlMetrics_builder{
+				PodContainerMetrics: map[string]*pb.ContainerMetrics{
+					"cache-0": podContainers(map[string]map[string]float64{"redis": {"pod_cpu": 0.8}}),
+					"cache-1": podContainers(map[string]map[string]float64{"redis": {"pod_cpu": 0.15}}),
+				},
+			}.Build(),
+			workloadRef: pb.WorkloadRef_builder{Kind: new("StatefulSet"), Name: new("cache")}.Build(),
+			wantVote: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("redis", map[string]string{"cpu": "800m"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "cache-0", "redis", map[string]string{"cpu": "800m"}, nil),
+					labelledRes(label.Pod, "cache-1", "redis", map[string]string{"cpu": "150m"}, nil),
+				},
+			}.Build(),
+		},
+		{
+			name: "basic_cpu_recommendation_with_safety_margin",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
 					"metric":       "pod_cpu",
@@ -45,28 +95,17 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				PodContainerResources: []*pb.PodContainerResource{
-					pb.PodContainerResource_builder{
-						PodName: new("pod1"),
-						ContainerResources: pb.ContainerResource_builder{
-							ContainerName: new("main"),
-							Requests:      map[string]string{"cpu": "600m"},
-							Limits:        map[string]string{},
-						}.Build(),
-					}.Build(),
-					pb.PodContainerResource_builder{
-						PodName: new("pod2"),
-						ContainerResources: pb.ContainerResource_builder{
-							ContainerName: new("main"),
-							Requests:      map[string]string{"cpu": "1200m"},
-							Limits:        map[string]string{},
-						}.Build(),
-					}.Build(),
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("main", map[string]string{"cpu": "1200m"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "pod1", "main", map[string]string{"cpu": "600m"}, nil),
+					labelledRes(label.Pod, "pod2", "main", map[string]string{"cpu": "1200m"}, nil),
 				},
 			}.Build(),
 		},
 		{
-			name: "Only the target container's usage is used, not its neighbors'",
+			name: "only_target_container_usage_is_used",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
 					"metric":    "pod_cpu",
@@ -87,20 +126,16 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				PodContainerResources: []*pb.PodContainerResource{
-					pb.PodContainerResource_builder{
-						PodName: new("pod1"),
-						ContainerResources: pb.ContainerResource_builder{
-							ContainerName: new("main"),
-							Requests:      map[string]string{"cpu": "1000m"},
-							Limits:        map[string]string{},
-						}.Build(),
-					}.Build(),
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("main", map[string]string{"cpu": "1000m"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "pod1", "main", map[string]string{"cpu": "1000m"}, nil),
 				},
 			}.Build(),
 		},
 		{
-			name: "Pods not reporting the target container are skipped",
+			name: "pods_not_reporting_target_container_are_skipped",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
 					"metric":    "pod_cpu",
@@ -115,20 +150,16 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				PodContainerResources: []*pb.PodContainerResource{
-					pb.PodContainerResource_builder{
-						PodName: new("pod1"),
-						ContainerResources: pb.ContainerResource_builder{
-							ContainerName: new("main"),
-							Requests:      map[string]string{"cpu": "300m"},
-							Limits:        map[string]string{},
-						}.Build(),
-					}.Build(),
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("main", map[string]string{"cpu": "300m"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "pod1", "main", map[string]string{"cpu": "300m"}, nil),
 				},
 			}.Build(),
 		},
 		{
-			name: "CPU bounds minCpu and maxCpu",
+			name: "cpu_bounds_minCpu_and_maxCpu",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
 					"metric":    "pod_cpu",
@@ -145,28 +176,17 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				PodContainerResources: []*pb.PodContainerResource{
-					pb.PodContainerResource_builder{
-						PodName: new("pod-high"),
-						ContainerResources: pb.ContainerResource_builder{
-							ContainerName: new("main"),
-							Requests:      map[string]string{"cpu": "1000m"},
-							Limits:        map[string]string{},
-						}.Build(),
-					}.Build(),
-					pb.PodContainerResource_builder{
-						PodName: new("pod-low"),
-						ContainerResources: pb.ContainerResource_builder{
-							ContainerName: new("main"),
-							Requests:      map[string]string{"cpu": "200m"},
-							Limits:        map[string]string{},
-						}.Build(),
-					}.Build(),
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("main", map[string]string{"cpu": "1000m"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "pod-high", "main", map[string]string{"cpu": "1000m"}, nil),
+					labelledRes(label.Pod, "pod-low", "main", map[string]string{"cpu": "200m"}, nil),
 				},
 			}.Build(),
 		},
 		{
-			name: "Memory recommendation",
+			name: "memory_recommendation",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
 					"metric":       "pod_memory",
@@ -182,20 +202,16 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				PodContainerResources: []*pb.PodContainerResource{
-					pb.PodContainerResource_builder{
-						PodName: new("pod1"),
-						ContainerResources: pb.ContainerResource_builder{
-							ContainerName: new("main"),
-							Requests:      map[string]string{"memory": "393216000"},
-							Limits:        map[string]string{},
-						}.Build(),
-					}.Build(),
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("main", map[string]string{"memory": "393216000"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "pod1", "main", map[string]string{"memory": "393216000"}, nil),
 				},
 			}.Build(),
 		},
 		{
-			name: "Pod-scoped metric is rejected with an actionable message",
+			name: "pod_scoped_metric_rejected",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
 					"metric":    "pod_cpu",
@@ -213,7 +229,7 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 			}.Build(),
 		},
 		{
-			name: "No metrics at all",
+			name: "no_metrics_at_all",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
 					"metric":    "pod_cpu",
@@ -227,7 +243,7 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 			}.Build(),
 		},
 		{
-			name: "Missing container param",
+			name: "missing_container_param",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
 					"metric": "pod_cpu",
@@ -240,7 +256,7 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 			}.Build(),
 		},
 		{
-			name: "Container level with limitRatio",
+			name: "container_level_with_limitRatio",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
 					"metric":     "pod_cpu",
@@ -255,20 +271,16 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				PodContainerResources: []*pb.PodContainerResource{
-					pb.PodContainerResource_builder{
-						PodName: new("pod1"),
-						ContainerResources: pb.ContainerResource_builder{
-							ContainerName: new("main"),
-							Requests:      map[string]string{"cpu": "400m"},
-							Limits:        map[string]string{"cpu": "600m"},
-						}.Build(),
-					}.Build(),
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("main", map[string]string{"cpu": "400m"}, map[string]string{"cpu": "600m"}),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "pod1", "main", map[string]string{"cpu": "400m"}, map[string]string{"cpu": "600m"}),
 				},
 			}.Build(),
 		},
 		{
-			name: "Pod level sums all containers and targets pod-level resources",
+			name: "pod_level_sums_all_containers",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
 					"resourceLevel": "Pod",
@@ -292,26 +304,17 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				PodContainerResources: []*pb.PodContainerResource{
-					pb.PodContainerResource_builder{
-						PodName: new("pod1"),
-						ContainerResources: pb.ContainerResource_builder{
-							Requests: map[string]string{"cpu": "2400m"},
-							Limits:   map[string]string{"cpu": "4800m"},
-						}.Build(),
-					}.Build(),
-					pb.PodContainerResource_builder{
-						PodName: new("pod2"),
-						ContainerResources: pb.ContainerResource_builder{
-							Requests: map[string]string{"cpu": "300m"},
-							Limits:   map[string]string{"cpu": "600m"},
-						}.Build(),
-					}.Build(),
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("", map[string]string{"cpu": "2400m"}, map[string]string{"cpu": "4800m"}),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "pod1", "", map[string]string{"cpu": "2400m"}, map[string]string{"cpu": "4800m"}),
+					labelledRes(label.Pod, "pod2", "", map[string]string{"cpu": "300m"}, map[string]string{"cpu": "600m"}),
 				},
 			}.Build(),
 		},
 		{
-			name: "Pod level bounds apply to the pod total",
+			name: "pod_level_bounds_apply_to_pod_total",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
 					"resourceLevel": "Pod",
@@ -330,19 +333,16 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				PodContainerResources: []*pb.PodContainerResource{
-					pb.PodContainerResource_builder{
-						PodName: new("pod1"),
-						ContainerResources: pb.ContainerResource_builder{
-							Requests: map[string]string{"cpu": "1000m"},
-							Limits:   map[string]string{},
-						}.Build(),
-					}.Build(),
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("", map[string]string{"cpu": "1000m"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "pod1", "", map[string]string{"cpu": "1000m"}, nil),
 				},
 			}.Build(),
 		},
 		{
-			name: "Pod level rejects container param",
+			name: "pod_level_rejects_container_param",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
 					"resourceLevel": "Pod",
@@ -357,7 +357,7 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 			}.Build(),
 		},
 		{
-			name: "Invalid resourceLevel",
+			name: "invalid_resourceLevel",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
 					"resourceLevel": "Node",
@@ -371,7 +371,7 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 			}.Build(),
 		},
 		{
-			name: "limitRatio below 1 is rejected",
+			name: "limitRatio_below_1_rejected",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
 					"metric":     "pod_cpu",
@@ -389,17 +389,56 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 
 	opts := []cmp.Option{
 		protocmp.Transform(), protocmp.IgnoreDefaultScalars(),
-		protocmp.SortRepeated(func(a, b *pb.PodContainerResource) bool {
-			return a.GetPodName() < b.GetPodName()
+		protocmp.SortRepeated(func(a, b *pb.LabelledContainerResource) bool {
+			if c := stdcmp.Compare(a.GetLabel().GetKey(), b.GetLabel().GetKey()); c != 0 {
+				return c < 0
+			}
+			if c := stdcmp.Compare(a.GetLabel().GetValue(), b.GetLabel().GetValue()); c != 0 {
+				return c < 0
+			}
+			return a.GetContainerResources().GetContainerName() < b.GetContainerResources().GetContainerName()
 		}),
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got := rec.Recommend(tc.def, tc.state, nil, 0, nil, nil)
+			got := rec.Recommend(tc.def, tc.state, nil, 0, tc.workload, tc.workloadRef)
 			if diff := cmp.Diff(tc.wantVote, got, opts...); diff != "" {
 				t.Errorf("Recommend() mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
+
+	t.Run("statefulset_cache_0_exceeds_cache_1", func(t *testing.T) {
+		got := rec.Recommend(
+			pb.RecommenderDefinition_builder{Params: map[string]string{"metric": "pod_cpu", "target": "1.0", "container": "redis"}}.Build(),
+			pb.ControlMetrics_builder{
+				PodContainerMetrics: map[string]*pb.ContainerMetrics{
+					"cache-0": podContainers(map[string]map[string]float64{"redis": {"pod_cpu": 0.8}}),
+					"cache-1": podContainers(map[string]map[string]float64{"redis": {"pod_cpu": 0.15}}),
+				},
+			}.Build(),
+			nil, 0, nil, pb.WorkloadRef_builder{Kind: new("StatefulSet"), Name: new("cache")}.Build(),
+		)
+		byVal := map[string]resource.Quantity{}
+		for _, lcr := range got.GetLabelledContainerResources() {
+			cpuStr, ok := lcr.GetContainerResources().GetRequests()["cpu"]
+			if !ok {
+				t.Fatalf("missing cpu request for %q", lcr.GetLabel().GetValue())
+			}
+			q, err := resource.ParseQuantity(cpuStr)
+			if err != nil {
+				t.Fatalf("ParseQuantity(%q) for %q: %v", cpuStr, lcr.GetLabel().GetValue(), err)
+			}
+			byVal[lcr.GetLabel().GetValue()] = q
+		}
+		q0, ok0 := byVal["cache-0"]
+		q1, ok1 := byVal["cache-1"]
+		if !ok0 || !ok1 {
+			t.Fatalf("expected cache-0 and cache-1 entries, got %v", byVal)
+		}
+		if q0.Cmp(q1) <= 0 {
+			t.Errorf("cache-0 CPU %s should exceed cache-1 CPU %s", q0.String(), q1.String())
+		}
+	})
 }

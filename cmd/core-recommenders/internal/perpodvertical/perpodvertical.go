@@ -2,13 +2,16 @@ package perpodvertical
 
 import (
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 )
 
 // Resource levels supported by the recommender, set with the "resourceLevel"
@@ -38,7 +41,9 @@ type config struct {
 	maxMemory     int64   // bytes
 }
 
-// Recommend sizes each pod individually, based on its own usage.
+// Recommend sizes each pod individually based on its own usage, emitting
+// label-keyed per-pod recommendations alongside a workload-wide fallback equal
+// to the maximum per resource across pods.
 //
 // With resourceLevel "Container" (the default), the configured container is
 // sized from that container's usage. With resourceLevel "Pod", the pod-level
@@ -71,10 +76,12 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 		}.Build()
 	}
 
-	var podRecs []*pb.PodContainerResource
+	var labelledRecs []*pb.LabelledContainerResource
+	fallbackReqs := make(map[string]string)
+	fallbackLims := make(map[string]string)
 
-	for podName, pcm := range state.GetPodContainerMetrics() {
-		val, ok := podUsage(pcm, cfg)
+	for _, podName := range slices.Sorted(maps.Keys(state.GetPodContainerMetrics())) {
+		val, ok := podUsage(state.GetPodContainerMetrics()[podName], cfg)
 		if !ok {
 			continue
 		}
@@ -83,8 +90,11 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 		desiredVal := val * (cfg.safetyMargin / cfg.target)
 		requests, limits := cfg.resources(desiredVal)
 
-		podRecs = append(podRecs, pb.PodContainerResource_builder{
-			PodName: new(podName),
+		labelledRecs = append(labelledRecs, pb.LabelledContainerResource_builder{
+			Label: pb.MetricLabel_builder{
+				Key:   new(label.Pod),
+				Value: new(podName),
+			}.Build(),
 			ContainerResources: pb.ContainerResource_builder{
 				// Empty for LevelPod: targets the pod-level resources.
 				ContainerName: new(cfg.container),
@@ -92,11 +102,43 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 				Limits:        limits,
 			}.Build(),
 		}.Build())
+
+		mergeMaxResources(fallbackReqs, requests)
+		mergeMaxResources(fallbackLims, limits)
+	}
+
+	if len(labelledRecs) == 0 {
+		return pb.Recommendation_builder{
+			Message: new("no pod container metrics available"),
+		}.Build()
 	}
 
 	return pb.Recommendation_builder{
-		PodContainerResources: podRecs,
+		WorkloadResources: []*pb.ContainerResource{
+			pb.ContainerResource_builder{
+				ContainerName: new(cfg.container),
+				Requests:      fallbackReqs,
+				Limits:        fallbackLims,
+			}.Build(),
+		},
+		LabelledContainerResources: labelledRecs,
 	}.Build()
+}
+
+// mergeMaxResources updates dst with the maximum quantity per resource from src.
+func mergeMaxResources(dst, src map[string]string) {
+	for resName, srcVal := range src {
+		dstVal, ok := dst[resName]
+		if !ok || dstVal == "" {
+			dst[resName] = srcVal
+			continue
+		}
+		dstQ, err1 := resource.ParseQuantity(dstVal)
+		srcQ, err2 := resource.ParseQuantity(srcVal)
+		if (err1 != nil && err2 == nil) || (err1 == nil && err2 == nil && dstQ.Cmp(srcQ) < 0) {
+			dst[resName] = srcVal
+		}
+	}
 }
 
 // podUsage returns the usage the pod is sized on: the configured container's

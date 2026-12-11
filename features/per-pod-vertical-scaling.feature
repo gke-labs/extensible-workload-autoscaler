@@ -10,6 +10,24 @@ Feature: Per-pod vertical scaling
   inPlaceFallback is EvictOnFailure—evicts failed or pending pods so a mutating
   admission webhook can apply resources to their replacements.
 
+  Rule: Recommenders emit labelled per-pod recommendations with a fallback
+    Even when per-pod recommendations are produced, a workload-wide fallback
+    equal to the maximum per resource across pods is supplied for unmatched
+    pods.
+
+    Example: StatefulSet recommender keys per-pod sizing by pod name
+      Given StatefulSet "cache" has pods with uneven CPU usage:
+        | pod     | container | cpuUsage |
+        | cache-0 | redis     | 800m     |
+        | cache-1 | redis     | 150m     |
+      When the per-pod vertical recommender evaluates StatefulSet "cache"
+      Then it should emit labelled resources keyed by "xas.dev/pod":
+        | value   | container |
+        | cache-0 | redis     |
+        | cache-1 | redis     |
+      And the "cache-0" CPU request should exceed the "cache-1" CPU request
+      And it should emit a workload fallback recommendation for "redis"
+
   Rule: Server arbitrates labelled recommendations across active recommenders
     Active recommenders are merged by label key, label value, and container,
     taking the maximum per resource. DryRun recommenders are excluded from the
