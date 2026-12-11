@@ -1,0 +1,144 @@
+package internal
+
+import (
+	"testing"
+
+	"github.com/google/go-cmp/cmp"
+	autoscalingv1 "k8s.io/api/autoscaling/v1"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	"k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
+
+	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	xasv1 "github.com/gke-labs/extensible-workload-autoscaler/api/xas/v1"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
+)
+
+func withMeta(ns, name string, labels map[string]string) podOpt {
+	return func(p *corev1.Pod) {
+		p.Namespace = ns
+		p.Name = name
+		p.Labels = labels
+	}
+}
+
+func labelledContainerRes(key, val, container string, req, lim map[string]string) *pb.LabelledContainerResource {
+	return pb.LabelledContainerResource_builder{
+		Label: pb.MetricLabel_builder{Key: new(key), Value: new(val)}.Build(),
+		ContainerResources: pb.ContainerResource_builder{
+			ContainerName: new(container),
+			Requests:      req,
+			Limits:        lim,
+		}.Build(),
+	}.Build()
+}
+
+func podContainerRes(podName, container string, req, lim map[string]string) *pb.PodContainerResource {
+	return pb.PodContainerResource_builder{
+		PodName: new(podName),
+		ContainerResources: pb.ContainerResource_builder{
+			ContainerName: new(container),
+			Requests:      req,
+			Limits:        lim,
+		}.Build(),
+	}.Build()
+}
+
+func TestActuate(t *testing.T) {
+	tests := []struct {
+		name        string
+		policy      *xasv1.ScalingPolicy
+		pods        []runtime.Object
+		selector    string
+		rec         *pb.Recommendation
+		wantResizes map[string]map[string]map[string]map[string]string // pod -> container -> "requests"/"limits" -> resource -> val
+	}{
+		{
+			name: "labelled_overrides_deprecated_for_same_pod",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "billing"},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "billing-abc", map[string]string{"app": "billing"}),
+					withContainer("api", rl("cpu", "100m"), nil),
+				),
+			},
+			selector: "app=billing",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Pod, "billing-abc", "api", map[string]string{"cpu": "400m"}, nil),
+				},
+				PodContainerResources: []*pb.PodContainerResource{
+					podContainerRes("billing-abc", "api", map[string]string{"cpu": "600m"}, nil),
+				},
+			}.Build(),
+			wantResizes: map[string]map[string]map[string]map[string]string{
+				"billing-abc": {
+					"api": {
+						"requests": {"cpu": "400m"},
+					},
+				},
+			},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			kube := fake.NewClientset(tc.pods...)
+			ctrl := &Controller{kubeclientset: kube}
+			scale := &autoscalingv1.Scale{
+				ObjectMeta: metav1.ObjectMeta{Namespace: tc.policy.Namespace, Name: tc.policy.Name},
+				Spec:       autoscalingv1.ScaleSpec{Replicas: 1},
+			}
+			target := &targetState{
+				name:            scale.Name,
+				selector:        tc.selector,
+				currentReplicas: scale.Spec.Replicas,
+				targetResource:  schema.GroupResource{Group: "apps", Resource: "deployments"},
+				scale:           scale,
+			}
+			if err := ctrl.actuate(tc.policy, target, tc.selector, tc.rec); err != nil {
+				t.Fatalf("actuate() error = %v", err)
+			}
+
+			gotResizes := map[string]map[string]map[string]map[string]string{}
+			for _, a := range kube.Actions() {
+				if a.GetVerb() != "patch" || a.GetResource().Resource != "pods" || a.GetSubresource() != "resize" {
+					continue
+				}
+				pa := a.(k8stesting.PatchAction)
+				containers, _ := decode(t, pa.GetPatch())
+				if _, ok := gotResizes[pa.GetName()]; !ok {
+					gotResizes[pa.GetName()] = map[string]map[string]map[string]string{}
+				}
+				for _, c := range containers {
+					cName, _ := c["name"].(string)
+					resMap, _ := c["resources"].(map[string]any)
+					perContainer := map[string]map[string]string{}
+					for _, sec := range []string{"requests", "limits"} {
+						if raw, ok := resMap[sec].(map[string]any); ok {
+							m := map[string]string{}
+							for k, v := range raw {
+								if s, ok := v.(string); ok {
+									m[k] = s
+								}
+							}
+							if len(m) > 0 {
+								perContainer[sec] = m
+							}
+						}
+					}
+					gotResizes[pa.GetName()][cName] = perContainer
+				}
+			}
+
+			if diff := cmp.Diff(tc.wantResizes, gotResizes); diff != "" {
+				t.Errorf("resize patches mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}

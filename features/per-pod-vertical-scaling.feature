@@ -97,3 +97,17 @@ Feature: Per-pod vertical scaling
         | key         | value   | container | cpuRequest |
         | xas.dev/pod | cache-0 | redis     | 300m       |
       And status for "burst-ppv" should still report "900m" CPU for "cache-0"
+
+  Rule: Resource precedence is labelled, then deprecated, then workload
+    For each pod, matching labelled container resources take priority over
+    matching deprecated pod container resources, which in turn take priority
+    over workload resources.
+
+    Example: Labelled entry overrides deprecated pod entry for the same pod
+      Given Deployment "billing" has pod "billing-abc" running container "api"
+      And the recommendation for "billing" includes:
+        | source     | key         | value       | container | cpuRequest |
+        | labelled   | xas.dev/pod | billing-abc | api       | 400m       |
+        | deprecated | xas.dev/pod | billing-abc | api       | 600m       |
+      When the controller actuates vertical scaling for "billing"
+      Then pod "billing-abc" container "api" should resize to "400m" CPU

@@ -456,31 +456,19 @@ func (c *Controller) actuate(policy *xasv1.ScalingPolicy, target *targetState, s
 		}
 	}
 
-	// Actuate Workload Resources via /resize subresource on all matching pods
-	if len(rec.GetWorkloadResources()) > 0 && selector != "" {
+	// Actuate per-pod vertical resources via /resize subresource on all matching pods.
+	hasVerticalRec := len(rec.GetLabelledContainerResources()) > 0 || len(rec.GetPodContainerResources()) > 0 || len(rec.GetWorkloadResources()) > 0
+	if hasVerticalRec && selector != "" {
 		pods, err := c.kubeclientset.CoreV1().Pods(policy.Namespace).List(context.TODO(), metav1.ListOptions{LabelSelector: selector})
-		if err == nil {
+		if err != nil {
+			slog.Error("Failed to list pods for actuation", "policy", policy.Name, "error", err)
+		} else {
 			for i := range pods.Items {
 				pod := &pods.Items[i]
-				for _, res := range rec.GetWorkloadResources() {
-					if res == nil {
-						continue
-					}
+				for _, res := range selectResourcesForPod(pod, rec) {
 					patchPodResize(pod, res.GetContainerName(), res.GetRequests(), res.GetLimits())
 				}
 			}
-		}
-	}
-
-	// Actuate Pod Resources via /resize subresource
-	for _, pr := range rec.GetPodContainerResources() {
-		if pr == nil || !pr.HasContainerResources() {
-			continue
-		}
-		pod, err := c.kubeclientset.CoreV1().Pods(policy.Namespace).Get(context.TODO(), pr.GetPodName(), metav1.GetOptions{})
-		if err == nil {
-			res := pr.GetContainerResources()
-			patchPodResize(pod, res.GetContainerName(), res.GetRequests(), res.GetLimits())
 		}
 	}
 
