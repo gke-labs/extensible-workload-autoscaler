@@ -22,7 +22,7 @@ type config struct {
 	replicas int32
 }
 
-func (r *Recommender) Recommend(*pb.RecommenderDefinition, *pb.ControlMetrics, *pb.ControlMetrics, int32, *pb.Workload) *pb.Recommendation {
+func (r *Recommender) Recommend(*pb.RecommenderDefinition, *pb.ControlMetrics, *pb.ControlMetrics, int32, *pb.Workload, *pb.WorkloadRef) *pb.Recommendation {
 	return nil
 }
 

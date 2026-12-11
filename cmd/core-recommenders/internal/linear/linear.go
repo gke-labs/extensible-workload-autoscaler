@@ -15,7 +15,7 @@ type config struct {
 	target float64
 }
 
-func (r *LinearRecommender) Recommend(def *pb.RecommenderDefinition, state, _ *pb.ControlMetrics, readyReplicas int32, _ *pb.Workload) *pb.Recommendation {
+func (r *LinearRecommender) Recommend(def *pb.RecommenderDefinition, state, _ *pb.ControlMetrics, readyReplicas int32, _ *pb.Workload, _ *pb.WorkloadRef) *pb.Recommendation {
 	cfg, err := parseConfig(def)
 	if err != nil {
 		return pb.Recommendation_builder{

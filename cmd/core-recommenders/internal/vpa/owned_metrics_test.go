@@ -293,7 +293,7 @@ func TestRecommendOwnedMetrics(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			r := &VPARecommender{}
-			got := r.Recommend(pb.RecommenderDefinition_builder{Params: tt.params}.Build(), tt.state, tt.owned, 0, workload)
+			got := r.Recommend(pb.RecommenderDefinition_builder{Params: tt.params}.Build(), tt.state, tt.owned, 0, workload, nil)
 			if len(got.GetWorkloadResources()) == 0 {
 				t.Fatalf("Recommend() returned no workload resources: %s", got.GetMessage())
 			}
@@ -309,7 +309,7 @@ func TestRecommendOwnedMetrics(t *testing.T) {
 
 func TestRecommendNoOwnedData(t *testing.T) {
 	r := &VPARecommender{}
-	got := r.Recommend(pb.RecommenderDefinition_builder{Params: map[string]string{"container": "app"}}.Build(), &pb.ControlMetrics{}, &pb.ControlMetrics{}, 0, nil)
+	got := r.Recommend(pb.RecommenderDefinition_builder{Params: map[string]string{"container": "app"}}.Build(), &pb.ControlMetrics{}, &pb.ControlMetrics{}, 0, nil, nil)
 	if len(got.GetWorkloadResources()) != 0 {
 		t.Fatalf("Recommend() returned workload resources %v, want none without data", got.GetWorkloadResources())
 	}

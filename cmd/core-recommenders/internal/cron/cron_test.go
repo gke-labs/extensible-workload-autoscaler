@@ -92,7 +92,7 @@ func TestCronRecommend(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := rec.Recommend(tc.def, nil, nil, 0, nil); got != nil {
+			if got := rec.Recommend(tc.def, nil, nil, 0, nil, nil); got != nil {
 				t.Errorf("Recommend() = %v, want nil", got)
 			}
 			got := rec.PeriodicRecommend(tc.def)
