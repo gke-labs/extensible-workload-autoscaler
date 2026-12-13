@@ -149,16 +149,22 @@ func (ms *MetricStore) ingestSample(policy *pb.Policy, workload map[string]*pb.P
 	}
 
 	id := newMetricID(def)
-	metricSeries, ok := ms.Series[id]
-	if !ok {
+	metricSeries, exists := ms.Series[id]
+	if !exists {
 		metricSeries = newMetricSeries(def, typ, labels, sample)
-		ms.Series[id] = metricSeries
 	}
 	sid := model.NewSeriesID(labels)
 	series, ok := metricSeries.getSeries(sid)
 	if !ok {
-		series = model.NewSeries(sample.GetResourceName(), labels, typ, metricSeries.Aggregation.NewTimeWindow(def, typ))
+		tw, err := metricSeries.Aggregation.NewTimeWindow(def, typ)
+		if err != nil {
+			return fmt.Errorf("metric %s: %w", def.GetName(), err)
+		}
+		series = model.NewSeries(sample.GetResourceName(), labels, typ, tw)
 		metricSeries.setSeries(sid, series)
+	}
+	if !exists {
+		ms.Series[id] = metricSeries
 	}
 	ms.seriesIngestSample(series, sample, typ, ingestTime)
 	return nil

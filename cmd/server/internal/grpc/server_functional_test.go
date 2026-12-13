@@ -3555,6 +3555,81 @@ func TestValidateMetricDefinition_Aggregation(t *testing.T) {
 			}.Build(),
 			wantErr: true,
 		},
+		{
+			name: "valid_decaying_distribution",
+			metric: pb.MetricDefinition_builder{
+				Name: new("m"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new("DecayingDistribution(10, p99)"),
+						Window: durationpb.New(time.Hour),
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		},
+		{
+			name: "valid_decaying_distribution_quantity",
+			metric: pb.MetricDefinition_builder{
+				Name: new("m"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new("DecayingDistribution(100Mi, p95)"),
+						Window: durationpb.New(24 * time.Hour),
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		},
+		{
+			name: "decaying_distribution_missing_window",
+			metric: pb.MetricDefinition_builder{
+				Name: new("m"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op: new("DecayingDistribution(10, p99)"),
+					}.Build(),
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "decaying_distribution_invalid_bucket_size",
+			metric: pb.MetricDefinition_builder{
+				Name: new("m"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new("DecayingDistribution(invalid, p99)"),
+						Window: durationpb.New(time.Hour),
+					}.Build(),
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "decaying_distribution_invalid_percentile",
+			metric: pb.MetricDefinition_builder{
+				Name: new("m"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new("DecayingDistribution(10, p101)"),
+						Window: durationpb.New(time.Hour),
+					}.Build(),
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "decaying_distribution_malformed_op",
+			metric: pb.MetricDefinition_builder{
+				Name: new("m"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new("DecayingDistribution"),
+						Window: durationpb.New(time.Hour),
+					}.Build(),
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
 	}
 
 	for i, tc := range tests {
@@ -3573,5 +3648,121 @@ func TestValidateMetricDefinition_Aggregation(t *testing.T) {
 				t.Errorf("CreatePolicy() unexpected error: %v", err)
 			}
 		})
+	}
+}
+
+func TestAggregationDecayingDistribution(t *testing.T) {
+	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
+	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
+	defer cleanup()
+	ctx := context.Background()
+
+	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("p1")}.Build()
+	_, err := client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
+		Policy: pb.Policy_builder{
+			Id: id,
+			Metrics: []*pb.MetricDefinition{
+				pb.MetricDefinition_builder{
+					Name: new("cpu_p90"),
+					Aggregation: pb.Aggregation_builder{
+						Temporal: pb.TemporalAggregation_builder{
+							Op:     new("DecayingDistribution(1, p90)"),
+							Window: durationpb.New(10 * time.Second),
+						}.Build(),
+						Series: []*pb.SeriesAggregation{
+							pb.SeriesAggregation_builder{Op: new("Max"), Label: new(label.Pod)}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+				pb.MetricDefinition_builder{
+					Name: new("counter_ignored"),
+					Aggregation: pb.Aggregation_builder{
+						Temporal: pb.TemporalAggregation_builder{
+							Op:     new("DecayingDistribution(1, p90)"),
+							Window: durationpb.New(10 * time.Second),
+						}.Build(),
+						Series: []*pb.SeriesAggregation{
+							pb.SeriesAggregation_builder{Op: new("Max"), Label: new(label.Pod)}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+			},
+		}.Build(),
+	}.Build())
+	if err != nil {
+		t.Fatalf("CreatePolicy failed: %v", err)
+	}
+
+	if _, err := client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{
+		Id: id,
+		Workload: pb.Workload_builder{
+			Pods: []*pb.PodState{
+				pb.PodState_builder{Name: new("pod1"), IsReady: new(true)}.Build(),
+				pb.PodState_builder{Name: new("pod2"), IsReady: new(true)}.Build(),
+			},
+		}.Build(),
+	}.Build()); err != nil {
+		t.Fatalf("UpdateWorkload failed: %v", err)
+	}
+
+	// Counter samples are rejected with InvalidArgument for DecayingDistribution.
+	if _, err := client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
+		ClusterName: new("c1"), Timestamp: timestamppb.New(clk.Now()),
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
+			Namespace: new("ns"), Name: new("p1"),
+			Batches: []*pb.MetricBatch{
+				pb.MetricBatch_builder{PodName: new("pod1"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("counter_ignored"), Counter: new(50.0)}.Build(),
+				}}.Build(),
+			},
+		}.Build()},
+	}.Build()); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("IngestMetrics counter error = %v, want InvalidArgument", err)
+	}
+
+	// First scrape at t=1000: pod1 spikes to 100.5, pod2 is at 20.5.
+	if _, err := client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
+		ClusterName: new("c1"), Timestamp: timestamppb.New(clk.Now()),
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
+			Namespace: new("ns"), Name: new("p1"),
+			Batches: []*pb.MetricBatch{
+				pb.MetricBatch_builder{PodName: new("pod1"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_p90"), Gauge: new(100.5)}.Build(),
+				}}.Build(),
+				pb.MetricBatch_builder{PodName: new("pod2"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_p90"), Gauge: new(20.5)}.Build(),
+				}}.Build(),
+			},
+		}.Build()},
+	}.Build()); err != nil {
+		t.Fatalf("IngestMetrics t0 failed: %v", err)
+	}
+
+	// Advance 4 half-lives (40s): old pod1 spike weight decays to 0.0625.
+	// New pod1 sample of 10.5 has weight 1.0 (total 1.0625; p90 target = 0.95625 <= 1.0 -> bucket [10, 11) => 11).
+	// pod2 remains at bucket [20, 21) => 21. Max across pods => 21.
+	clk.Advance(40 * time.Second)
+	if _, err := client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
+		ClusterName: new("c1"), Timestamp: timestamppb.New(clk.Now()),
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
+			Namespace: new("ns"), Name: new("p1"),
+			Batches: []*pb.MetricBatch{
+				pb.MetricBatch_builder{PodName: new("pod1"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_p90"), Gauge: new(10.5)}.Build(),
+				}}.Build(),
+			},
+		}.Build()},
+	}.Build()); err != nil {
+		t.Fatalf("IngestMetrics t1 failed: %v", err)
+	}
+
+	memStore.CalculateAll()
+	res := getControlMetrics(t, ctx, client, id)
+
+	want := map[string]float64{
+		"cpu_p90": 21.0,
+	}
+	if diff := cmp.Diff(want, res.GetControlMetrics().GetValues(), cmpopts.EquateApprox(0, 0.01)); diff != "" {
+		t.Errorf("ControlMetrics values mismatch (-want +got):\n%s", diff)
 	}
 }

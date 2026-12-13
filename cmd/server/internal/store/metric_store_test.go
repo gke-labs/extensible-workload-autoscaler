@@ -525,7 +525,11 @@ func TestIngestSharedDeprecatedDecayingDistributionSameTimestamp(t *testing.T) {
 	}
 	totalWeight := func() float64 {
 		t.Helper()
-		s, ok := ms.Series[metricID{name: "cpu"}].Aggregation.NewTimeWindow(policy.GetMetrics()[0], model.SampleTypeGauge).Apply()
+		tw, err := ms.Series[metricID{name: "cpu"}].Aggregation.NewTimeWindow(policy.GetMetrics()[0], model.SampleTypeGauge)
+		if err != nil {
+			t.Fatalf("NewTimeWindow() = %v", err)
+		}
+		s, ok := tw.Apply()
 		if !ok {
 			t.Fatalf("TimeWindow.Apply() reported no value")
 		}
@@ -706,6 +710,91 @@ func TestIngestLabelDrop(t *testing.T) {
 		cm := ms.calculate(policy.GetMetrics(), workload, t0)
 		if got, want := cm.GetValues()["active"], 15.0; got != want {
 			t.Errorf("control metric = %v, want %v", got, want)
+		}
+	})
+}
+
+func TestIngestDecayingDistributionTemporal(t *testing.T) {
+	newPolicy := func(op string, halfLife time.Duration, drop []string, seriesSteps ...*pb.SeriesAggregation) *pb.Policy {
+		var labelCfg *pb.LabelFiltering
+		if len(drop) > 0 {
+			labelCfg = pb.LabelFiltering_builder{Drop: drop}.Build()
+		}
+		return pb.Policy_builder{Metrics: []*pb.MetricDefinition{
+			pb.MetricDefinition_builder{
+				Name:  new("mem"),
+				Label: labelCfg,
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new(op),
+						Window: durationpb.New(halfLife),
+					}.Build(),
+					Series: seriesSteps,
+				}.Build(),
+			}.Build(),
+		}}.Build()
+	}
+
+	t.Run("rejects_counter_samples", func(t *testing.T) {
+		policy := newPolicy("DecayingDistribution(1, p90)", time.Hour, nil)
+		ms := NewMetricStore()
+		batch := []*pb.MetricBatch{pb.MetricBatch_builder{
+			Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("mem"), Counter: new(10.0)}.Build()},
+		}.Build()}
+		if err := ms.IngestMetrics(policy, nil, batch, t0); err == nil {
+			t.Fatalf("IngestMetrics() = nil, want error for counter sample")
+		}
+		if metric := ms.Series[metricID{name: "mem"}]; !metric.isEmpty() {
+			t.Errorf("Got series %v for counter sample with DecayingDistribution, want none", metric)
+		}
+	})
+
+	t.Run("rejects_histogram_samples", func(t *testing.T) {
+		policy := newPolicy("DecayingDistribution(1, p90)", time.Hour, nil)
+		ms := NewMetricStore()
+		batch := []*pb.MetricBatch{pb.MetricBatch_builder{
+			Samples: []*pb.MetricSample{pb.MetricSample_builder{
+				Name:      new("mem"),
+				Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"1": 1}, Count: new(uint64(1)), Sum: new(1.0)}.Build(),
+			}.Build()},
+		}.Build()}
+		if err := ms.IngestMetrics(policy, nil, batch, t0); err == nil {
+			t.Fatalf("IngestMetrics() = nil, want error for histogram sample")
+		}
+		if metric := ms.Series[metricID{name: "mem"}]; !metric.isEmpty() {
+			t.Errorf("Got series %v for histogram sample with DecayingDistribution, want none", metric)
+		}
+	})
+
+	t.Run("merges_pods_via_label_drop", func(t *testing.T) {
+		policy := newPolicy("DecayingDistribution(10Mi, p50)", 10*time.Second, []string{"xas.dev/pod"})
+		ms := NewMetricStore()
+		workload := readyPods("pod-a", "pod-b")
+
+		mib := float64(1024 * 1024)
+		// Two pods report at t0: 15Mi (bucket [10Mi, 20Mi)) and 95Mi (bucket [90Mi, 100Mi)).
+		batches1 := []*pb.MetricBatch{
+			pb.MetricBatch_builder{PodName: new("pod-a"), Samples: []*pb.MetricSample{newSample("mem", t0, 15*mib)}}.Build(),
+			pb.MetricBatch_builder{PodName: new("pod-b"), Samples: []*pb.MetricSample{newSample("mem", t0, 95*mib)}}.Build(),
+		}
+		if err := ms.IngestMetrics(policy, workload, batches1, t0); err != nil {
+			t.Fatalf("IngestMetrics() = %v", err)
+		}
+
+		// After 2 half-lives, old weights decay to 0.25 each; two new 25Mi samples add weight 2.0.
+		// Sorted buckets: 10Mi (0.25), 20Mi (2.0), 90Mi (0.25); total 2.5 -> p50 target 1.25 -> bucket [20Mi, 30Mi) => 30Mi.
+		t1 := at(20 * time.Second)
+		batches2 := []*pb.MetricBatch{
+			pb.MetricBatch_builder{PodName: new("pod-a"), Samples: []*pb.MetricSample{newSample("mem", t1, 25*mib)}}.Build(),
+			pb.MetricBatch_builder{PodName: new("pod-b"), Samples: []*pb.MetricSample{newSample("mem", t1, 25*mib)}}.Build(),
+		}
+		if err := ms.IngestMetrics(policy, workload, batches2, t1); err != nil {
+			t.Fatalf("IngestMetrics() = %v", err)
+		}
+
+		cm := ms.calculate(policy.GetMetrics(), workload, t1)
+		if got, want := cm.GetValues()["mem"], 30*mib; got != want {
+			t.Errorf("Control metric = %v, want %v", got, want)
 		}
 	})
 }

@@ -1,10 +1,12 @@
 package aggregation
 
 import (
+	"fmt"
 	"iter"
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
@@ -16,7 +18,7 @@ import (
 type SeriesAggregation interface {
 	// NewTimeWindow creates a new temporal aggregation for a series of samples
 	// of type typ of the given metric.
-	NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) model.TimeWindow
+	NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) (model.TimeWindow, error)
 	// Reduce aggregates the series of a metric as of time now, returning one
 	// aggregate for the global scope, one aggregate per pod for the pod
 	// scope, etc.
@@ -53,9 +55,9 @@ type DimensionalSeriesAggregation struct {
 var _ SeriesAggregation = (*DimensionalSeriesAggregation)(nil)
 
 // NewTimeWindow implements SeriesAggregation.
-func (a *DimensionalSeriesAggregation) NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) model.TimeWindow {
+func (a *DimensionalSeriesAggregation) NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) (model.TimeWindow, error) {
 	if a.WorkloadTimeWindow != nil {
-		return a.WorkloadTimeWindow
+		return a.WorkloadTimeWindow, nil
 	}
 	return NewTimeWindow(def, typ)
 }
@@ -127,7 +129,7 @@ type PipelineSeriesAggregation struct {
 var _ SeriesAggregation = (*PipelineSeriesAggregation)(nil)
 
 // NewTimeWindow implements SeriesAggregation.
-func (a *PipelineSeriesAggregation) NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) model.TimeWindow {
+func (a *PipelineSeriesAggregation) NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) (model.TimeWindow, error) {
 	return NewTimeWindow(def, typ)
 }
 
@@ -216,19 +218,19 @@ func CreateSeriesAggregation(def *pb.MetricDefinition, typ model.SampleType, res
 		// an average of per-pod p95s.
 		merge := MergeDistributionSeriesReducer
 		labelsReducer, containerReducer, podReducer = merge, merge, merge
-		finalTransform = CreatePercentileTransform(parsePercentile(def.GetDistribution().GetPercentile()))
+		finalTransform = CreatePercentileTransform(parseDeprecatedPercentile(def.GetDistribution().GetPercentile()))
 	// For global metrics with decaying distributions, we only build one
 	// distribution for the whole workload (i.e. not one-per-series).
 	case def.HasDeprecatedDecayingDistribution() && (def.GetScope() == "" || def.GetScope() == model.ScopeGlobal):
 		workloadDeprecatedDecayingDistribution = NewDeprecatedDecayingDistributionAggregation(def.GetDeprecatedDecayingDistribution(), typ)
 		// Don't aggregate series, only use the workload-wide time window.
 		podReducer, containerReducer, labelsReducer = nil, nil, nil
-		finalTransform = CreatePercentileTransform(parsePercentile(def.GetDeprecatedDecayingDistribution().GetPercentile()))
+		finalTransform = CreatePercentileTransform(parseDeprecatedPercentile(def.GetDeprecatedDecayingDistribution().GetPercentile()))
 	case def.HasDeprecatedDecayingDistribution():
 		// Idem, with the decaying histograms.
 		merge := CreateMergeDeprecatedDecayingDistributionSeriesReducer(def.GetDeprecatedDecayingDistribution())
 		labelsReducer, containerReducer, podReducer = merge, merge, merge
-		finalTransform = CreatePercentileTransform(parsePercentile(def.GetDeprecatedDecayingDistribution().GetPercentile()))
+		finalTransform = CreatePercentileTransform(parseDeprecatedPercentile(def.GetDeprecatedDecayingDistribution().GetPercentile()))
 	}
 
 	// The scope decides which dimensions are kept.
@@ -415,41 +417,50 @@ func groupBy(aggregates []*SeriesAggregate, reduce SeriesReducer) []*SeriesAggre
 
 // NewTimeWindow returns the time window for a series of samples of type typ of
 // the given metric definition.
-func NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) model.TimeWindow {
+func NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) (model.TimeWindow, error) {
 	switch {
 	case def.HasGauge():
-		return NewLatestAggregation(time.Minute)
+		return NewLatestAggregation(time.Minute), nil
 	case def.HasRate():
-		return NewRateAggregation(def.GetRate().GetWindow().AsDuration(), typ)
+		return NewRateAggregation(def.GetRate().GetWindow().AsDuration(), typ), nil
 	case def.HasDistribution():
 		// Bucket rates over the same freshness window as gauges.
-		return NewDistributionAggregation(time.Minute)
+		return NewDistributionAggregation(time.Minute), nil
 	case def.HasDeprecatedDecayingDistribution():
-		return NewDeprecatedDecayingDistributionAggregation(def.GetDeprecatedDecayingDistribution(), typ)
+		return NewDeprecatedDecayingDistributionAggregation(def.GetDeprecatedDecayingDistribution(), typ), nil
 	case def.HasAggregation():
-		return newTemporalTimeWindow(def.GetAggregation().GetTemporal())
+		return newTemporalTimeWindow(def.GetAggregation().GetTemporal(), typ)
 	default:
-		panic("Not implemented")
+		return nil, fmt.Errorf("metric %q has no supported intent", def.GetName())
 	}
 }
 
-func newTemporalTimeWindow(t *pb.TemporalAggregation) model.TimeWindow {
+func newTemporalTimeWindow(t *pb.TemporalAggregation, typ model.SampleType) (model.TimeWindow, error) {
 	if t == nil {
-		return NewLatestAggregation(time.Minute)
+		return NewLatestAggregation(time.Minute), nil
 	}
 	window := t.GetWindow().AsDuration()
-	switch t.GetOp() {
-	case "Avg":
-		return NewAverageTimeWindow(window)
-	case "Max":
-		return NewMaxAggregation(window)
-	case "Last":
+	switch {
+	case t.GetOp() == "Avg":
+		return NewAverageTimeWindow(window), nil
+	case t.GetOp() == "Max":
+		return NewMaxAggregation(window), nil
+	case t.GetOp() == "Last":
 		if window == 0 {
 			window = time.Minute
 		}
-		return NewLatestAggregation(window)
+		return NewLatestAggregation(window), nil
+	case strings.HasPrefix(t.GetOp(), "DecayingDistribution"):
+		dd, err := ParseDecayingDistribution(t.GetOp())
+		if err != nil {
+			return nil, fmt.Errorf("parsing decaying distribution %q: %w", t.GetOp(), err)
+		}
+		if typ != model.SampleTypeGauge {
+			return nil, fmt.Errorf("decaying distribution: unsupported %s metric type", typ)
+		}
+		return NewDecayingDistributionTimeWindow(window, dd)
 	default:
-		panic("Not implemented")
+		return nil, fmt.Errorf("unsupported temporal aggregation %q", t.GetOp())
 	}
 }
 
@@ -643,7 +654,7 @@ var _ model.TimeWindow = (*DeprecatedDecayingDistributionAggregation)(nil)
 func NewDeprecatedDecayingDistributionAggregation(def *pb.DeprecatedDecayingDistribution, typ model.SampleType) *DeprecatedDecayingDistributionAggregation {
 	halfLife := def.GetHalfLife().AsDuration()
 	// The reference time is set by the first sample.
-	histogram, _ := model.NewDecayingHistogram(time.Time{}, halfLife, def.GetBucketSize())
+	histogram, _ := model.NewDeprecatedDecayingHistogram(time.Time{}, halfLife, def.GetBucketSize())
 	a := &DeprecatedDecayingDistributionAggregation{histogram: histogram}
 	if def.HasRate() {
 		a.rate = NewRateAggregation(def.GetRate().AsDuration(), typ)

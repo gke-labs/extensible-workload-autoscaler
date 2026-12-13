@@ -300,7 +300,10 @@ func TestDimensionalSeriesAggregation_DoesNotMutateSeriesLabels(t *testing.T) {
 		"extra":         "v",
 	}
 	agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "", labels)
-	w := agg.NewTimeWindow(def, model.SampleTypeGauge)
+	w, err := agg.NewTimeWindow(def, model.SampleTypeGauge)
+	if err != nil {
+		t.Fatalf("NewTimeWindow() = %v", err)
+	}
 	ser := model.NewSeries("", labels, model.SampleTypeGauge, w)
 	ser.AddSample(model.Sample{Timestamp: t0, Value: 4.0}, t0)
 
@@ -329,7 +332,10 @@ func TestPipelineSeriesAggregation(t *testing.T) {
 	}
 
 	newSeries := func(agg SeriesAggregation, def *pb.MetricDefinition, labels map[string]string, samples ...model.Sample) *model.Series {
-		w := agg.NewTimeWindow(def, model.SampleTypeGauge)
+		w, err := agg.NewTimeWindow(def, model.SampleTypeGauge)
+		if err != nil {
+			t.Fatalf("NewTimeWindow() = %v", err)
+		}
 		s := model.NewSeries("", labels, model.SampleTypeGauge, w)
 		for _, sample := range samples {
 			s.AddSample(sample, sample.Timestamp)

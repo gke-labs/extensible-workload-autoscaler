@@ -22,8 +22,8 @@ type DecayingHistogram struct {
 	TotalWeight float64
 }
 
-// NewDecayingHistogram creates a new decaying histogram.
-func NewDecayingHistogram(now time.Time, halfLife time.Duration, bucketSizeStr string) (*DecayingHistogram, error) {
+// NewDeprecatedDecayingHistogram creates a new decaying histogram.
+func NewDeprecatedDecayingHistogram(now time.Time, halfLife time.Duration, bucketSizeStr string) (*DecayingHistogram, error) {
 	// Parse bucket size (supports "0.1", "100Mi", etc.)
 	// For now, simple float parsing. TODO: Add resource quantity parsing.
 	bucketSize, err := strconv.ParseFloat(bucketSizeStr, 64)
@@ -31,6 +31,18 @@ func NewDecayingHistogram(now time.Time, halfLife time.Duration, bucketSizeStr s
 		return nil, fmt.Errorf("invalid bucket size: %w", err)
 	}
 
+	return NewDecayingHistogram(now, halfLife, bucketSize)
+}
+
+// NewDecayingHistogram creates a new decaying histogram with the
+// given positive bucket size and half-life.
+func NewDecayingHistogram(now time.Time, halfLife time.Duration, bucketSize float64) (*DecayingHistogram, error) {
+	if bucketSize <= 0 || math.IsNaN(bucketSize) || math.IsInf(bucketSize, 0) {
+		return nil, fmt.Errorf("bucket size must be positive, got %v", bucketSize)
+	}
+	if halfLife <= 0 {
+		return nil, fmt.Errorf("half-life must be positive, got %v", halfLife)
+	}
 	return &DecayingHistogram{
 		HalfLife:      halfLife,
 		BucketSize:    bucketSize,

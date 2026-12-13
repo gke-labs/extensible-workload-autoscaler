@@ -114,9 +114,9 @@ func CreatePercentileTransform(p float64) SeriesTransform {
 	}
 }
 
-// parsePercentile parses a percentile such as "p95" or "95" into the [0, 1]
+// parseDeprecatedPercentile parses a percentile such as "p95" or "95" into the [0, 1]
 // range, defaulting to 0.95.
-func parsePercentile(s string) float64 {
+func parseDeprecatedPercentile(s string) float64 {
 	if len(s) > 0 {
 		cleanStr := s
 		if len(s) > 1 && (s[0] == 'p' || s[0] == 'P') {

@@ -96,7 +96,7 @@ func CreateMergeDeprecatedDecayingDistributionSeriesReducer(def *pb.DeprecatedDe
 	halfLife := def.GetHalfLife().AsDuration()
 	return func(samples iter.Seq[model.Sample]) model.Sample {
 		// The reference time is set by the first merged histogram.
-		merged, err := model.NewDecayingHistogram(time.Time{}, halfLife, def.GetBucketSize())
+		merged, err := model.NewDeprecatedDecayingHistogram(time.Time{}, halfLife, def.GetBucketSize())
 		if err != nil {
 			return model.Sample{}
 		}
