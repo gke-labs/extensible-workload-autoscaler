@@ -1,12 +1,19 @@
 package internal
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
+	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
 
+	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	xasv1 "github.com/gke-labs/extensible-workload-autoscaler/api/xas/v1"
 )
 
@@ -173,5 +180,135 @@ func TestPolicyEventHandler(t *testing.T) {
 				t.Errorf("Workqueue length = %d, want %d", got, tc.wantLen)
 			}
 		})
+	}
+}
+
+func TestGetTargetStateDaemonSet(t *testing.T) {
+	ds := &appsv1.DaemonSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: "prod",
+			Name:      "agent",
+		},
+		Spec: appsv1.DaemonSetSpec{
+			Selector: &metav1.LabelSelector{
+				MatchLabels: map[string]string{"app": "agent"},
+			},
+		},
+		Status: appsv1.DaemonSetStatus{
+			DesiredNumberScheduled: 3,
+		},
+	}
+	dsNoSelector := &appsv1.DaemonSet{
+		ObjectMeta: metav1.ObjectMeta{
+			Namespace: "prod",
+			Name:      "no-selector",
+		},
+	}
+
+	daemonSets := map[string]*appsv1.DaemonSet{
+		"/apis/apps/v1/namespaces/prod/daemonsets/agent":       ds,
+		"/apis/apps/v1/namespaces/prod/daemonsets/no-selector": dsNoSelector,
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if obj, ok := daemonSets[r.URL.Path]; ok {
+			_ = json.NewEncoder(w).Encode(obj)
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(&metav1.Status{
+			TypeMeta: metav1.TypeMeta{APIVersion: "v1", Kind: "Status"},
+			Status:   metav1.StatusFailure,
+			Reason:   metav1.StatusReasonNotFound,
+			Code:     http.StatusNotFound,
+			Message:  "not found",
+		})
+	}))
+	t.Cleanup(srv.Close)
+
+	kubeClient, err := kubernetes.NewForConfig(&rest.Config{Host: srv.URL})
+	if err != nil {
+		t.Fatalf("Creating kube client: %v", err)
+	}
+	c := &Controller{kubeclientset: kubeClient}
+
+	tests := []struct {
+		name         string
+		ref          xasv1.CrossVersionObjectReference
+		wantSelector string
+		wantReplicas int32
+		wantErr      bool
+	}{
+		{
+			name:         "apps_v1_daemonset",
+			ref:          xasv1.CrossVersionObjectReference{APIVersion: "apps/v1", Kind: "DaemonSet", Name: "agent"},
+			wantSelector: "app=agent",
+			wantReplicas: 3,
+		},
+		{
+			name:         "default_apiversion_daemonset",
+			ref:          xasv1.CrossVersionObjectReference{Kind: "DaemonSet", Name: "agent"},
+			wantSelector: "app=agent",
+			wantReplicas: 3,
+		},
+		{
+			name:    "missing_daemonset",
+			ref:     xasv1.CrossVersionObjectReference{APIVersion: "apps/v1", Kind: "DaemonSet", Name: "does-not-exist"},
+			wantErr: true,
+		},
+		{
+			name:    "daemonset_without_selector",
+			ref:     xasv1.CrossVersionObjectReference{APIVersion: "apps/v1", Kind: "DaemonSet", Name: "no-selector"},
+			wantErr: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			policy := &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "prod", Name: "agent-policy"},
+				Spec:       xasv1.ScalingPolicySpec{ScaleTargetRef: tc.ref},
+			}
+			got, err := c.getTargetState(policy)
+			if tc.wantErr {
+				if err == nil {
+					t.Fatalf("Expected error, got target %+v", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Unexpected error: %v", err)
+			}
+			if got.selector != tc.wantSelector {
+				t.Errorf("Selector = %q, want %q", got.selector, tc.wantSelector)
+			}
+			if got.currentReplicas != tc.wantReplicas {
+				t.Errorf("CurrentReplicas = %d, want %d", got.currentReplicas, tc.wantReplicas)
+			}
+			if got.scale != nil {
+				t.Errorf("Expected nil scale for DaemonSet, got %+v", got.scale)
+			}
+		})
+	}
+}
+
+func TestActuateDaemonSetSkipsHorizontalScaling(t *testing.T) {
+	c := &Controller{}
+	policy := &xasv1.ScalingPolicy{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "prod", Name: "agent-policy"},
+		Spec: xasv1.ScalingPolicySpec{
+			ScaleTargetRef: xasv1.CrossVersionObjectReference{APIVersion: "apps/v1", Kind: "DaemonSet", Name: "agent"},
+		},
+	}
+	target := &targetState{
+		name:            "agent",
+		selector:        "app=agent",
+		currentReplicas: 3,
+		scale:           nil,
+	}
+	rec := pb.Recommendation_builder{Replicas: new(int32(5))}.Build()
+
+	if err := c.actuate(policy, target, target.selector, rec); err != nil {
+		t.Fatalf("Expected actuate to skip horizontal scaling for DaemonSet, got error: %v", err)
 	}
 }

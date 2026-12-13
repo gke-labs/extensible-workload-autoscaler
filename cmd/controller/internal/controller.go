@@ -193,16 +193,9 @@ func (c *Controller) handleRecommendation(resp *pb.ArbitratedRecommendationsEven
 		return fmt.Errorf("no cached selector for policy; it has not been reconciled yet")
 	}
 
-	// The /scale subresource carries the current replica count and works for
-	// any scalable resource, not just Deployments.
-	targetResource, err := c.scaleTargetResource(policy.Spec.ScaleTargetRef)
+	target, err := c.getTargetState(policy)
 	if err != nil {
-		return fmt.Errorf("resolving scale target: %w", err)
-	}
-	scale, err := c.scaleClient.Scales(policy.Namespace).
-		Get(context.TODO(), targetResource, policy.Spec.ScaleTargetRef.Name, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("getting scale for %s %s: %w", targetResource, policy.Spec.ScaleTargetRef.Name, err)
+		return err
 	}
 
 	// actuate and updateStatus operate on a ArbitratedRecommendation, which
@@ -214,11 +207,67 @@ func (c *Controller) handleRecommendation(resp *pb.ArbitratedRecommendationsEven
 	}.Build()
 
 	if recResp.HasRecommendation() {
-		if err := c.actuate(policy, targetResource, scale, selector, recResp.GetRecommendation()); err != nil {
+		if err := c.actuate(policy, target, selector, recResp.GetRecommendation()); err != nil {
 			return fmt.Errorf("actuating: %w", err)
 		}
 	}
-	return c.updateStatus(policy, scale, selector, recResp)
+	return c.updateStatus(policy, target, selector, recResp)
+}
+
+// targetState holds the selector and replica count of the workload targeted by
+// a ScalingPolicy, plus its /scale subresource when the target supports it.
+type targetState struct {
+	name            string
+	selector        string
+	currentReplicas int32
+	targetResource  schema.GroupResource
+	scale           *autoscalingv1.Scale
+}
+
+func isDaemonSetRef(ref xasv1.CrossVersionObjectReference) bool {
+	return ref.Kind == "DaemonSet" && (ref.APIVersion == "" || ref.APIVersion == "apps/v1")
+}
+
+// getTargetState fetches the selector and current replica count of the target
+// workload. DaemonSets do not expose a /scale subresource, so they are read
+// directly via the AppsV1 client.
+func (c *Controller) getTargetState(policy *xasv1.ScalingPolicy) (*targetState, error) {
+	ref := policy.Spec.ScaleTargetRef
+	if isDaemonSetRef(ref) {
+		ds, err := c.kubeclientset.AppsV1().DaemonSets(policy.Namespace).Get(context.TODO(), ref.Name, metav1.GetOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("getting DaemonSet %s: %w", ref.Name, err)
+		}
+		if ds.Spec.Selector == nil {
+			return nil, fmt.Errorf("DaemonSet %s has no selector", ref.Name)
+		}
+		sel, err := metav1.LabelSelectorAsSelector(ds.Spec.Selector)
+		if err != nil {
+			return nil, fmt.Errorf("parsing selector for DaemonSet %s: %w", ref.Name, err)
+		}
+		return &targetState{
+			name:            ds.Name,
+			selector:        sel.String(),
+			currentReplicas: ds.Status.DesiredNumberScheduled,
+		}, nil
+	}
+
+	targetResource, err := c.scaleTargetResource(ref)
+	if err != nil {
+		return nil, fmt.Errorf("resolving scale target: %w", err)
+	}
+	sc, err := c.scaleClient.Scales(policy.Namespace).
+		Get(context.TODO(), targetResource, ref.Name, metav1.GetOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("getting scale for %s %s: %w", targetResource, ref.Name, err)
+	}
+	return &targetState{
+		name:            sc.Name,
+		selector:        sc.Status.Selector,
+		currentReplicas: sc.Spec.Replicas,
+		targetResource:  targetResource,
+		scale:           sc,
+	}, nil
 }
 
 // scaleTargetResource resolves a policy's scaleTargetRef (apiVersion + kind)
@@ -338,17 +387,12 @@ func (c *Controller) reconcilePolicy(policy *xasv1.ScalingPolicy) error {
 		return nil // Do not retry until policy is updated
 	}
 
-	// 1. Get the target workload's /scale subresource and cache its selector.
-	targetResource, err := c.scaleTargetResource(policy.Spec.ScaleTargetRef)
+	// 1. Get the target workload's selector and cache it.
+	target, err := c.getTargetState(policy)
 	if err != nil {
-		return fmt.Errorf("resolving scale target: %w", err)
+		return err
 	}
-	scale, err := c.scaleClient.Scales(policy.Namespace).
-		Get(context.TODO(), targetResource, policy.Spec.ScaleTargetRef.Name, metav1.GetOptions{})
-	if err != nil {
-		return fmt.Errorf("getting scale for %s %s: %w", targetResource, policy.Spec.ScaleTargetRef.Name, err)
-	}
-	selector := scale.Status.Selector
+	selector := target.selector
 	c.state.setSelector(policyIDOf(policy), selector)
 
 	// 2. Push Policy to Server
@@ -369,19 +413,23 @@ func (c *Controller) reconcilePolicy(policy *xasv1.ScalingPolicy) error {
 // horizontal scaling via the /scale subresource, in-place vertical scaling via
 // the pod /resize subresource, and the eviction fallback for infeasible
 // resizes when configured by the policy.
-func (c *Controller) actuate(policy *xasv1.ScalingPolicy, targetResource schema.GroupResource, scale *autoscalingv1.Scale, selector string, rec *pb.Recommendation) error {
-	deploymentName := scale.Name
-	currentReplicas := scale.Spec.Replicas
+func (c *Controller) actuate(policy *xasv1.ScalingPolicy, target *targetState, selector string, rec *pb.Recommendation) error {
+	deploymentName := target.name
+	currentReplicas := target.currentReplicas
 	slog.Info("Recommendation", "deployment", deploymentName, "replicas", proto.ValueOrNil(rec.HasReplicas(), rec.GetReplicas), "currentReplicas", currentReplicas)
 
 	// If there's a horizontal recommendation, and it differs from the workload's current value, actuate.
 	if rec.HasReplicas() && currentReplicas != rec.GetReplicas() {
-		slog.Info("SCALING", "deployment", deploymentName, "from", currentReplicas, "to", rec.GetReplicas())
-		scaleCopy := scale.DeepCopy()
-		scaleCopy.Spec.Replicas = rec.GetReplicas()
-		if _, err := c.scaleClient.Scales(policy.Namespace).
-			Update(context.TODO(), targetResource, scaleCopy, metav1.UpdateOptions{}); err != nil {
-			return err
+		if target.scale == nil {
+			slog.Warn("Skipping horizontal scaling for target without /scale subresource", "workload", deploymentName, "kind", policy.Spec.ScaleTargetRef.Kind)
+		} else {
+			slog.Info("SCALING", "deployment", deploymentName, "from", currentReplicas, "to", rec.GetReplicas())
+			scaleCopy := target.scale.DeepCopy()
+			scaleCopy.Spec.Replicas = rec.GetReplicas()
+			if _, err := c.scaleClient.Scales(policy.Namespace).
+				Update(context.TODO(), target.targetResource, scaleCopy, metav1.UpdateOptions{}); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -453,16 +501,16 @@ func (c *Controller) actuate(policy *xasv1.ScalingPolicy, targetResource schema.
 }
 
 // updateStatus populates the ScalingPolicy status from the target workload's
-// scale and the server's recommendation response, then persists it via
+// state and the server's recommendation response, then persists it via
 // UpdateStatus.
-func (c *Controller) updateStatus(policy *xasv1.ScalingPolicy, scale *autoscalingv1.Scale, selector string, resp *pb.ArbitratedRecommendation) error {
+func (c *Controller) updateStatus(policy *xasv1.ScalingPolicy, target *targetState, selector string, resp *pb.ArbitratedRecommendation) error {
 	rec := resp.GetRecommendation()
 	policyCopy := policy.DeepCopy()
-	policyCopy.Status.CurrentReplicas = scale.Spec.Replicas
-	if rec.HasReplicas() {
+	policyCopy.Status.CurrentReplicas = target.currentReplicas
+	if rec.HasReplicas() && target.scale != nil {
 		policyCopy.Status.DesiredReplicas = rec.GetReplicas()
 	} else {
-		policyCopy.Status.DesiredReplicas = scale.Spec.Replicas
+		policyCopy.Status.DesiredReplicas = target.currentReplicas
 	}
 	policyCopy.Status.LastUpdated = time.Now().Format(time.RFC3339)
 	policyCopy.Status.Selector = selector

@@ -61,6 +61,10 @@ rules:
   - apiGroups: ["*"]
     resources: ["*/scale"]
     verbs: ["get", "update", "patch"]
+  # Read DaemonSets (which do not expose the /scale subresource)
+  - apiGroups: ["apps"]
+    resources: ["daemonsets"]
+    verbs: ["get"]
   # Read Pods for workload sync and delete for eviction fallback
   - apiGroups: [""]
     resources: ["pods"]
