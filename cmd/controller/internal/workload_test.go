@@ -107,9 +107,46 @@ func TestBuildPodState(t *testing.T) {
 			tc.want.SetName(pod.Name)
 			tc.want.SetNodeName(pod.Spec.NodeName)
 			tc.want.SetContainers([]*pb.ContainerState{})
-			if diff := cmp.Diff(tc.want, buildPodState(pod), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
+			if diff := cmp.Diff(tc.want, buildPodState(pod, nil), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
 				t.Errorf("buildPodState() mismatch (-want +got):\n%s", diff)
 			}
 		})
 	}
+}
+
+func TestBuildPodStateLabels(t *testing.T) {
+	node := &corev1.Node{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:   "gpu-1",
+			Labels: map[string]string{"gpu-tier": "a100", "topology.kubernetes.io/zone": "us-central1-a"},
+		},
+	}
+	lister := newTestNodeLister(t, node)
+
+	t.Run("populates_pod_and_node_labels", func(t *testing.T) {
+		pod := newPod(withMeta("default", "infer-a1b2", map[string]string{"app": "infer"}), withNodeName("gpu-1"))
+		got := buildPodState(pod, lister)
+		want := pb.PodState_builder{
+			Name:       new("infer-a1b2"),
+			NodeName:   new("gpu-1"),
+			Phase:      new(""),
+			Containers: []*pb.ContainerState{},
+			Labels:     map[string]string{"app": "infer"},
+			NodeLabels: map[string]string{"gpu-tier": "a100", "topology.kubernetes.io/zone": "us-central1-a"},
+		}.Build()
+		if diff := cmp.Diff(want, got, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
+			t.Errorf("buildPodState() mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("missing_node_leaves_node_labels_unset", func(t *testing.T) {
+		pod := newPod(withMeta("default", "infer-x9y8", map[string]string{"app": "infer"}), withNodeName("gpu-missing"))
+		got := buildPodState(pod, lister)
+		if got.GetNodeLabels() != nil {
+			t.Errorf("GetNodeLabels() = %v, want nil", got.GetNodeLabels())
+		}
+		if diff := cmp.Diff(map[string]string{"app": "infer"}, got.GetLabels()); diff != "" {
+			t.Errorf("GetLabels() mismatch (-want +got):\n%s", diff)
+		}
+	})
 }

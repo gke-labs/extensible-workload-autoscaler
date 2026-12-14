@@ -141,6 +141,16 @@ Feature: Per-pod vertical scaling
       When the per-pod vertical recommender evaluates DaemonSet "log-agent"
       Then the "worker-east" CPU request for "fluentbit" should be at least "800m"
 
+    Example: Node-labelled slice retains history across replacement on another node
+      Given nodes "gpu-1" and "gpu-3" carry label "gpu-tier=a100"
+      And Deployment "infer" slices "server" sizing by node label "gpu-tier"
+      And "a100" nodes observed pod lifecycle and CPU usage:
+        | pod        | node  | duration | cpuUsage | outcome                    |
+        | infer-a1b2 | gpu-1 | 1h       | 900m     | evicted under EvictOnFailure |
+        | infer-x9y8 | gpu-3 | 1m       | 200m     | running 2m after eviction  |
+      When the per-pod vertical recommender evaluates Deployment "infer"
+      Then the "a100" CPU request for "server" should be at least "900m"
+
   Rule: Server arbitrates labelled recommendations across active recommenders
     Active recommenders are merged by label key, label value, and container,
     taking the maximum per resource. DryRun recommenders are excluded from the
