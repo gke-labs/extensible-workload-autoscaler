@@ -150,3 +150,64 @@ func TestBuildPodStateLabels(t *testing.T) {
 		}
 	})
 }
+
+func TestBuildPodStatePodLevelResources(t *testing.T) {
+	tests := []struct {
+		name string
+		pod  *corev1.Pod
+		want *pb.PodState
+	}{
+		{
+			name: "requests_and_limits",
+			pod: newPod(
+				withPodResources(rl("cpu", "500m", "memory", "256Mi"), rl("cpu", "1", "memory", "512Mi")),
+				withContainer("app", rl("cpu", "100m"), nil),
+			),
+			want: pb.PodState_builder{
+				Name:     new("p"),
+				Requests: map[string]string{"cpu": "500m", "memory": "256Mi"},
+				Limits:   map[string]string{"cpu": "1", "memory": "512Mi"},
+				Containers: []*pb.ContainerState{
+					pb.ContainerState_builder{Name: new("app"), Requests: map[string]string{"cpu": "100m"}}.Build(),
+				},
+			}.Build(),
+		},
+		{
+			name: "requests_only",
+			pod: newPod(
+				withPodResources(rl("cpu", "250m"), nil),
+			),
+			want: pb.PodState_builder{
+				Name:       new("p"),
+				Requests:   map[string]string{"cpu": "250m"},
+				Containers: []*pb.ContainerState{},
+			}.Build(),
+		},
+		{
+			name: "empty_pod_resources",
+			pod: newPod(
+				withPodResources(nil, nil),
+			),
+			want: pb.PodState_builder{
+				Name:       new("p"),
+				Containers: []*pb.ContainerState{},
+			}.Build(),
+		},
+		{
+			name: "no_pod_resources",
+			pod:  newPod(),
+			want: pb.PodState_builder{
+				Name:       new("p"),
+				Containers: []*pb.ContainerState{},
+			}.Build(),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if diff := cmp.Diff(tc.want, buildPodState(tc.pod, nil), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
+				t.Errorf("BuildPodState mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
