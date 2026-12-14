@@ -2391,10 +2391,11 @@ type TemporalAggregation_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	// The time window aggregation operator: "Avg", "Last", "Max", or
-	// "DecayingDistribution(<bucketSize>,<percentile>)" where <bucketSize> is a
-	// Kubernetes quantity (e.g. "100Mi", "0.1") and <percentile> is a percentile,
-	// "DecayingDistribution(10, p99)". DecayingDistribution only supports gauge
-	// metrics.
+	// "DecayingDistribution(<bucketSize>,<percentile>)".
+	//
+	// For DecayingDistribution, <bucketSize> is a Kubernetes quantity (e.g.
+	// "100Mi", "0.1") and <percentile> is a percentile, e.g.
+	// "DecayingDistribution(10, p99)". Only supports gauge metrics.
 	Op *string
 	// The duration of the temporal aggregation window. For decaying
 	// distribution, it is its half-life.
@@ -2506,10 +2507,17 @@ func (x *SeriesAggregation) ClearLabel() {
 type SeriesAggregation_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// The cross-series aggregation operator: "Min", "Max", "Sum", or "Avg".
+	// The cross-series aggregation operator: "Min", "Max", "Sum", "Avg",
+	// "CPUUtilization", or "MemoryUtilization".
+	//
+	// "CPUUtilization" and "MemoryUtilization" aggregate container usage metrics
+	// into Pod utilization. They require both the "xas.dev/container" and
+	// "xas.dev/pod" labels.
 	Op *string
-	// The label to aggregate and remove.  Optional: if empty, aggregates and
+	// The label to aggregate and remove. Optional: if empty, aggregates and
 	// removes all remaining labels.
+	//
+	// Must be "xas.dev/container" for "CPUUtilization" and "MemoryUtilization".
 	Label *string
 }
 
@@ -3349,9 +3357,9 @@ type ContainerState_builder struct {
 
 	// The name of the container.
 	Name *string
-	// Maps a resource to its target (i.e. spec) requested value (e.g. 'cpu: 5m', 'memory: 10Mi').
+	// Maps a resource to its requested value (e.g. 'cpu: 5m', 'memory: 10Mi').
 	Requests map[string]string
-	// Maps a resource to its target (i.e. spec) limit value (e.g. 'cpu: 500m', 'memory: 1Gi').
+	// Maps a resource to its limit value (e.g. 'cpu: 5m', 'memory: 10Mi').
 	Limits map[string]string
 }
 

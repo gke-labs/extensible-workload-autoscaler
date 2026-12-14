@@ -131,7 +131,7 @@ func policyWithRecommenderName(name string) *ScalingPolicy {
 	})
 }
 
-func policyWithSeriesAggregationOp(op string) *ScalingPolicy {
+func policyWithSeriesAggregation(op, label string) *ScalingPolicy {
 	return newValidScalingPolicy(func(p *ScalingPolicy) {
 		p.Spec.Metrics = []MetricDefinition{
 			{
@@ -140,13 +140,18 @@ func policyWithSeriesAggregationOp(op string) *ScalingPolicy {
 				Aggregation: &Aggregation{
 					Series: []SeriesAggregation{
 						{
-							Op: op,
+							Op:    op,
+							Label: label,
 						},
 					},
 				},
 			},
 		}
 	})
+}
+
+func policyWithSeriesAggregationOp(op string) *ScalingPolicy {
+	return policyWithSeriesAggregation(op, "")
 }
 
 func TestScalingPolicyValidationValidCases(t *testing.T) {
@@ -188,6 +193,14 @@ func TestScalingPolicyValidationValidCases(t *testing.T) {
 		{
 			name: "series_aggregation_op_max",
 			obj:  policyWithSeriesAggregationOp("Max"),
+		},
+		{
+			name: "series_aggregation_op_cpu_utilization",
+			obj:  policyWithSeriesAggregation("CPUUtilization", "xas.dev/container"),
+		},
+		{
+			name: "series_aggregation_op_memory_utilization",
+			obj:  policyWithSeriesAggregation("MemoryUtilization", "xas.dev/container"),
 		},
 		{
 			name: "series_aggregation_op_omitted",
@@ -277,12 +290,12 @@ func TestScalingPolicyValidationInvalidCases(t *testing.T) {
 		{
 			name:          "series_aggregation_op_unsupported",
 			obj:           policyWithSeriesAggregationOp("Median"),
-			errorContains: `spec.metrics[0].aggregation.series[0].op: Unsupported value: "Median": supported values: "Sum", "Avg", "Min", "Max"`,
+			errorContains: `spec.metrics[0].aggregation.series[0].op: Unsupported value: "Median": supported values: "Sum", "Avg", "Min", "Max", "CPUUtilization", "MemoryUtilization"`,
 		},
 		{
 			name:          "series_aggregation_op_wrong_case",
 			obj:           policyWithSeriesAggregationOp("sum"),
-			errorContains: `spec.metrics[0].aggregation.series[0].op: Unsupported value: "sum": supported values: "Sum", "Avg", "Min", "Max"`,
+			errorContains: `spec.metrics[0].aggregation.series[0].op: Unsupported value: "sum": supported values: "Sum", "Avg", "Min", "Max", "CPUUtilization", "MemoryUtilization"`,
 		},
 	}
 

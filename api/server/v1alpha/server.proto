@@ -289,10 +289,11 @@ message Aggregation {
 // TemporalAggregation defines aggregation over a time window for each time-series.
 message TemporalAggregation {
   // The time window aggregation operator: "Avg", "Last", "Max", or
-  // "DecayingDistribution(<bucketSize>,<percentile>)" where <bucketSize> is a
-  // Kubernetes quantity (e.g. "100Mi", "0.1") and <percentile> is a percentile,
-  // "DecayingDistribution(10, p99)". DecayingDistribution only supports gauge
-  // metrics.
+  // "DecayingDistribution(<bucketSize>,<percentile>)".
+  //
+  // For DecayingDistribution, <bucketSize> is a Kubernetes quantity (e.g.
+  // "100Mi", "0.1") and <percentile> is a percentile, e.g.
+  // "DecayingDistribution(10, p99)". Only supports gauge metrics.
   string op = 1 [(google.api.field_behavior) = REQUIRED];
   // The duration of the temporal aggregation window. For decaying
   // distribution, it is its half-life.
@@ -301,10 +302,17 @@ message TemporalAggregation {
 
 // SeriesAggregation defines one cross-series aggregation step.
 message SeriesAggregation {
-  // The cross-series aggregation operator: "Min", "Max", "Sum", or "Avg".
+  // The cross-series aggregation operator: "Min", "Max", "Sum", "Avg",
+  // "CPUUtilization", or "MemoryUtilization".
+  //
+  // "CPUUtilization" and "MemoryUtilization" aggregate container usage metrics
+  // into Pod utilization. They require both the "xas.dev/container" and
+  // "xas.dev/pod" labels.
   string op = 1 [(google.api.field_behavior) = REQUIRED];
-  // The label to aggregate and remove.  Optional: if empty, aggregates and
-	// removes all remaining labels.
+  // The label to aggregate and remove. Optional: if empty, aggregates and
+  // removes all remaining labels.
+  //
+  // Must be "xas.dev/container" for "CPUUtilization" and "MemoryUtilization".
   string label = 2 [(google.api.field_behavior) = OPTIONAL];
 }
 
@@ -368,16 +376,16 @@ message PodState {
   // Pod labels attached to this pod.
   map<string, string> labels = 9 [(google.api.field_behavior) = OPTIONAL];
   // Labels from the node where this pod runs (or ran).
-  map<string, string> node_labels = 10 [(google.api.field_behavior) = OPTIONAL];
+  map<string, string> node_labels = 10 [(google.api.field_behavior) = OPTIONAL]; 
 }
 
 // ContainerState represents the state of a given container instance.
 message ContainerState {
   // The name of the container.
   string name = 1 [(google.api.field_behavior) = OPTIONAL];
-  // Maps a resource to its target (i.e. spec) requested value (e.g. 'cpu: 5m', 'memory: 10Mi').
+  // Maps a resource to its requested value (e.g. 'cpu: 5m', 'memory: 10Mi').
   map<string, string> requests = 2 [(google.api.field_behavior) = OPTIONAL];
-  // Maps a resource to its target (i.e. spec) limit value (e.g. 'cpu: 500m', 'memory: 1Gi').
+  // Maps a resource to its limit value (e.g. 'cpu: 5m', 'memory: 10Mi').
   map<string, string> limits = 3 [(google.api.field_behavior) = OPTIONAL];
 }
 
