@@ -86,6 +86,19 @@ Feature: Per-pod vertical scaling
         | DaemonSet   | log-agent | fluentbit | (none)   | kubernetes.io/hostname |
         | Deployment  | infer     | server    | gpu-tier | gpu-tier               |
 
+    Scenario Outline: Recommender rejects non-decaying custom metrics
+      Given Deployment "api" defines a <metricType> metric "pod_cpu_custom":
+        | scope        |
+        | PodContainer |
+      And "api" configures per-pod-vertical with cpu-metric "pod_cpu_custom"
+      When the ScalingPolicy for "api" is evaluated
+      Then "api" should report that "pod_cpu_custom" must be a decayingDistribution
+
+      Examples:
+        | metricType |
+        | gauge      |
+        | rate       |
+
   Rule: Server arbitrates labelled recommendations across active recommenders
     Active recommenders are merged by label key, label value, and container,
     taking the maximum per resource. DryRun recommenders are excluded from the

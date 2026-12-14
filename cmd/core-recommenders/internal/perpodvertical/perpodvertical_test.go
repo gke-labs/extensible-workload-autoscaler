@@ -2,7 +2,9 @@ package perpodvertical
 
 import (
 	stdcmp "cmp"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"google.golang.org/protobuf/testing/protocmp"
@@ -120,6 +122,113 @@ func TestPerPodVerticalOwnedMetricsDefaults(t *testing.T) {
 				defaultOwnedMetric("memory", tc.wantSlice),
 			}
 			if diff := cmp.Diff(want, got, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
+				t.Errorf("OwnedMetrics() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+}
+
+func TestPerPodVerticalOwnedMetricsCustomMetrics(t *testing.T) {
+	customDecaying := func(dropLabels ...string) *pb.MetricDefinition {
+		var labelFilter *pb.LabelFiltering
+		if len(dropLabels) > 0 {
+			labelFilter = pb.LabelFiltering_builder{Drop: dropLabels}.Build()
+		}
+		return pb.MetricDefinition_builder{
+			Name:        new("pod_cpu_custom"),
+			Provider:    new("prometheus"),
+			Params:      map[string]string{"query": "container_cpu"},
+			Label:       labelFilter,
+			Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(false)}.Build(),
+			Aggregation: pb.Aggregation_builder{
+				Temporal: pb.TemporalAggregation_builder{
+					Op:     new("DecayingDistribution(0.02,p95)"),
+					Window: durationpb.New(12 * time.Hour),
+				}.Build(),
+			}.Build(),
+		}.Build()
+	}
+
+	tests := []struct {
+		name          string
+		params        map[string]string
+		policyMetrics []*pb.MetricDefinition
+		workloadRef   *pb.WorkloadRef
+		want          []*pb.MetricDefinition
+		wantErr       string
+	}{
+		{
+			name:   "rejects_gauge_custom_metric",
+			params: map[string]string{"container": "app", "cpu-metric": "pod_cpu_custom"},
+			policyMetrics: []*pb.MetricDefinition{
+				pb.MetricDefinition_builder{
+					Name:  new("pod_cpu_custom"),
+					Scope: new("PodContainer"),
+					Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build(),
+				}.Build(),
+			},
+			workloadRef: pb.WorkloadRef_builder{Kind: new("Deployment"), Name: new("api")}.Build(),
+			wantErr:     `"pod_cpu_custom" must use a DecayingDistribution temporal aggregation`,
+		},
+		{
+			name:   "rejects_rate_custom_metric",
+			params: map[string]string{"container": "app", "cpu-metric": "pod_cpu_custom"},
+			policyMetrics: []*pb.MetricDefinition{
+				pb.MetricDefinition_builder{
+					Name:  new("pod_cpu_custom"),
+					Scope: new("PodContainer"),
+					Rate:  pb.Rate_builder{Window: durationpb.New(time.Minute)}.Build(),
+				}.Build(),
+			},
+			workloadRef: pb.WorkloadRef_builder{Kind: new("Deployment"), Name: new("api")}.Build(),
+			wantErr:     `"pod_cpu_custom" must use a DecayingDistribution temporal aggregation`,
+		},
+		{
+			name:        "rejects_undefined_custom_metric",
+			params:      map[string]string{"container": "app", "cpu-metric": "missing_metric"},
+			workloadRef: pb.WorkloadRef_builder{Kind: new("Deployment"), Name: new("api")}.Build(),
+			wantErr:     `cpu-metric "missing_metric" is not defined in the policy metrics`,
+		},
+		{
+			name:          "unsliced_decaying_custom_metric_creates_sliced_copy_keeping_eligibility",
+			params:        map[string]string{"container": "app", "cpu-metric": "pod_cpu_custom", "labelKey": "gpu-tier"},
+			policyMetrics: []*pb.MetricDefinition{customDecaying()},
+			workloadRef:   pb.WorkloadRef_builder{Kind: new("Deployment"), Name: new("api")}.Build(),
+			want: []*pb.MetricDefinition{
+				func() *pb.MetricDefinition {
+					m := customDecaying(label.Pod)
+					m.SetName("cpu")
+					return m
+				}(),
+			},
+		},
+		{
+			name:          "already_sliced_decaying_custom_metric_needs_no_owned_duplicate",
+			params:        map[string]string{"container": "app", "cpu-metric": "pod_cpu_custom", "labelKey": "gpu-tier"},
+			policyMetrics: []*pb.MetricDefinition{customDecaying(label.Pod)},
+			workloadRef:   pb.WorkloadRef_builder{Kind: new("Deployment"), Name: new("api")}.Build(),
+			want:          nil,
+		},
+	}
+
+	rec := &PerPodVerticalRecommender{}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			def := pb.RecommenderDefinition_builder{Name: new("ppv"), Params: tc.params}.Build()
+			got, err := rec.OwnedMetrics(def, tc.policyMetrics, tc.workloadRef)
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("OwnedMetrics() error = %v, want substring %q", err, tc.wantErr)
+				}
+				if got != nil {
+					t.Errorf("OwnedMetrics() = %v, want nil on error", got)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("OwnedMetrics() unexpected error: %v", err)
+			}
+			if diff := cmp.Diff(tc.want, got, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
 				t.Errorf("OwnedMetrics() mismatch (-want +got):\n%s", diff)
 			}
 		})

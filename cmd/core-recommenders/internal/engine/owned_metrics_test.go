@@ -3,18 +3,22 @@ package engine
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"google.golang.org/grpc"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
+	"google.golang.org/protobuf/types/known/durationpb"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/tools/cache"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	xasv1 "github.com/gke-labs/extensible-workload-autoscaler/api/xas/v1"
+	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/perpodvertical"
 	listers "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/listers/xas/v1"
 )
 
@@ -420,5 +424,56 @@ func TestSyncRecommenderMetricsConfigError(t *testing.T) {
 	want := map[string]*pb.MetricDefinitionList{"ok": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{cpuMetric("ok")}}.Build()}
 	if diff := cmp.Diff(want, got.GetRecommenderMetrics(), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
 		t.Errorf("RecommenderMetrics mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestSyncRecommenderMetricsPerPodVerticalRejectsNonDecaying(t *testing.T) {
+	id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("prod"), Name: new("api")}.Build()
+	tests := []struct {
+		name   string
+		metric *pb.MetricDefinition
+	}{
+		{
+			name: "gauge_metric_rejected",
+			metric: pb.MetricDefinition_builder{
+				Name:  new("pod_cpu_custom"),
+				Scope: new("PodContainer"),
+				Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build(),
+			}.Build(),
+		},
+		{
+			name: "rate_metric_rejected",
+			metric: pb.MetricDefinition_builder{
+				Name:  new("pod_cpu_custom"),
+				Scope: new("PodContainer"),
+				Rate:  pb.Rate_builder{Window: durationpb.New(time.Minute)}.Build(),
+			}.Build(),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newTestEngine(t, &fakeXASServerClient{},
+				map[string]string{"ppv-class": "PerPodVertical"},
+				map[string]Recommender{"PerPodVertical": &perpodvertical.PerPodVerticalRecommender{}},
+			)
+			pol := pb.Policy_builder{
+				Id:       id,
+				Workload: pb.WorkloadRef_builder{Kind: new("Deployment"), Name: new("api")}.Build(),
+				Metrics:  []*pb.MetricDefinition{tc.metric},
+				Scaling: []*pb.RecommenderDefinition{
+					pb.RecommenderDefinition_builder{
+						Name:        new("ppv"),
+						Recommender: new("ppv-class"),
+						Params:      map[string]string{"container": "app", "cpu-metric": "pod_cpu_custom"},
+					}.Build(),
+				},
+			}.Build()
+
+			_, err := e.syncRecommenderMetrics(pol)
+			if err == nil || !strings.Contains(err.Error(), `"pod_cpu_custom" must use a DecayingDistribution temporal aggregation`) {
+				t.Fatalf("syncRecommenderMetrics() error = %v, want substring %q", err, `"pod_cpu_custom" must use a DecayingDistribution temporal aggregation`)
+			}
+		})
 	}
 }
