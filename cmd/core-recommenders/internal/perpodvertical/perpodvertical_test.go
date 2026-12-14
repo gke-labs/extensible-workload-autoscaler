@@ -635,4 +635,31 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 			t.Errorf("fallback memory %s != cache-1 memory %s", qFb.String(), q1.String())
 		}
 	})
+
+	t.Run("pod_level_combined_usage_stays_bounded_with_default_margin", func(t *testing.T) {
+		got := rec.Recommend(
+			pb.RecommenderDefinition_builder{
+				Params: map[string]string{
+					"resourceLevel":        "Pod",
+					"controlled-resources": "cpu",
+				},
+			}.Build(),
+			nil,
+			pb.ControlMetrics_builder{
+				LabelledMetrics: []*pb.LabelledControlMetrics{
+					sliceMetric("cpu", label.Pod, "worker-0", "", 0.95),
+				},
+			}.Build(),
+			0, nil, pb.WorkloadRef_builder{Kind: new("StatefulSet"), Name: new("worker")}.Build(),
+		)
+		if len(got.GetLabelledContainerResources()) != 1 {
+			t.Fatalf("got %d labelled resources, want 1: %v", len(got.GetLabelledContainerResources()), got.GetLabelledContainerResources())
+		}
+		reqQ := resource.MustParse(got.GetLabelledContainerResources()[0].GetContainerResources().GetRequests()["cpu"])
+		minQ := resource.MustParse("900m")
+		maxQ := resource.MustParse("1200m")
+		if reqQ.Cmp(minQ) < 0 || reqQ.Cmp(maxQ) >= 0 {
+			t.Errorf("worker-0 pod-level CPU = %s, want in [900m, 1200m)", reqQ.String())
+		}
+	})
 }
