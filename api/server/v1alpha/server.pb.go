@@ -1294,23 +1294,23 @@ func (b0 WorkloadRef_builder) Build() *WorkloadRef {
 
 // MetricDefinition defines how to collect and process a metric.
 type MetricDefinition struct {
-	state                           protoimpl.MessageState        `protogen:"opaque.v1"`
-	xxx_hidden_Name                 *string                       `protobuf:"bytes,1,opt,name=name"`
-	xxx_hidden_Owner                *string                       `protobuf:"bytes,15,opt,name=owner"`
-	xxx_hidden_Provider             *string                       `protobuf:"bytes,2,opt,name=provider"`
-	xxx_hidden_Params               map[string]string             `protobuf:"bytes,3,rep,name=params" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
-	xxx_hidden_Label                *LabelFiltering               `protobuf:"bytes,18,opt,name=label"`
-	xxx_hidden_Gauge                *Gauge                        `protobuf:"bytes,10,opt,name=gauge"`
-	xxx_hidden_Rate                 *Rate                         `protobuf:"bytes,11,opt,name=rate"`
-	xxx_hidden_Distribution         *Distribution                 `protobuf:"bytes,12,opt,name=distribution"`
-	xxx_hidden_DecayingDistribution *DecayingDistribution         `protobuf:"bytes,13,opt,name=decaying_distribution,json=decayingDistribution"`
-	xxx_hidden_Aggregation          *Aggregation                  `protobuf:"bytes,17,opt,name=aggregation"`
-	xxx_hidden_Scope                *string                       `protobuf:"bytes,14,opt,name=scope"`
-	xxx_hidden_Eligibility          *MetricDefinition_Eligibility `protobuf:"bytes,16,opt,name=eligibility"`
-	XXX_raceDetectHookData          protoimpl.RaceDetectHookData
-	XXX_presence                    [1]uint32
-	unknownFields                   protoimpl.UnknownFields
-	sizeCache                       protoimpl.SizeCache
+	state                                     protoimpl.MessageState          `protogen:"opaque.v1"`
+	xxx_hidden_Name                           *string                         `protobuf:"bytes,1,opt,name=name"`
+	xxx_hidden_Owner                          *string                         `protobuf:"bytes,15,opt,name=owner"`
+	xxx_hidden_Provider                       *string                         `protobuf:"bytes,2,opt,name=provider"`
+	xxx_hidden_Params                         map[string]string               `protobuf:"bytes,3,rep,name=params" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	xxx_hidden_Label                          *LabelFiltering                 `protobuf:"bytes,18,opt,name=label"`
+	xxx_hidden_Gauge                          *Gauge                          `protobuf:"bytes,10,opt,name=gauge"`
+	xxx_hidden_Rate                           *Rate                           `protobuf:"bytes,11,opt,name=rate"`
+	xxx_hidden_Distribution                   *Distribution                   `protobuf:"bytes,12,opt,name=distribution"`
+	xxx_hidden_DeprecatedDecayingDistribution *DeprecatedDecayingDistribution `protobuf:"bytes,13,opt,name=deprecated_decaying_distribution,json=deprecatedDecayingDistribution"`
+	xxx_hidden_Aggregation                    *Aggregation                    `protobuf:"bytes,17,opt,name=aggregation"`
+	xxx_hidden_Scope                          *string                         `protobuf:"bytes,14,opt,name=scope"`
+	xxx_hidden_Eligibility                    *MetricDefinition_Eligibility   `protobuf:"bytes,16,opt,name=eligibility"`
+	XXX_raceDetectHookData                    protoimpl.RaceDetectHookData
+	XXX_presence                              [1]uint32
+	unknownFields                             protoimpl.UnknownFields
+	sizeCache                                 protoimpl.SizeCache
 }
 
 func (x *MetricDefinition) Reset() {
@@ -1403,9 +1403,9 @@ func (x *MetricDefinition) GetDistribution() *Distribution {
 	return nil
 }
 
-func (x *MetricDefinition) GetDecayingDistribution() *DecayingDistribution {
+func (x *MetricDefinition) GetDeprecatedDecayingDistribution() *DeprecatedDecayingDistribution {
 	if x != nil {
-		return x.xxx_hidden_DecayingDistribution
+		return x.xxx_hidden_DeprecatedDecayingDistribution
 	}
 	return nil
 }
@@ -1469,8 +1469,8 @@ func (x *MetricDefinition) SetDistribution(v *Distribution) {
 	x.xxx_hidden_Distribution = v
 }
 
-func (x *MetricDefinition) SetDecayingDistribution(v *DecayingDistribution) {
-	x.xxx_hidden_DecayingDistribution = v
+func (x *MetricDefinition) SetDeprecatedDecayingDistribution(v *DeprecatedDecayingDistribution) {
+	x.xxx_hidden_DeprecatedDecayingDistribution = v
 }
 
 func (x *MetricDefinition) SetAggregation(v *Aggregation) {
@@ -1535,11 +1535,11 @@ func (x *MetricDefinition) HasDistribution() bool {
 	return x.xxx_hidden_Distribution != nil
 }
 
-func (x *MetricDefinition) HasDecayingDistribution() bool {
+func (x *MetricDefinition) HasDeprecatedDecayingDistribution() bool {
 	if x == nil {
 		return false
 	}
-	return x.xxx_hidden_DecayingDistribution != nil
+	return x.xxx_hidden_DeprecatedDecayingDistribution != nil
 }
 
 func (x *MetricDefinition) HasAggregation() bool {
@@ -1594,8 +1594,8 @@ func (x *MetricDefinition) ClearDistribution() {
 	x.xxx_hidden_Distribution = nil
 }
 
-func (x *MetricDefinition) ClearDecayingDistribution() {
-	x.xxx_hidden_DecayingDistribution = nil
+func (x *MetricDefinition) ClearDeprecatedDecayingDistribution() {
+	x.xxx_hidden_DeprecatedDecayingDistribution = nil
 }
 
 func (x *MetricDefinition) ClearAggregation() {
@@ -1627,13 +1627,13 @@ type MetricDefinition_builder struct {
 	// labels from timeseries.
 	Label *LabelFiltering
 	// --- Intents ---
-	// Exactly one of gauge, rate, distribution, decaying_distribution or
+	// Exactly one of gauge, rate, distribution, deprecated_decaying_distribution or
 	// aggregation is required.
-	Gauge                *Gauge
-	Rate                 *Rate
-	Distribution         *Distribution
-	DecayingDistribution *DecayingDistribution
-	Aggregation          *Aggregation
+	Gauge                          *Gauge
+	Rate                           *Rate
+	Distribution                   *Distribution
+	DeprecatedDecayingDistribution *DeprecatedDecayingDistribution
+	Aggregation                    *Aggregation
 	// The scope of the metric: "Global" (default), "Pod", "PodContainer", or "Container".
 	Scope *string
 	// Which pod samples the metric considers.
@@ -1661,7 +1661,7 @@ func (b0 MetricDefinition_builder) Build() *MetricDefinition {
 	x.xxx_hidden_Gauge = b.Gauge
 	x.xxx_hidden_Rate = b.Rate
 	x.xxx_hidden_Distribution = b.Distribution
-	x.xxx_hidden_DecayingDistribution = b.DecayingDistribution
+	x.xxx_hidden_DeprecatedDecayingDistribution = b.DeprecatedDecayingDistribution
 	x.xxx_hidden_Aggregation = b.Aggregation
 	if b.Scope != nil {
 		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 10, 12)
@@ -2046,7 +2046,7 @@ func (b0 Distribution_builder) Build() *Distribution {
 	return m0
 }
 
-type DecayingDistribution struct {
+type DeprecatedDecayingDistribution struct {
 	state                  protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_HalfLife    *durationpb.Duration   `protobuf:"bytes,1,opt,name=half_life,json=halfLife"`
 	xxx_hidden_BucketSize  *string                `protobuf:"bytes,2,opt,name=bucket_size,json=bucketSize"`
@@ -2058,20 +2058,20 @@ type DecayingDistribution struct {
 	sizeCache              protoimpl.SizeCache
 }
 
-func (x *DecayingDistribution) Reset() {
-	*x = DecayingDistribution{}
+func (x *DeprecatedDecayingDistribution) Reset() {
+	*x = DeprecatedDecayingDistribution{}
 	mi := &file_server_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *DecayingDistribution) String() string {
+func (x *DeprecatedDecayingDistribution) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*DecayingDistribution) ProtoMessage() {}
+func (*DeprecatedDecayingDistribution) ProtoMessage() {}
 
-func (x *DecayingDistribution) ProtoReflect() protoreflect.Message {
+func (x *DeprecatedDecayingDistribution) ProtoReflect() protoreflect.Message {
 	mi := &file_server_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -2083,14 +2083,14 @@ func (x *DecayingDistribution) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-func (x *DecayingDistribution) GetHalfLife() *durationpb.Duration {
+func (x *DeprecatedDecayingDistribution) GetHalfLife() *durationpb.Duration {
 	if x != nil {
 		return x.xxx_hidden_HalfLife
 	}
 	return nil
 }
 
-func (x *DecayingDistribution) GetBucketSize() string {
+func (x *DeprecatedDecayingDistribution) GetBucketSize() string {
 	if x != nil {
 		if x.xxx_hidden_BucketSize != nil {
 			return *x.xxx_hidden_BucketSize
@@ -2100,7 +2100,7 @@ func (x *DecayingDistribution) GetBucketSize() string {
 	return ""
 }
 
-func (x *DecayingDistribution) GetPercentile() string {
+func (x *DeprecatedDecayingDistribution) GetPercentile() string {
 	if x != nil {
 		if x.xxx_hidden_Percentile != nil {
 			return *x.xxx_hidden_Percentile
@@ -2110,78 +2110,78 @@ func (x *DecayingDistribution) GetPercentile() string {
 	return ""
 }
 
-func (x *DecayingDistribution) GetRate() *durationpb.Duration {
+func (x *DeprecatedDecayingDistribution) GetRate() *durationpb.Duration {
 	if x != nil {
 		return x.xxx_hidden_Rate
 	}
 	return nil
 }
 
-func (x *DecayingDistribution) SetHalfLife(v *durationpb.Duration) {
+func (x *DeprecatedDecayingDistribution) SetHalfLife(v *durationpb.Duration) {
 	x.xxx_hidden_HalfLife = v
 }
 
-func (x *DecayingDistribution) SetBucketSize(v string) {
+func (x *DeprecatedDecayingDistribution) SetBucketSize(v string) {
 	x.xxx_hidden_BucketSize = &v
 	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 4)
 }
 
-func (x *DecayingDistribution) SetPercentile(v string) {
+func (x *DeprecatedDecayingDistribution) SetPercentile(v string) {
 	x.xxx_hidden_Percentile = &v
 	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 4)
 }
 
-func (x *DecayingDistribution) SetRate(v *durationpb.Duration) {
+func (x *DeprecatedDecayingDistribution) SetRate(v *durationpb.Duration) {
 	x.xxx_hidden_Rate = v
 }
 
-func (x *DecayingDistribution) HasHalfLife() bool {
+func (x *DeprecatedDecayingDistribution) HasHalfLife() bool {
 	if x == nil {
 		return false
 	}
 	return x.xxx_hidden_HalfLife != nil
 }
 
-func (x *DecayingDistribution) HasBucketSize() bool {
+func (x *DeprecatedDecayingDistribution) HasBucketSize() bool {
 	if x == nil {
 		return false
 	}
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
 }
 
-func (x *DecayingDistribution) HasPercentile() bool {
+func (x *DeprecatedDecayingDistribution) HasPercentile() bool {
 	if x == nil {
 		return false
 	}
 	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
 }
 
-func (x *DecayingDistribution) HasRate() bool {
+func (x *DeprecatedDecayingDistribution) HasRate() bool {
 	if x == nil {
 		return false
 	}
 	return x.xxx_hidden_Rate != nil
 }
 
-func (x *DecayingDistribution) ClearHalfLife() {
+func (x *DeprecatedDecayingDistribution) ClearHalfLife() {
 	x.xxx_hidden_HalfLife = nil
 }
 
-func (x *DecayingDistribution) ClearBucketSize() {
+func (x *DeprecatedDecayingDistribution) ClearBucketSize() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
 	x.xxx_hidden_BucketSize = nil
 }
 
-func (x *DecayingDistribution) ClearPercentile() {
+func (x *DeprecatedDecayingDistribution) ClearPercentile() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
 	x.xxx_hidden_Percentile = nil
 }
 
-func (x *DecayingDistribution) ClearRate() {
+func (x *DeprecatedDecayingDistribution) ClearRate() {
 	x.xxx_hidden_Rate = nil
 }
 
-type DecayingDistribution_builder struct {
+type DeprecatedDecayingDistribution_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	// Half-life of the samples weight.
@@ -2196,8 +2196,8 @@ type DecayingDistribution_builder struct {
 	Rate *durationpb.Duration
 }
 
-func (b0 DecayingDistribution_builder) Build() *DecayingDistribution {
-	m0 := &DecayingDistribution{}
+func (b0 DeprecatedDecayingDistribution_builder) Build() *DeprecatedDecayingDistribution {
+	m0 := &DeprecatedDecayingDistribution{}
 	b, x := &b0, m0
 	_, _ = b, x
 	x.xxx_hidden_HalfLife = b.HalfLife
@@ -2390,9 +2390,14 @@ func (x *TemporalAggregation) ClearWindow() {
 type TemporalAggregation_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// The time window aggregation operator: "Avg", "Last", or "Max".
+	// The time window aggregation operator: "Avg", "Last", "Max", or
+	// "DecayingDistribution(<bucketSize>,<percentile>)" where <bucketSize> is a
+	// Kubernetes quantity (e.g. "100Mi", "0.1") and <percentile> is a percentile,
+	// "DecayingDistribution(10, p99)". DecayingDistribution only supports gauge
+	// metrics.
 	Op *string
-	// The duration of the temporal aggregation window.
+	// The duration of the temporal aggregation window. For decaying
+	// distribution, it is its half-life.
 	Window *durationpb.Duration
 }
 
@@ -6975,7 +6980,7 @@ const file_server_proto_rawDesc = "" +
 	"\aversion\x18\x02 \x01(\tB\x04\xe2A\x01\x01R\aversion\x12\x18\n" +
 	"\x04kind\x18\x03 \x01(\tB\x04\xe2A\x01\x01R\x04kind\x12\x18\n" +
 	"\x04name\x18\x04 \x01(\tB\x04\xe2A\x01\x01R\x04name\x12\"\n" +
-	"\tnamespace\x18\x05 \x01(\tB\x04\xe2A\x01\x01R\tnamespace\"\xa2\a\n" +
+	"\tnamespace\x18\x05 \x01(\tB\x04\xe2A\x01\x01R\tnamespace\"\xc2\a\n" +
 	"\x10MetricDefinition\x12\x18\n" +
 	"\x04name\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\x04name\x12\x1a\n" +
 	"\x05owner\x18\x0f \x01(\tB\x04\xe2A\x01\x01R\x05owner\x12 \n" +
@@ -6985,8 +6990,8 @@ const file_server_proto_rawDesc = "" +
 	"\x05gauge\x18\n" +
 	" \x01(\v2\x19.xas.server.v1alpha.GaugeB\x04\xe2A\x01\x01R\x05gauge\x122\n" +
 	"\x04rate\x18\v \x01(\v2\x18.xas.server.v1alpha.RateB\x04\xe2A\x01\x01R\x04rate\x12J\n" +
-	"\fdistribution\x18\f \x01(\v2 .xas.server.v1alpha.DistributionB\x04\xe2A\x01\x01R\fdistribution\x12c\n" +
-	"\x15decaying_distribution\x18\r \x01(\v2(.xas.server.v1alpha.DecayingDistributionB\x04\xe2A\x01\x01R\x14decayingDistribution\x12G\n" +
+	"\fdistribution\x18\f \x01(\v2 .xas.server.v1alpha.DistributionB\x04\xe2A\x01\x01R\fdistribution\x12\x82\x01\n" +
+	" deprecated_decaying_distribution\x18\r \x01(\v22.xas.server.v1alpha.DeprecatedDecayingDistributionB\x04\xe2A\x01\x01R\x1edeprecatedDecayingDistribution\x12G\n" +
 	"\vaggregation\x18\x11 \x01(\v2\x1f.xas.server.v1alpha.AggregationB\x04\xe2A\x01\x01R\vaggregation\x12\x1a\n" +
 	"\x05scope\x18\x0e \x01(\tB\x04\xe2A\x01\x01R\x05scope\x12X\n" +
 	"\veligibility\x18\x10 \x01(\v20.xas.server.v1alpha.MetricDefinition.EligibilityB\x04\xe2A\x01\x01R\veligibility\x1a9\n" +
@@ -7011,8 +7016,8 @@ const file_server_proto_rawDesc = "" +
 	"\n" +
 	"percentile\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\n" +
 	"percentile\x12&\n" +
-	"\vaggregation\x18\x02 \x01(\tB\x04\xe2A\x01\x01R\vaggregation\"\xd6\x01\n" +
-	"\x14DecayingDistribution\x12<\n" +
+	"\vaggregation\x18\x02 \x01(\tB\x04\xe2A\x01\x01R\vaggregation\"\xe0\x01\n" +
+	"\x1eDeprecatedDecayingDistribution\x12<\n" +
 	"\thalf_life\x18\x01 \x01(\v2\x19.google.protobuf.DurationB\x04\xe2A\x01\x02R\bhalfLife\x12%\n" +
 	"\vbucket_size\x18\x02 \x01(\tB\x04\xe2A\x01\x02R\n" +
 	"bucketSize\x12$\n" +
@@ -7248,7 +7253,7 @@ var file_server_proto_goTypes = []any{
 	(*Gauge)(nil),                                 // 12: xas.server.v1alpha.Gauge
 	(*Rate)(nil),                                  // 13: xas.server.v1alpha.Rate
 	(*Distribution)(nil),                          // 14: xas.server.v1alpha.Distribution
-	(*DecayingDistribution)(nil),                  // 15: xas.server.v1alpha.DecayingDistribution
+	(*DeprecatedDecayingDistribution)(nil),        // 15: xas.server.v1alpha.DeprecatedDecayingDistribution
 	(*Aggregation)(nil),                           // 16: xas.server.v1alpha.Aggregation
 	(*TemporalAggregation)(nil),                   // 17: xas.server.v1alpha.TemporalAggregation
 	(*SeriesAggregation)(nil),                     // 18: xas.server.v1alpha.SeriesAggregation
@@ -7325,13 +7330,13 @@ var file_server_proto_depIdxs = []int32{
 	12,  // 13: xas.server.v1alpha.MetricDefinition.gauge:type_name -> xas.server.v1alpha.Gauge
 	13,  // 14: xas.server.v1alpha.MetricDefinition.rate:type_name -> xas.server.v1alpha.Rate
 	14,  // 15: xas.server.v1alpha.MetricDefinition.distribution:type_name -> xas.server.v1alpha.Distribution
-	15,  // 16: xas.server.v1alpha.MetricDefinition.decaying_distribution:type_name -> xas.server.v1alpha.DecayingDistribution
+	15,  // 16: xas.server.v1alpha.MetricDefinition.deprecated_decaying_distribution:type_name -> xas.server.v1alpha.DeprecatedDecayingDistribution
 	16,  // 17: xas.server.v1alpha.MetricDefinition.aggregation:type_name -> xas.server.v1alpha.Aggregation
 	54,  // 18: xas.server.v1alpha.MetricDefinition.eligibility:type_name -> xas.server.v1alpha.MetricDefinition.Eligibility
 	55,  // 19: xas.server.v1alpha.LabelFiltering.filter:type_name -> xas.server.v1alpha.LabelFiltering.FilterEntry
 	71,  // 20: xas.server.v1alpha.Rate.window:type_name -> google.protobuf.Duration
-	71,  // 21: xas.server.v1alpha.DecayingDistribution.half_life:type_name -> google.protobuf.Duration
-	71,  // 22: xas.server.v1alpha.DecayingDistribution.rate:type_name -> google.protobuf.Duration
+	71,  // 21: xas.server.v1alpha.DeprecatedDecayingDistribution.half_life:type_name -> google.protobuf.Duration
+	71,  // 22: xas.server.v1alpha.DeprecatedDecayingDistribution.rate:type_name -> google.protobuf.Duration
 	17,  // 23: xas.server.v1alpha.Aggregation.temporal:type_name -> xas.server.v1alpha.TemporalAggregation
 	18,  // 24: xas.server.v1alpha.Aggregation.series:type_name -> xas.server.v1alpha.SeriesAggregation
 	71,  // 25: xas.server.v1alpha.TemporalAggregation.window:type_name -> google.protobuf.Duration

@@ -105,19 +105,24 @@ spec:
                           description: Temporal defines aggregation over a time window.
                           properties:
                             op:
-                              description: Op is the time window aggregation operator.
-                                One of 'Avg', 'Last', or 'Max'.
+                              description: |-
+                                Op is the time window aggregation operator: "Avg", "Last", "Max", or
+                                "DecayingDistribution(<bucketSize>,<percentile>)" where <bucketSize> is a
+                                Kubernetes quantity (e.g. "100Mi", "0.1") and <percentile> is a percentile,
+                                e.g. "DecayingDistribution(10, p99)". DecayingDistribution only supports
+                                gauge metrics.
                               type: string
                             window:
                               description: |-
-                                Window is the duration of the aggregation temporal window.
-                                Example: "30s", "1m".
+                                Window is the duration of the aggregation temporal window. For
+                                DecayingDistribution, it is its half-life.
+                                Example: "30s", "1m", "24h".
                               type: string
                           type: object
                       type: object
-                    decayingDistribution:
-                      description: DecayingDistribution builds a temporal distribution
-                        of scalar samples.
+                    deprecatedDecayingDistribution:
+                      description: DeprecatedDecayingDistribution builds a temporal
+                        distribution of scalar samples.
                       properties:
                         bucketSize:
                           description: |-

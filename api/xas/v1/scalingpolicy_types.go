@@ -124,8 +124,8 @@ type MetricDefinition struct {
 	// Distribution consumes native buckets and extracts a specific rank.
 	Distribution *Distribution `json:"distribution,omitempty"`
 
-	// DecayingDistribution builds a temporal distribution of scalar samples.
-	DecayingDistribution *DecayingDistribution `json:"decayingDistribution,omitempty"`
+	// DeprecatedDecayingDistribution builds a temporal distribution of scalar samples.
+	DeprecatedDecayingDistribution *DeprecatedDecayingDistribution `json:"deprecatedDecayingDistribution,omitempty"`
 
 	// Aggregation defines custom temporal and cross-series aggregation.
 	Aggregation *Aggregation `json:"aggregation,omitempty"`
@@ -192,7 +192,7 @@ type Distribution struct {
 	Aggregation string `json:"aggregation,omitempty"`
 }
 
-type DecayingDistribution struct {
+type DeprecatedDecayingDistribution struct {
 	// HalfLife is the duration after which a sample's weight is halved.
 	// Example: "24h".
 	HalfLife metav1.Duration `json:"halfLife"`
@@ -232,10 +232,15 @@ type Aggregation struct {
 //	    op: "Max"
 //	    window: "1m"
 type TemporalAggregation struct {
-	// Op is the time window aggregation operator. One of 'Avg', 'Last', or 'Max'.
+	// Op is the time window aggregation operator: "Avg", "Last", "Max", or
+	// "DecayingDistribution(<bucketSize>,<percentile>)" where <bucketSize> is a
+	// Kubernetes quantity (e.g. "100Mi", "0.1") and <percentile> is a percentile,
+	// e.g. "DecayingDistribution(10, p99)". DecayingDistribution only supports
+	// gauge metrics.
 	Op string `json:"op,omitempty"`
-	// Window is the duration of the aggregation temporal window.
-	// Example: "30s", "1m".
+	// Window is the duration of the aggregation temporal window. For
+	// DecayingDistribution, it is its half-life.
+	// Example: "30s", "1m", "24h".
 	Window metav1.Duration `json:"window,omitempty"`
 }
 

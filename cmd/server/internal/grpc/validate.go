@@ -1,10 +1,14 @@
 package grpc
 
 import (
+	"slices"
+	"strings"
+
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store/aggregation"
 )
 
 func validateGetPolicyRequest(req *pb.GetPolicyRequest) error {
@@ -100,19 +104,19 @@ func validateMetricDefinition(m *pb.MetricDefinition) error {
 			return status.Errorf(codes.InvalidArgument, "metric %s: percentile is required for distribution intent", m.GetName())
 		}
 	}
-	if m.HasDecayingDistribution() {
+	if m.HasDeprecatedDecayingDistribution() {
 		intents++
-		if m.GetDecayingDistribution().GetHalfLife().AsDuration() <= 0 {
-			return status.Errorf(codes.InvalidArgument, "metric %s: a positive half_life is required for decaying_distribution intent", m.GetName())
+		if m.GetDeprecatedDecayingDistribution().GetHalfLife().AsDuration() <= 0 {
+			return status.Errorf(codes.InvalidArgument, "metric %s: a positive half_life is required for deprecated_decaying_distribution intent", m.GetName())
 		}
-		if m.GetDecayingDistribution().GetBucketSize() == "" {
-			return status.Errorf(codes.InvalidArgument, "metric %s: bucket_size is required for decaying_distribution intent", m.GetName())
+		if m.GetDeprecatedDecayingDistribution().GetBucketSize() == "" {
+			return status.Errorf(codes.InvalidArgument, "metric %s: bucket_size is required for deprecated_decaying_distribution intent", m.GetName())
 		}
-		if m.GetDecayingDistribution().GetPercentile() == "" {
-			return status.Errorf(codes.InvalidArgument, "metric %s: percentile is required for decaying_distribution intent", m.GetName())
+		if m.GetDeprecatedDecayingDistribution().GetPercentile() == "" {
+			return status.Errorf(codes.InvalidArgument, "metric %s: percentile is required for deprecated_decaying_distribution intent", m.GetName())
 		}
-		if m.GetDecayingDistribution().GetRate().AsDuration() < 0 {
-			return status.Errorf(codes.InvalidArgument, "metric %s: the rate of a decaying_distribution intent must not be negative", m.GetName())
+		if m.GetDeprecatedDecayingDistribution().GetRate().AsDuration() < 0 {
+			return status.Errorf(codes.InvalidArgument, "metric %s: the rate of a deprecated_decaying_distribution intent must not be negative", m.GetName())
 		}
 	}
 	if m.HasAggregation() {
@@ -122,18 +126,22 @@ func validateMetricDefinition(m *pb.MetricDefinition) error {
 		}
 		if t := m.GetAggregation().GetTemporal(); t != nil {
 			window := t.GetWindow().AsDuration()
-			if window < 0 {
+			op := t.GetOp()
+
+			if op == "Last" && window != 0 {
+				return status.Errorf(codes.InvalidArgument, "metric %s: 'Last' operator requires empty window", m.GetName())
+			}
+			if op != "Last" && window <= 0 {
 				return status.Errorf(codes.InvalidArgument, "metric %s: temporal aggregation window must not be negative", m.GetName())
 			}
-			switch t.GetOp() {
-			case "Avg", "Max":
-				if window <= 0 {
-					return status.Errorf(codes.InvalidArgument, "metric %s: a positive window is required for %s temporal aggregation", m.GetName(), t.GetOp())
+			isDecayingDistribution := strings.HasPrefix(op, "DecayingDistribution")
+			if !slices.Contains([]string{"Avg", "Max", "Last"}, op) && !isDecayingDistribution {
+				return status.Errorf(codes.InvalidArgument, "metric %s: unsupported temporal aggregation %q", m.GetName(), op)
+			}
+			if isDecayingDistribution {
+				if _, err := aggregation.ParseDecayingDistribution(op); err != nil {
+					return status.Errorf(codes.InvalidArgument, "metric %s: invalid temporal aggregation op %q: %v", m.GetName(), op, err)
 				}
-			case "Last":
-				// Window is optional for Last (defaults to 1m).
-			default:
-				return status.Errorf(codes.InvalidArgument, "metric %s: unsupported temporal aggregation op %q (supported: Avg, Last, Max)", m.GetName(), t.GetOp())
 			}
 		}
 		for i, s := range m.GetAggregation().GetSeries() {

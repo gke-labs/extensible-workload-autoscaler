@@ -531,7 +531,7 @@ func TestWindowedMetrics(t *testing.T) {
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(pol)}.Build(),
 		Metrics: []*pb.MetricDefinition{
 			pb.MetricDefinition_builder{
-				Name: new("cpu_hist"), DecayingDistribution: pb.DecayingDistribution_builder{
+				Name: new("cpu_hist"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
 					HalfLife:   durationpb.New(24 * time.Hour),
 					BucketSize: new("0.1"),
 					Percentile: new("p100"),
@@ -612,7 +612,7 @@ func TestAggregatedDecayingHistogram(t *testing.T) {
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(pol)}.Build(),
 		Metrics: []*pb.MetricDefinition{
 			pb.MetricDefinition_builder{
-				Name: new("cpu"), DecayingDistribution: pb.DecayingDistribution_builder{
+				Name: new("cpu"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
 					HalfLife:   durationpb.New(24 * time.Hour),
 					BucketSize: new("0.1"),
 					Percentile: new("p95"),
@@ -866,7 +866,7 @@ func TestPodScopedDecayingHistogram(t *testing.T) {
 			pb.MetricDefinition_builder{
 				Name:  new("cpu"),
 				Scope: new("Pod"),
-				DecayingDistribution: pb.DecayingDistribution_builder{
+				DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
 					HalfLife:   durationpb.New(24 * time.Hour),
 					BucketSize: new("0.1"),
 					Percentile: new("p95"),

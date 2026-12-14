@@ -130,14 +130,14 @@ func TestRateAggregation(t *testing.T) {
 	}
 }
 
-func TestDecayingDistributionAggregation_InstantaneousRate(t *testing.T) {
+func TestDeprecatedDecayingDistributionAggregation_InstantaneousRate(t *testing.T) {
 	// A zero rate window feeds the histogram with the instantaneous rates.
-	def := pb.DecayingDistribution_builder{
+	def := pb.DeprecatedDecayingDistribution_builder{
 		HalfLife:   durationpb.New(time.Hour),
 		BucketSize: new("1"),
 		Rate:       durationpb.New(0),
 	}.Build()
-	d := NewDecayingDistributionAggregation(def, model.SampleTypeCounter)
+	d := NewDeprecatedDecayingDistributionAggregation(def, model.SampleTypeCounter)
 	if d.rate == nil {
 		t.Fatalf("no rate window for a zero rate")
 	}
@@ -165,12 +165,12 @@ func TestDecayingDistributionAggregation_InstantaneousRate(t *testing.T) {
 	}
 }
 
-func TestNewDecayingDistributionAggregation_NoRate(t *testing.T) {
-	def := pb.DecayingDistribution_builder{
+func TestNewDeprecatedDecayingDistributionAggregation_NoRate(t *testing.T) {
+	def := pb.DeprecatedDecayingDistribution_builder{
 		HalfLife:   durationpb.New(time.Hour),
 		BucketSize: new("1"),
 	}.Build()
-	if d := NewDecayingDistributionAggregation(def, model.SampleTypeGauge); d.rate != nil {
+	if d := NewDeprecatedDecayingDistributionAggregation(def, model.SampleTypeGauge); d.rate != nil {
 		t.Errorf("got a rate window without a rate configured")
 	}
 }
@@ -300,7 +300,10 @@ func TestDimensionalSeriesAggregation_DoesNotMutateSeriesLabels(t *testing.T) {
 		"extra":         "v",
 	}
 	agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "", labels)
-	w := agg.NewTimeWindow(def, model.SampleTypeGauge)
+	w, err := agg.NewTimeWindow(def, model.SampleTypeGauge)
+	if err != nil {
+		t.Fatalf("NewTimeWindow() = %v", err)
+	}
 	ser := model.NewSeries("", labels, model.SampleTypeGauge, w)
 	ser.AddSample(model.Sample{Timestamp: t0, Value: 4.0}, t0)
 
@@ -329,7 +332,10 @@ func TestPipelineSeriesAggregation(t *testing.T) {
 	}
 
 	newSeries := func(agg SeriesAggregation, def *pb.MetricDefinition, labels map[string]string, samples ...model.Sample) *model.Series {
-		w := agg.NewTimeWindow(def, model.SampleTypeGauge)
+		w, err := agg.NewTimeWindow(def, model.SampleTypeGauge)
+		if err != nil {
+			t.Fatalf("NewTimeWindow() = %v", err)
+		}
 		s := model.NewSeries("", labels, model.SampleTypeGauge, w)
 		for _, sample := range samples {
 			s.AddSample(sample, sample.Timestamp)

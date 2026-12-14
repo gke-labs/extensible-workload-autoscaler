@@ -151,15 +151,15 @@ func (r *VPARecommender) OwnedMetrics(def *pb.RecommenderDefinition, policyMetri
 			if !ok {
 				return nil, fmt.Errorf("%s %q is not defined in the policy metrics", res.param(sl), ref.name)
 			}
-			dd := m.GetDecayingDistribution()
+			dd := m.GetDeprecatedDecayingDistribution()
 			if dd == nil {
-				return nil, fmt.Errorf("%s %q must be a decayingDistribution metric", res.param(sl), ref.name)
+				return nil, fmt.Errorf("%s %q must be a deprecatedDecayingDistribution metric", res.param(sl), ref.name)
 			}
 			if template == nil {
 				template, templateParam = m, res.param(sl)
 				continue
 			}
-			tdd := template.GetDecayingDistribution()
+			tdd := template.GetDeprecatedDecayingDistribution()
 			if dd.GetHalfLife().AsDuration() != tdd.GetHalfLife().AsDuration() || dd.GetBucketSize() != tdd.GetBucketSize() {
 				return nil, fmt.Errorf("the %s metrics must have the same halfLife and bucketSize: %s %q has %v and %q, %s %q has %v and %q",
 					res.name, templateParam, template.GetName(), tdd.GetHalfLife().AsDuration(), tdd.GetBucketSize(), res.param(sl), ref.name, dd.GetHalfLife().AsDuration(), dd.GetBucketSize())
@@ -172,7 +172,7 @@ func (r *VPARecommender) OwnedMetrics(def *pb.RecommenderDefinition, policyMetri
 				Scope:    new(defaultScope),
 				// Size the pods for their whole life, startup included.
 				Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(true)}.Build(),
-				DecayingDistribution: pb.DecayingDistribution_builder{
+				DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
 					HalfLife:   durationpb.New(defaultHalfLife),
 					BucketSize: new(res.defaultBucketSize),
 				}.Build(),
@@ -184,7 +184,7 @@ func (r *VPARecommender) OwnedMetrics(def *pb.RecommenderDefinition, policyMetri
 			if !ref.owned {
 				continue
 			}
-			tdd := template.GetDecayingDistribution()
+			tdd := template.GetDeprecatedDecayingDistribution()
 			owned = append(owned, pb.MetricDefinition_builder{
 				Name:        new(ref.name),
 				Provider:    new(template.GetProvider()),
@@ -192,7 +192,7 @@ func (r *VPARecommender) OwnedMetrics(def *pb.RecommenderDefinition, policyMetri
 				Label:       proto.CloneOf(template.GetLabel()),
 				Scope:       new(template.GetScope()),
 				Eligibility: proto.CloneOf(template.GetEligibility()),
-				DecayingDistribution: pb.DecayingDistribution_builder{
+				DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
 					HalfLife:   proto.CloneOf(tdd.GetHalfLife()),
 					BucketSize: new(tdd.GetBucketSize()),
 					Rate:       proto.CloneOf(tdd.GetRate()),

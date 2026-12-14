@@ -43,7 +43,7 @@ func TestNewDecayingHistogram(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			h, err := NewDecayingHistogram(now, halfLife, tc.bucketSize)
+			h, err := NewDeprecatedDecayingHistogram(now, halfLife, tc.bucketSize)
 			if (err != nil) != tc.wantError {
 				t.Fatalf("NewDecayingHistogram() error = %v, wantError %v", err, tc.wantError)
 			}
@@ -74,7 +74,7 @@ func TestDecayingHistogram_Add(t *testing.T) {
 	start := time.Unix(1000, 0)
 	halfLife := 10 * time.Second
 	// Bucket size 1.0 means value 1.5 goes to bucket 1 [1.0, 2.0)
-	h, err := NewDecayingHistogram(start, halfLife, "1.0")
+	h, err := NewDeprecatedDecayingHistogram(start, halfLife, "1.0")
 	if err != nil {
 		t.Fatalf("Setup failed: %v", err)
 	}
@@ -130,7 +130,7 @@ func TestDecayingHistogram_Add(t *testing.T) {
 func TestDecayingHistogram_OutOfOrder(t *testing.T) {
 	start := time.Unix(1000, 0)
 	halfLife := 10 * time.Second
-	h, _ := NewDecayingHistogram(start, halfLife, "1.0")
+	h, _ := NewDeprecatedDecayingHistogram(start, halfLife, "1.0")
 
 	// 1. Add high value (100) at T0
 	h.Add(100.0, start) // Bucket 100, Weight 1.0
@@ -194,7 +194,7 @@ func TestDecayingHistogram_OutOfOrder(t *testing.T) {
 func TestDecayingHistogram_Decay(t *testing.T) {
 	start := time.Unix(1000, 0)
 	halfLife := 10 * time.Second
-	h, _ := NewDecayingHistogram(start, halfLife, "1.0")
+	h, _ := NewDeprecatedDecayingHistogram(start, halfLife, "1.0")
 
 	// Add 10.0 at T0
 	h.Add(5.0, start) // Bucket 5, Weight 1.0
@@ -231,7 +231,7 @@ func TestDecayingHistogram_Decay(t *testing.T) {
 func TestDecayingHistogram_Percentile(t *testing.T) {
 	start := time.Unix(1000, 0)
 	halfLife := 1 * time.Hour // Long half life to ignore decay for first part
-	h, _ := NewDecayingHistogram(start, halfLife, "1.0")
+	h, _ := NewDeprecatedDecayingHistogram(start, halfLife, "1.0")
 
 	// Empty
 	if got := h.Percentile(0.9, start); got != 0 {
@@ -290,7 +290,7 @@ func TestDecayingHistogram_Percentile_ReadDecay(t *testing.T) {
 	// before calculating.
 	start := time.Unix(1000, 0)
 	halfLife := 10 * time.Second
-	h, _ := NewDecayingHistogram(start, halfLife, "1.0")
+	h, _ := NewDeprecatedDecayingHistogram(start, halfLife, "1.0")
 
 	h.Add(10.5, start) // Bucket 10. Weight 1.0.
 
@@ -318,7 +318,7 @@ func TestDecayingHistogram_EdgeCases(t *testing.T) {
 	halfLife := 10 * time.Second
 
 	t.Run("Negative Values", func(t *testing.T) {
-		h, _ := NewDecayingHistogram(start, halfLife, "1.0")
+		h, _ := NewDeprecatedDecayingHistogram(start, halfLife, "1.0")
 		h.Add(-5.5, start)
 		// -5.5 / 1.0 = -5.5. Floor(-5.5) = -6.
 		// Bucket -6. Upper bound should be (-6+1)*1.0 = -5.0.
@@ -330,7 +330,7 @@ func TestDecayingHistogram_EdgeCases(t *testing.T) {
 	})
 
 	t.Run("Tiny HalfLife", func(t *testing.T) {
-		h, _ := NewDecayingHistogram(start, 1*time.Nanosecond, "1.0")
+		h, _ := NewDeprecatedDecayingHistogram(start, 1*time.Nanosecond, "1.0")
 		h.Add(5.0, start)
 
 		// Immediate decay
@@ -341,4 +341,74 @@ func TestDecayingHistogram_EdgeCases(t *testing.T) {
 			t.Errorf("Expected 0 weight after massive decay, got %v", h.TotalWeight)
 		}
 	})
+}
+
+func TestNewDecayingHistogramWithBucketSize(t *testing.T) {
+	now := time.Unix(1000, 0)
+	tests := []struct {
+		name       string
+		halfLife   time.Duration
+		bucketSize float64
+		wantErr    bool
+	}{
+		{
+			name:       "valid",
+			halfLife:   time.Minute,
+			bucketSize: 0.1,
+		},
+		{
+			name:       "zero_bucket_size",
+			halfLife:   time.Minute,
+			bucketSize: 0,
+			wantErr:    true,
+		},
+		{
+			name:       "negative_bucket_size",
+			halfLife:   time.Minute,
+			bucketSize: -1,
+			wantErr:    true,
+		},
+		{
+			name:       "nan_bucket_size",
+			halfLife:   time.Minute,
+			bucketSize: math.NaN(),
+			wantErr:    true,
+		},
+		{
+			name:       "inf_bucket_size",
+			halfLife:   time.Minute,
+			bucketSize: math.Inf(1),
+			wantErr:    true,
+		},
+		{
+			name:       "zero_half_life",
+			halfLife:   0,
+			bucketSize: 1,
+			wantErr:    true,
+		},
+		{
+			name:       "negative_half_life",
+			halfLife:   -time.Second,
+			bucketSize: 1,
+			wantErr:    true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			h, err := NewDecayingHistogram(now, tc.halfLife, tc.bucketSize)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("NewDecayingHistogramWithBucketSize() error = %v, wantErr %v", err, tc.wantErr)
+			}
+			if tc.wantErr {
+				return
+			}
+			if h.BucketSize != tc.bucketSize {
+				t.Errorf("BucketSize = %v, want %v", h.BucketSize, tc.bucketSize)
+			}
+			if h.HalfLife != tc.halfLife {
+				t.Errorf("HalfLife = %v, want %v", h.HalfLife, tc.halfLife)
+			}
+		})
+	}
 }

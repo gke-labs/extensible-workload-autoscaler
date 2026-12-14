@@ -744,7 +744,7 @@ func TestWindowedMetricsGRPC(t *testing.T) {
 			Workload: pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new(ns)}.Build(),
 			Metrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{
-					Name: new("cpu_hist"), DecayingDistribution: pb.DecayingDistribution_builder{HalfLife: durationpb.New(24 * time.Hour), BucketSize: new("0.1"), Percentile: new("p100")}.Build(),
+					Name: new("cpu_hist"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{HalfLife: durationpb.New(24 * time.Hour), BucketSize: new("0.1"), Percentile: new("p100")}.Build(),
 				}.Build(),
 			},
 			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("cpu"), Type: new("Linear"), Params: map[string]string{"metric": "cpu_hist", "target": "0.5"}}.Build()},
@@ -1196,7 +1196,7 @@ func TestDecayingHistogramLifecycleGRPC(t *testing.T) {
 			Workload: pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new(ns)}.Build(),
 			Metrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{
-					Name: new("load"), DecayingDistribution: pb.DecayingDistribution_builder{HalfLife: durationpb.New(10 * time.Second), BucketSize: new("1.0"), Percentile: new("p100")}.Build(),
+					Name: new("load"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{HalfLife: durationpb.New(10 * time.Second), BucketSize: new("1.0"), Percentile: new("p100")}.Build(),
 				}.Build(),
 			},
 			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
