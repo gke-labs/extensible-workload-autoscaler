@@ -31,3 +31,16 @@ All submissions, including submissions by project members, require review. We
 use GitHub pull requests for this purpose. Consult
 [GitHub Help](https://help.github.com/articles/about-pull-requests/) for more
 information on using pull requests.
+
+### Contributing metric providers and recommenders
+
+xAS is _extensible_, allowing anyone to write new _metric providers_ (collecting
+metrics from new data sources) and _autoscaling recommenders_ (enabling new
+autoscaling logic).
+
+Such contributed _metric providers_ and _recommenders_ are held in the
+`/contrib` folder.
+
+Those must not use internal xAS libraries, and only rely on xAS public APIs.
+In a nutshell, they should thus rely only on content from the `api/` and `pkg/`
+folders.

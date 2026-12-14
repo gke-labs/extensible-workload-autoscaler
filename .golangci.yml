@@ -19,6 +19,8 @@ linters:
           deny:
             - pkg: "github.com/gke-labs/extensible-workload-autoscaler/internal"
               desc: "contrib/ must not import from internal/"
+            - pkg: "github.com/gke-labs/extensible-workload-autoscaler/cmd"
+              desc: "contrib/ must not import from cmd/"
 
     misspell:
       locale: US
