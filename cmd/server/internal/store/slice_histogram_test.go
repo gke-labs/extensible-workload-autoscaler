@@ -107,3 +107,45 @@ func TestDecayingDistributionRetainsWeightAfterOneHalfLife(t *testing.T) {
 		t.Errorf("p90 after 1 half-life = %v, want > 0.8", got)
 	}
 }
+
+func TestDecayingDistributionDecaysAfterFourHalfLives(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	policy := newDecayingTemporalPolicy("cpu", "DecayingDistribution(0.05,p90)", 24*time.Hour)
+	workload := map[string]*pb.PodState{
+		"cache-0": pb.PodState_builder{Name: new("cache-0"), Phase: new("Running")}.Build(),
+	}
+	ms := NewMetricStore()
+
+	// Report 0.9 cores from 120h to 96h ago (hourly), then 0.2 cores for the last 96h.
+	for h := 120; h > 96; h-- {
+		ts := now.Add(-time.Duration(h) * time.Hour)
+		batch := pb.MetricBatch_builder{
+			PodName:       new("cache-0"),
+			ContainerName: new("redis"),
+			Samples:       []*pb.MetricSample{gaugeSample("cpu", 0.9, ts, nil)},
+		}.Build()
+		if err := ms.IngestMetrics(policy, workload, []*pb.MetricBatch{batch}, now); err != nil {
+			t.Fatalf("IngestMetrics() error = %v", err)
+		}
+	}
+	for h := 96; h >= 0; h-- {
+		ts := now.Add(-time.Duration(h) * time.Hour)
+		batch := pb.MetricBatch_builder{
+			PodName:       new("cache-0"),
+			ContainerName: new("redis"),
+			Samples:       []*pb.MetricSample{gaugeSample("cpu", 0.2, ts, nil)},
+		}.Build()
+		if err := ms.IngestMetrics(policy, workload, []*pb.MetricBatch{batch}, now); err != nil {
+			t.Fatalf("IngestMetrics() error = %v", err)
+		}
+	}
+
+	cm := ms.calculate(policy.GetMetrics(), workload, now)
+	got := labelledValue(t, cm, "cpu", map[string]string{
+		label.Pod:       "cache-0",
+		label.Container: "redis",
+	})
+	if got >= 0.4 {
+		t.Errorf("p90 after 4 half-lives = %v, want < 0.4", got)
+	}
+}
