@@ -99,6 +99,16 @@ Feature: Per-pod vertical scaling
         | gauge      |
         | rate       |
 
+    Example: Pod-level sizing combines container usage before sampling
+      Given StatefulSet "worker" uses per-pod-vertical with resourceLevel "Pod"
+      And pod "worker-0" reported staggered container CPU bursts:
+        | window       | appUsage | sidecarUsage |
+        | 2m to 1m ago | 800m     | 100m         |
+        | last 1m      | 100m     | 800m         |
+      When the per-pod vertical recommender evaluates StatefulSet "worker"
+      Then the "worker-0" pod-level CPU request should be at least "900m"
+      And the "worker-0" pod-level CPU request should stay below "1200m"
+
   Rule: Slice decaying histograms weight recent usage higher and survive pod churn
     With a 24h half-life and 10m slice retention, older usage decays gradually
     as newer samples arrive, and slice histograms stay intact across pod
