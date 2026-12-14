@@ -365,6 +365,10 @@ message PodState {
   // When the pod's deletion was requested (graceful shutdown in progress).
   // Unset if it wasn't.
   google.protobuf.Timestamp deletion_timestamp = 8 [(google.api.field_behavior) = OPTIONAL];
+  // Pod labels attached to this pod.
+  map<string, string> labels = 9 [(google.api.field_behavior) = OPTIONAL];
+  // Labels from the node where this pod runs (or ran).
+  map<string, string> node_labels = 10 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // ContainerState represents the state of a given container instance.
