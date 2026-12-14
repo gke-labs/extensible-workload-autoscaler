@@ -99,6 +99,20 @@ Feature: Per-pod vertical scaling
         | gauge      |
         | rate       |
 
+  Rule: Slice decaying histograms weight recent usage higher and survive pod churn
+    With a 24h half-life and 10m slice retention, older usage decays gradually
+    as newer samples arrive, and slice histograms stay intact across pod
+    evictions, replacements, and node reschedules.
+
+    Example: Recent high load retains weight after one half-life
+      Given StatefulSet "cache" uses a "24h" half-life and "p90" percentile
+      And pod "cache-0" container "redis" reported periodic CPU usage:
+        | window         | cpuUsage |
+        | 48h to 24h ago | 900m     |
+        | last 24h       | 200m     |
+      When the per-pod vertical recommender evaluates StatefulSet "cache"
+      Then the "cache-0" CPU request for "redis" should exceed "800m"
+
   Rule: Server arbitrates labelled recommendations across active recommenders
     Active recommenders are merged by label key, label value, and container,
     taking the maximum per resource. DryRun recommenders are excluded from the

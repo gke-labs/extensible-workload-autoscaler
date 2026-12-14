@@ -1,0 +1,109 @@
+package store
+
+import (
+	"testing"
+	"time"
+
+	"google.golang.org/protobuf/types/known/durationpb"
+	"google.golang.org/protobuf/types/known/timestamppb"
+
+	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
+)
+
+func newDecayingTemporalPolicy(metricName, op string, halfLife time.Duration, dropLabels ...string) *pb.Policy {
+	var lf *pb.LabelFiltering
+	if len(dropLabels) > 0 {
+		lf = pb.LabelFiltering_builder{Drop: dropLabels}.Build()
+	}
+	return pb.Policy_builder{
+		Metrics: []*pb.MetricDefinition{
+			pb.MetricDefinition_builder{
+				Name:        new(metricName),
+				Label:       lf,
+				Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(true)}.Build(),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new(op),
+						Window: durationpb.New(halfLife),
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		},
+	}.Build()
+}
+
+func gaugeSample(name string, val float64, ts time.Time, extraLabels map[string]string) *pb.MetricSample {
+	return pb.MetricSample_builder{
+		Name:      new(name),
+		Gauge:     new(val),
+		Timestamp: timestamppb.New(ts),
+		Labels:    extraLabels,
+	}.Build()
+}
+
+func labelledValue(t *testing.T, cm *pb.ControlMetrics, metricName string, wantLabels map[string]string) float64 {
+	t.Helper()
+	for _, lm := range cm.GetLabelledMetrics() {
+		if lm.GetName() != metricName {
+			continue
+		}
+		if len(lm.GetLabels()) != len(wantLabels) {
+			continue
+		}
+		match := true
+		for _, l := range lm.GetLabels() {
+			if wantLabels[l.GetKey()] != l.GetValue() {
+				match = false
+				break
+			}
+		}
+		if match {
+			return lm.GetValue()
+		}
+	}
+	t.Fatalf("metric %q with labels %v not found in %v", metricName, wantLabels, cm.GetLabelledMetrics())
+	return 0
+}
+
+func TestDecayingDistributionRetainsWeightAfterOneHalfLife(t *testing.T) {
+	now := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	policy := newDecayingTemporalPolicy("cpu", "DecayingDistribution(0.05,p90)", 24*time.Hour)
+	workload := map[string]*pb.PodState{
+		"cache-0": pb.PodState_builder{Name: new("cache-0"), Phase: new("Running")}.Build(),
+	}
+	ms := NewMetricStore()
+
+	// Report 0.9 cores from 48h to 24h ago (hourly), then 0.2 cores for the last 24h.
+	for h := 48; h > 24; h-- {
+		ts := now.Add(-time.Duration(h) * time.Hour)
+		batch := pb.MetricBatch_builder{
+			PodName:       new("cache-0"),
+			ContainerName: new("redis"),
+			Samples:       []*pb.MetricSample{gaugeSample("cpu", 0.9, ts, nil)},
+		}.Build()
+		if err := ms.IngestMetrics(policy, workload, []*pb.MetricBatch{batch}, now); err != nil {
+			t.Fatalf("IngestMetrics() error = %v", err)
+		}
+	}
+	for h := 24; h >= 0; h-- {
+		ts := now.Add(-time.Duration(h) * time.Hour)
+		batch := pb.MetricBatch_builder{
+			PodName:       new("cache-0"),
+			ContainerName: new("redis"),
+			Samples:       []*pb.MetricSample{gaugeSample("cpu", 0.2, ts, nil)},
+		}.Build()
+		if err := ms.IngestMetrics(policy, workload, []*pb.MetricBatch{batch}, now); err != nil {
+			t.Fatalf("IngestMetrics() error = %v", err)
+		}
+	}
+
+	cm := ms.calculate(policy.GetMetrics(), workload, now)
+	got := labelledValue(t, cm, "cpu", map[string]string{
+		label.Pod:       "cache-0",
+		label.Container: "redis",
+	})
+	if got <= 0.8 {
+		t.Errorf("p90 after 1 half-life = %v, want > 0.8", got)
+	}
+}
