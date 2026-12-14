@@ -9,8 +9,6 @@ import (
 	"syscall"
 	"time"
 
-	k8sinformers "k8s.io/client-go/informers"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
@@ -49,28 +47,16 @@ func main() {
 		os.Exit(1)
 	}
 
-	kubeClient, err := kubernetes.NewForConfig(cfg)
-	if err != nil {
-		slog.Error("Error building kubernetes clientset", "error", err)
-		os.Exit(1)
-	}
-
 	factory := informers.NewSharedInformerFactory(xasClient, time.Second*30)
 	recommenderLister := factory.XAS().V1().RecommenderClasses().Lister()
 
-	kubeFactory := k8sinformers.NewSharedInformerFactory(kubeClient, time.Second*30)
-	nodeLister := kubeFactory.Core().V1().Nodes().Lister()
-
-	eng := engine.NewEngine(recommenderLister, nodeLister, *serverAddress, *clusterName)
+	eng := engine.NewEngine(recommenderLister, *serverAddress, *clusterName)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	factory.Start(ctx.Done())
 	factory.WaitForCacheSync(ctx.Done())
-
-	kubeFactory.Start(ctx.Done())
-	kubeFactory.WaitForCacheSync(ctx.Done())
 
 	eng.Run(ctx)
 	slog.Info("Shutting down...")

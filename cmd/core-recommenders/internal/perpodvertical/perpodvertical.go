@@ -1,15 +1,18 @@
 package perpodvertical
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"k8s.io/apimachinery/pkg/api/resource"
-	corelisters "k8s.io/client-go/listers/core/v1"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
@@ -19,27 +22,59 @@ import (
 // param.
 const (
 	// LevelContainer sizes one named container of each pod, based on that
-	// container's own usage.
+	// container's own slice decaying histogram.
 	LevelContainer = "Container"
 	// LevelPod sizes the pod-level resources (pod.spec.resources) of each pod,
-	// based on the summed usage of all the pod's containers.
+	// based on the slice decaying histogram of the pod's combined containers.
 	LevelPod = "Pod"
+
+	defaultCPUMilliFloor int64   = 10
+	defaultMemBytesFloor int64   = 10 * 1024 * 1024 // 10Mi
+	defaultSafetyMargin  float64 = 1.15
+	defaultProvider              = "kubelet"
+	defaultHalfLife              = 24 * time.Hour
+	defaultPercentile            = "p90"
+	defaultCPUBucket             = "0.05" // 50m
+	defaultMemBucket             = "10Mi"
 )
 
-type PerPodVerticalRecommender struct {
-	NodeLister corelisters.NodeLister
+type PerPodVerticalRecommender struct{}
+
+type resourceSpec struct {
+	name           string
+	metricKeys     []string
+	marginKeys     []string
+	limitRatioKeys []string
+	defaultBucket  string
 }
 
-type resourceTarget struct {
-	metric       string
-	resourceType string
-	target       float64
+var resourceSpecs = []resourceSpec{
+	{
+		name:           "cpu",
+		metricKeys:     []string{"cpu-metric", "cpuMetric", "cpu_metric"},
+		marginKeys:     []string{"cpu-safety-margin", "cpuSafetyMargin", "cpu_safety_margin", "safetyMargin", "safety_margin"},
+		limitRatioKeys: []string{"cpu-limit-ratio", "cpuLimitRatio", "cpu_limit_ratio", "limitRatio", "limit_ratio"},
+		defaultBucket:  defaultCPUBucket,
+	},
+	{
+		name:           "memory",
+		metricKeys:     []string{"mem-metric", "memoryMetric", "memMetric", "memory_metric", "mem_metric"},
+		marginKeys:     []string{"mem-safety-margin", "memorySafetyMargin", "memSafetyMargin", "memory_safety_margin", "mem_safety_margin", "safetyMargin", "safety_margin"},
+		limitRatioKeys: []string{"mem-limit-ratio", "memoryLimitRatio", "memLimitRatio", "memory_limit_ratio", "mem_limit_ratio", "limitRatio", "limit_ratio"},
+		defaultBucket:  defaultMemBucket,
+	},
+}
+
+type resourceConfig struct {
+	customMetric string
+	metricParam  string
 	safetyMargin float64
 	limitRatio   float64
 }
 
 type config struct {
-	targets       []resourceTarget
+	controlled    map[string]bool
+	resources     map[string]*resourceConfig
 	resourceLevel string
 	container     string // only set for LevelContainer
 	labelKey      string
@@ -49,23 +84,149 @@ type config struct {
 	maxMemory     int64 // bytes
 }
 
-// Recommend sizes each pod individually based on its own usage, emitting
-// label-keyed per-pod recommendations alongside a workload-wide fallback equal
-// to the maximum per resource across pods.
-//
-// With resourceLevel "Container" (the default), the configured container is
-// sized from that container's usage. With resourceLevel "Pod", the pod-level
-// resources are sized from the sum of the usage of all the pod's containers,
-// and the recommendation is emitted with an empty container name, which targets
-// pod-level resources.
-//
-// In both modes, the metric must be defined with scope "PodContainer" so that
-// the Server keeps the raw per-container breakdown in
-// ControlMetrics.pod_container_metrics. The pod-level values in pod_metrics are
-// not used: for resource metrics they are a request-weighted average of the
-// pod's containers, which is neither a single container's usage nor the pod's
-// total usage.
-func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, state, _ *pb.ControlMetrics, _ int32, workload *pb.Workload, workloadRef *pb.WorkloadRef) *pb.Recommendation {
+// resolveSliceLabel returns the configured slice label key, or the workload's
+// default: kubernetes.io/hostname for DaemonSets and xas.dev/pod otherwise.
+func resolveSliceLabel(configured string, workloadRef *pb.WorkloadRef) string {
+	if configured != "" {
+		return configured
+	}
+	if workloadRef.GetKind() == "DaemonSet" {
+		return label.Hostname
+	}
+	return label.Pod
+}
+
+// OwnedMetrics returns the decaying distribution metrics this recommender owns:
+// default CPU and memory decaying temporal aggregations (or only the controlled
+// resources) when not configured by the user, or copies of user-provided
+// DecayingDistribution temporal aggregation metrics when they need scope or
+// label.drop adjustments for the target slice label.
+func (r *PerPodVerticalRecommender) OwnedMetrics(def *pb.RecommenderDefinition, policyMetrics []*pb.MetricDefinition, workloadRef *pb.WorkloadRef) ([]*pb.MetricDefinition, error) {
+	cfg, err := parseConfig(def)
+	if err != nil {
+		return nil, err
+	}
+
+	sliceLabel := resolveSliceLabel(cfg.labelKey, workloadRef)
+	sumContainers := cfg.resourceLevel == LevelPod
+
+	byName := make(map[string]*pb.MetricDefinition, len(policyMetrics))
+	for _, m := range policyMetrics {
+		byName[m.GetName()] = m
+	}
+
+	var owned []*pb.MetricDefinition
+	for _, spec := range resourceSpecs {
+		if !cfg.controlled[spec.name] {
+			continue
+		}
+		rc := cfg.resources[spec.name]
+		if rc.customMetric != "" {
+			m, ok := byName[rc.customMetric]
+			if !ok {
+				return nil, fmt.Errorf("%s %q is not defined in the policy metrics", rc.metricParam, rc.customMetric)
+			}
+			if !isDecayingDistributionAggregation(m) {
+				return nil, fmt.Errorf("%s %q must use a DecayingDistribution temporal aggregation", rc.metricParam, rc.customMetric)
+			}
+			needsDropPod := sliceLabel != label.Pod && !slices.Contains(m.GetLabel().GetDrop(), label.Pod)
+			needsSum := sumContainers && !hasContainerSumSeries(m)
+			needsClearScope := m.GetScope() != ""
+			if !needsDropPod && !needsSum && !needsClearScope {
+				continue
+			}
+			derived := cloneAsSlicedMetric(m, spec.name, sumContainers, sliceLabel)
+			owned = append(owned, derived)
+			continue
+		}
+
+		params := map[string]string{"type": spec.name}
+		var labelFilter *pb.LabelFiltering
+		if sliceLabel == label.Hostname {
+			params["nodeLabel"] = label.Hostname
+			labelFilter = pb.LabelFiltering_builder{Drop: []string{label.Pod}}.Build()
+		} else if sliceLabel != label.Pod {
+			labelFilter = pb.LabelFiltering_builder{Drop: []string{label.Pod}}.Build()
+		}
+
+		op := fmt.Sprintf("DecayingDistribution(%s,%s)", spec.defaultBucket, defaultPercentile)
+		var series []*pb.SeriesAggregation
+		if sumContainers {
+			series = []*pb.SeriesAggregation{
+				pb.SeriesAggregation_builder{
+					Label: new(label.Container),
+					Op:    new("Sum"),
+				}.Build(),
+			}
+		}
+		owned = append(owned, pb.MetricDefinition_builder{
+			Name:        new(spec.name),
+			Provider:    new(defaultProvider),
+			Params:      params,
+			Label:       labelFilter,
+			Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(true)}.Build(),
+			Aggregation: pb.Aggregation_builder{
+				Temporal: pb.TemporalAggregation_builder{
+					Op:     new(op),
+					Window: durationpb.New(defaultHalfLife),
+				}.Build(),
+				Series: series,
+			}.Build(),
+		}.Build())
+	}
+	return owned, nil
+}
+
+func isDecayingDistributionAggregation(m *pb.MetricDefinition) bool {
+	if !m.HasAggregation() || !m.GetAggregation().HasTemporal() {
+		return false
+	}
+	op := m.GetAggregation().GetTemporal().GetOp()
+	return strings.HasPrefix(op, "DecayingDistribution(") && strings.HasSuffix(op, ")")
+}
+
+func hasContainerSumSeries(m *pb.MetricDefinition) bool {
+	for _, s := range m.GetAggregation().GetSeries() {
+		if s.GetLabel() == label.Container && s.GetOp() == "Sum" {
+			return true
+		}
+	}
+	return false
+}
+
+func cloneAsSlicedMetric(src *pb.MetricDefinition, name string, sumContainers bool, sliceLabel string) *pb.MetricDefinition {
+	cloned := proto.CloneOf(src)
+	cloned.SetName(name)
+	cloned.ClearOwner()
+	// Aggregation is incompatible with scope in the server validator.
+	cloned.ClearScope()
+	if sliceLabel != label.Pod && !slices.Contains(cloned.GetLabel().GetDrop(), label.Pod) {
+		lf := proto.CloneOf(cloned.GetLabel())
+		if lf == nil {
+			lf = pb.LabelFiltering_builder{}.Build()
+		}
+		lf.SetDrop(append(lf.GetDrop(), label.Pod))
+		cloned.SetLabel(lf)
+	}
+	if sumContainers && !hasContainerSumSeries(cloned) {
+		agg := proto.CloneOf(cloned.GetAggregation())
+		if agg == nil {
+			agg = pb.Aggregation_builder{}.Build()
+		}
+		agg.SetSeries(append(agg.GetSeries(), pb.SeriesAggregation_builder{
+			Label: new(label.Container),
+			Op:    new("Sum"),
+		}.Build()))
+		cloned.SetAggregation(agg)
+	}
+	return cloned
+}
+
+// Recommend sizes each slice independently from slice-keyed decaying
+// distribution percentiles, emitting label-keyed per-slice recommendations
+// alongside a workload-wide fallback equal to the maximum per resource across
+// slices.
+func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, state, ownedMetrics *pb.ControlMetrics, _ int32, _ *pb.Workload, workloadRef *pb.WorkloadRef) *pb.Recommendation {
 	cfg, err := parseConfig(def)
 	if err != nil {
 		return pb.Recommendation_builder{
@@ -73,152 +234,134 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 		}.Build()
 	}
 
-	if state == nil || len(state.GetPodContainerMetrics()) == 0 {
-		if state != nil {
-			for _, rt := range cfg.targets {
-				if hasPodLevelMetric(state, rt.metric) {
-					return pb.Recommendation_builder{
-						Message: new(fmt.Sprintf("metric %q has no per-container data: define it with scope \"PodContainer\"", rt.metric)),
-					}.Build()
-				}
-			}
-		}
-		return pb.Recommendation_builder{
-			Message: new("no pod container metrics available"),
-		}.Build()
-	}
+	sliceLabel := resolveSliceLabel(cfg.labelKey, workloadRef)
 
-	labelKey := cfg.labelKey
-	if labelKey == "" {
-		if workloadRef.GetKind() == "DaemonSet" {
-			labelKey = label.Hostname
-		} else {
-			labelKey = label.Pod
-		}
-	}
-	var podNode map[string]string
-	if labelKey != label.Pod {
-		podNode = podNodeNames(workload)
-	}
-
-	type resourcePair struct {
-		requests map[string]string
-		limits   map[string]string
-	}
-	byLabelVal := make(map[string]*resourcePair)
+	bySliceReqs := make(map[string]map[string]string)
+	bySliceLims := make(map[string]map[string]string)
 	fallbackReqs := make(map[string]string)
 	fallbackLims := make(map[string]string)
-	hasAny := false
 
-	for _, podName := range slices.Sorted(maps.Keys(state.GetPodContainerMetrics())) {
-		pcm := state.GetPodContainerMetrics()[podName]
-		podReqs := make(map[string]string)
-		podLims := make(map[string]string)
-		for _, rt := range cfg.targets {
-			val, ok := podUsage(pcm, rt.metric, cfg.resourceLevel, cfg.container)
-			if !ok {
-				continue
-			}
-			// DesiredRequest = CurrentMetricValue * (SafetyMargin / TargetValue)
-			desiredVal := val * (rt.safetyMargin / rt.target)
-			reqs, lims := cfg.formatResources(rt.resourceType, rt.limitRatio, desiredVal)
-			mergeMaxResources(podReqs, reqs)
-			mergeMaxResources(podLims, lims)
-		}
-		if len(podReqs) == 0 && len(podLims) == 0 {
+	for _, spec := range resourceSpecs {
+		if !cfg.controlled[spec.name] {
 			continue
 		}
-		hasAny = true
-
-		mergeMaxResources(fallbackReqs, podReqs)
-		mergeMaxResources(fallbackLims, podLims)
-
-		labelVal, ok := r.resolveLabelValue(labelKey, podName, podNode)
-		if !ok {
-			continue
-		}
-		pair, exists := byLabelVal[labelVal]
-		if !exists {
-			byLabelVal[labelVal] = &resourcePair{
-				requests: podReqs,
-				limits:   podLims,
+		rc := cfg.resources[spec.name]
+		sliceVals := slicePercentiles(ownedMetrics, state, spec.name, rc.customMetric, sliceLabel, cfg.resourceLevel, cfg.container)
+		for _, sliceVal := range slices.Sorted(maps.Keys(sliceVals)) {
+			desiredVal := sliceVals[sliceVal] * rc.safetyMargin
+			reqs, lims := cfg.formatResources(spec.name, rc.limitRatio, desiredVal)
+			if bySliceReqs[sliceVal] == nil {
+				bySliceReqs[sliceVal] = make(map[string]string)
+				bySliceLims[sliceVal] = make(map[string]string)
 			}
-		} else {
-			mergeMaxResources(pair.requests, podReqs)
-			mergeMaxResources(pair.limits, podLims)
+			mergeMaxResources(bySliceReqs[sliceVal], reqs)
+			mergeMaxResources(bySliceLims[sliceVal], lims)
+			mergeMaxResources(fallbackReqs, reqs)
+			mergeMaxResources(fallbackLims, lims)
 		}
 	}
 
-	if !hasAny {
+	if len(bySliceReqs) == 0 {
 		return pb.Recommendation_builder{
-			Message: new("no pod container metrics available"),
+			Message: new("no slice control metrics available"),
 		}.Build()
 	}
 
-	labelledRecs := make([]*pb.LabelledContainerResource, 0, len(byLabelVal))
-	for _, labelVal := range slices.Sorted(maps.Keys(byLabelVal)) {
-		pair := byLabelVal[labelVal]
-		labelledRecs = append(labelledRecs, pb.LabelledContainerResource_builder{
+	sliceRecs := make([]*pb.LabelledContainerResource, 0, len(bySliceReqs))
+	for _, sliceVal := range slices.Sorted(maps.Keys(bySliceReqs)) {
+		sliceRecs = append(sliceRecs, pb.LabelledContainerResource_builder{
 			Label: pb.MetricLabel_builder{
-				Key:   new(labelKey),
-				Value: new(labelVal),
+				Key:   new(sliceLabel),
+				Value: new(sliceVal),
 			}.Build(),
 			ContainerResources: pb.ContainerResource_builder{
 				// Empty for LevelPod: targets the pod-level resources.
 				ContainerName: new(cfg.container),
-				Requests:      pair.requests,
-				Limits:        pair.limits,
+				Requests:      bySliceReqs[sliceVal],
+				Limits:        nonEmptyMap(bySliceLims[sliceVal]),
 			}.Build(),
 		}.Build())
 	}
 
-	var msg *string
-	if len(labelledRecs) == 0 && labelKey != label.Pod && labelKey != label.Hostname && r.NodeLister == nil {
-		msg = new(fmt.Sprintf("node lister is nil: cannot resolve label %q", labelKey))
-	}
-
 	return pb.Recommendation_builder{
-		Message: msg,
 		WorkloadResources: []*pb.ContainerResource{
 			pb.ContainerResource_builder{
 				ContainerName: new(cfg.container),
 				Requests:      fallbackReqs,
-				Limits:        fallbackLims,
+				Limits:        nonEmptyMap(fallbackLims),
 			}.Build(),
 		},
-		LabelledContainerResources: labelledRecs,
+		LabelledContainerResources: sliceRecs,
 	}.Build()
 }
 
-func podNodeNames(workload *pb.Workload) map[string]string {
-	nodes := make(map[string]string, len(workload.GetPods()))
-	for _, p := range workload.GetPods() {
-		if p != nil && p.GetName() != "" && p.GetNodeName() != "" {
-			nodes[p.GetName()] = p.GetNodeName()
-		}
+func nonEmptyMap(m map[string]string) map[string]string {
+	if len(m) == 0 {
+		return nil
 	}
-	return nodes
+	return m
 }
 
-func (r *PerPodVerticalRecommender) resolveLabelValue(labelKey, podName string, podNode map[string]string) (string, bool) {
-	switch labelKey {
-	case label.Pod:
-		return podName, podName != ""
-	case label.Hostname:
-		nodeName := podNode[podName]
-		return nodeName, nodeName != ""
-	default:
-		nodeName := podNode[podName]
-		if nodeName == "" || r.NodeLister == nil {
-			return "", false
-		}
-		node, err := r.NodeLister.Get(nodeName)
-		if err != nil || node == nil {
-			return "", false
-		}
-		v, ok := node.Labels[labelKey]
-		return v, ok && v != ""
+func slicePercentiles(owned, state *pb.ControlMetrics, ownedName, customName, sliceLabel, resourceLevel, container string) map[string]float64 {
+	if vals := extractSliceValues(owned, ownedName, sliceLabel, resourceLevel, container); len(vals) > 0 {
+		return vals
 	}
+	lookupName := customName
+	if lookupName == "" {
+		lookupName = ownedName
+	}
+	return extractSliceValues(state, lookupName, sliceLabel, resourceLevel, container)
+}
+
+func extractSliceValues(cm *pb.ControlMetrics, metricName, sliceLabel, resourceLevel, container string) map[string]float64 {
+	if cm == nil || metricName == "" {
+		return nil
+	}
+	var out map[string]float64
+	for _, lm := range cm.GetLabelledMetrics() {
+		if lm.GetName() != metricName {
+			continue
+		}
+		sliceVal, ok := matchSliceLabels(lm.GetLabels(), sliceLabel, resourceLevel, container)
+		if !ok {
+			continue
+		}
+		if out == nil {
+			out = make(map[string]float64)
+		}
+		if prev, exists := out[sliceVal]; !exists || lm.GetValue() > prev {
+			out[sliceVal] = lm.GetValue()
+		}
+	}
+	return out
+}
+
+func matchSliceLabels(labels []*pb.MetricLabel, sliceLabel, resourceLevel, container string) (string, bool) {
+	var sliceVal, containerVal string
+	hasContainer := false
+	for _, l := range labels {
+		if l.GetKey() == sliceLabel {
+			sliceVal = l.GetValue()
+		}
+		if l.GetKey() == label.Container {
+			containerVal = l.GetValue()
+			hasContainer = true
+		}
+	}
+	if sliceVal == "" {
+		return "", false
+	}
+	if resourceLevel == LevelPod {
+		if hasContainer || len(labels) != 1 {
+			return "", false
+		}
+		return sliceVal, true
+	}
+	// LevelContainer expects the slice label plus container label (even if sliceLabel == label.Container).
+	if !hasContainer || containerVal != container || len(labels) != 2 {
+		return "", false
+	}
+	return sliceVal, true
 }
 
 // mergeMaxResources updates dst with the maximum quantity per resource from src.
@@ -237,36 +380,9 @@ func mergeMaxResources(dst, src map[string]string) {
 	}
 }
 
-// podUsage returns the usage the pod is sized on: the configured container's
-// value for LevelContainer, or the sum over all the pod's containers for
-// LevelPod. It reports false if no container of the pod reports the metric.
-func podUsage(pcm *pb.ContainerMetrics, metric, resourceLevel, container string) (float64, bool) {
-	byContainer := pcm.GetContainerMetrics()
-	if resourceLevel == LevelContainer {
-		cm, ok := byContainer[container]
-		if !ok || cm == nil {
-			return 0, false
-		}
-		v, ok := cm.GetValues()[metric]
-		return v, ok
-	}
-
-	sum, found := 0.0, false
-	for _, cm := range byContainer {
-		if cm == nil {
-			continue
-		}
-		if v, ok := cm.GetValues()[metric]; ok {
-			sum += v
-			found = true
-		}
-	}
-	return sum, found
-}
-
 // formatResources formats the desired value as a resource request, bounded by
-// the configured min/max, and derives the limit from limitRatio when set. The
-// min/max bounds apply to the request only.
+// the configured min/max (defaulting to 10m CPU / 10Mi memory floors), and
+// derives the limit from limitRatio when set.
 func (cfg *config) formatResources(resourceType string, limitRatio, desiredVal float64) (requests, limits map[string]string) {
 	requests = make(map[string]string)
 	limits = make(map[string]string)
@@ -274,8 +390,12 @@ func (cfg *config) formatResources(resourceType string, limitRatio, desiredVal f
 	switch resourceType {
 	case "cpu":
 		desiredMilli := int64(math.Ceil(desiredVal * 1000.0))
-		if cfg.minCpu > 0 && desiredMilli < cfg.minCpu {
-			desiredMilli = cfg.minCpu
+		floor := defaultCPUMilliFloor
+		if cfg.minCpu > 0 {
+			floor = cfg.minCpu
+		}
+		if desiredMilli < floor {
+			desiredMilli = floor
 		}
 		if cfg.maxCpu > 0 && desiredMilli > cfg.maxCpu {
 			desiredMilli = cfg.maxCpu
@@ -286,8 +406,12 @@ func (cfg *config) formatResources(resourceType string, limitRatio, desiredVal f
 		}
 	case "memory":
 		desiredBytes := int64(math.Ceil(desiredVal))
-		if cfg.minMemory > 0 && desiredBytes < cfg.minMemory {
-			desiredBytes = cfg.minMemory
+		floor := defaultMemBytesFloor
+		if cfg.minMemory > 0 {
+			floor = cfg.minMemory
+		}
+		if desiredBytes < floor {
+			desiredBytes = floor
 		}
 		if cfg.maxMemory > 0 && desiredBytes > cfg.maxMemory {
 			desiredBytes = cfg.maxMemory
@@ -296,33 +420,22 @@ func (cfg *config) formatResources(resourceType string, limitRatio, desiredVal f
 		if limitRatio > 0 {
 			limits["memory"] = fmt.Sprintf("%d", int64(math.Ceil(float64(desiredBytes)*limitRatio)))
 		}
-	default:
-		requests[resourceType] = fmt.Sprintf("%.0f", desiredVal)
-		if limitRatio > 0 {
-			limits[resourceType] = fmt.Sprintf("%.0f", math.Ceil(desiredVal*limitRatio))
-		}
 	}
 	return requests, limits
 }
 
-// hasPodLevelMetric reports whether the metric is only available as a pod-level
-// value, i.e. it was defined with scope "Pod" rather than "PodContainer".
-func hasPodLevelMetric(state *pb.ControlMetrics, metric string) bool {
-	for _, pm := range state.GetPodMetrics() {
-		if _, ok := pm.GetValues()[metric]; ok {
-			return true
+func getParamWithKey(params map[string]string, keys ...string) (val, matchedKey string) {
+	for _, k := range keys {
+		if v := strings.TrimSpace(params[k]); v != "" {
+			return v, k
 		}
 	}
-	return false
+	return "", ""
 }
 
 func getParam(params map[string]string, keys ...string) string {
-	for _, k := range keys {
-		if v, ok := params[k]; ok && v != "" {
-			return v
-		}
-	}
-	return ""
+	v, _ := getParamWithKey(params, keys...)
+	return v
 }
 
 func parsePositiveFloat(val, name string) (float64, error) {
@@ -336,47 +449,8 @@ func parsePositiveFloat(val, name string) (float64, error) {
 	return v, nil
 }
 
-func parseLimitRatio(params map[string]string, fallback float64, keys ...string) (float64, error) {
-	lrStr := getParam(params, keys...)
-	if lrStr == "" {
-		return fallback, nil
-	}
-	name := "limitRatio"
-	if len(keys) > 0 {
-		name = keys[0]
-	}
-	lr, err := strconv.ParseFloat(lrStr, 64)
-	if err != nil || math.IsNaN(lr) || math.IsInf(lr, 0) {
-		return 0, fmt.Errorf("invalid %s format", name)
-	}
-	if lr < 1 {
-		return 0, fmt.Errorf("%s must be >= 1", name)
-	}
-	return lr, nil
-}
-
 func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 	params := def.GetParams()
-
-	var defaultTarget float64
-	hasDefaultTarget := false
-	if targetStr := getParam(params, "target"); targetStr != "" {
-		t, err := parsePositiveFloat(targetStr, "target")
-		if err != nil {
-			return nil, err
-		}
-		defaultTarget = t
-		hasDefaultTarget = true
-	}
-
-	safetyMargin := 1.0
-	if smStr := getParam(params, "safetyMargin", "safety_margin"); smStr != "" {
-		sm, err := parsePositiveFloat(smStr, "safetyMargin")
-		if err != nil {
-			return nil, err
-		}
-		safetyMargin = sm
-	}
 
 	resourceLevel := getParam(params, "resourceLevel", "resource_level")
 	if resourceLevel == "" {
@@ -386,7 +460,7 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 	switch resourceLevel {
 	case LevelContainer:
 		if container == "" {
-			return nil, fmt.Errorf("missing container param")
+			return nil, errors.New("missing container param")
 		}
 	case LevelPod:
 		if container != "" {
@@ -396,101 +470,75 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 		return nil, fmt.Errorf("invalid resourceLevel %q: must be %q or %q", resourceLevel, LevelContainer, LevelPod)
 	}
 
-	limitRatio, err := parseLimitRatio(params, 0.0, "limitRatio", "limit_ratio")
+	userMetrics := make(map[string]struct{ name, param string })
+	for _, spec := range resourceSpecs {
+		if val, key := getParamWithKey(params, spec.metricKeys...); val != "" {
+			userMetrics[spec.name] = struct{ name, param string }{val, key}
+		}
+	}
+	if legacyMetric := getParam(params, "metric"); legacyMetric != "" {
+		rt := getParam(params, "resourceType", "resource_type")
+		if rt == "" {
+			if strings.Contains(legacyMetric, "memory") || strings.Contains(legacyMetric, "mem") {
+				rt = "memory"
+			} else {
+				rt = "cpu"
+			}
+		}
+		if _, exists := userMetrics[rt]; !exists {
+			userMetrics[rt] = struct{ name, param string }{legacyMetric, "metric"}
+		}
+	}
+
+	controlled, err := parseControlledResources(getParam(params, "controlled-resources", "controlledResources"), userMetrics)
 	if err != nil {
 		return nil, err
 	}
-
-	var targets []resourceTarget
-	if metric := getParam(params, "metric"); metric != "" {
-		if !hasDefaultTarget {
-			return nil, fmt.Errorf("missing target param")
+	for resName := range userMetrics {
+		if !controlled[resName] {
+			return nil, fmt.Errorf("%s metric params are set, but %s is not in controlled-resources", resName, resName)
 		}
-		resourceType := getParam(params, "resourceType", "resource_type")
-		if resourceType == "" {
-			if strings.Contains(metric, "memory") || strings.Contains(metric, "mem") {
-				resourceType = "memory"
-			} else {
-				resourceType = "cpu"
+	}
+
+	resConfigs := make(map[string]*resourceConfig, len(resourceSpecs))
+	for _, spec := range resourceSpecs {
+		margin := defaultSafetyMargin
+		if smVal, smKey := getParamWithKey(params, spec.marginKeys...); smVal != "" {
+			margin, err = parsePositiveFloat(smVal, smKey)
+			if err != nil {
+				return nil, err
 			}
 		}
-		targets = append(targets, resourceTarget{
-			metric:       metric,
-			resourceType: resourceType,
-			target:       defaultTarget,
-			safetyMargin: safetyMargin,
-			limitRatio:   limitRatio,
-		})
-	}
-
-	type resourceSpec struct {
-		resourceType   string
-		metricKeys     []string
-		targetKeys     []string
-		marginKeys     []string
-		limitRatioKeys []string
-	}
-	specs := []resourceSpec{
-		{
-			resourceType:   "cpu",
-			metricKeys:     []string{"cpuMetric", "cpu_metric", "cpu-metric"},
-			targetKeys:     []string{"cpuTarget", "cpu_target"},
-			marginKeys:     []string{"cpuSafetyMargin", "cpu_safety_margin"},
-			limitRatioKeys: []string{"cpuLimitRatio", "cpu_limit_ratio"},
-		},
-		{
-			resourceType:   "memory",
-			metricKeys:     []string{"memoryMetric", "memMetric", "memory_metric", "mem_metric", "mem-metric"},
-			targetKeys:     []string{"memoryTarget", "memTarget", "memory_target", "mem_target"},
-			marginKeys:     []string{"memorySafetyMargin", "memSafetyMargin", "memory_safety_margin", "mem_safety_margin"},
-			limitRatioKeys: []string{"memoryLimitRatio", "memLimitRatio", "memory_limit_ratio", "mem_limit_ratio"},
-		},
-	}
-	for _, spec := range specs {
-		m := getParam(params, spec.metricKeys...)
-		if m == "" {
+		limitRatio := 0.0
+		if lrVal, lrKey := getParamWithKey(params, spec.limitRatioKeys...); lrVal != "" {
+			lr, err := strconv.ParseFloat(lrVal, 64)
+			if err != nil || math.IsNaN(lr) || math.IsInf(lr, 0) {
+				return nil, fmt.Errorf("invalid %s format", lrKey)
+			}
+			if lr < 1 {
+				return nil, fmt.Errorf("%s must be >= 1", lrKey)
+			}
+			// Only enforce controlled-resources mismatch when a resource-specific key was set.
+			if lrKey != "limitRatio" && lrKey != "limit_ratio" && !controlled[spec.name] {
+				return nil, fmt.Errorf("%s is set, but %s is not in controlled-resources", lrKey, spec.name)
+			}
+			limitRatio = lr
+		}
+		if !controlled[spec.name] {
 			continue
 		}
-		for _, existing := range targets {
-			if existing.resourceType == spec.resourceType {
-				return nil, fmt.Errorf("duplicate target for resource %q", spec.resourceType)
-			}
+		um := userMetrics[spec.name]
+		resConfigs[spec.name] = &resourceConfig{
+			customMetric: um.name,
+			metricParam:  um.param,
+			safetyMargin: margin,
+			limitRatio:   limitRatio,
 		}
-		t := 1.0
-		if hasDefaultTarget {
-			t = defaultTarget
-		}
-		if ts := getParam(params, spec.targetKeys...); ts != "" {
-			t, err = parsePositiveFloat(ts, spec.targetKeys[0])
-			if err != nil {
-				return nil, err
-			}
-		}
-		sm := safetyMargin
-		if sms := getParam(params, spec.marginKeys...); sms != "" {
-			sm, err = parsePositiveFloat(sms, spec.marginKeys[0])
-			if err != nil {
-				return nil, err
-			}
-		}
-		lr, err := parseLimitRatio(params, limitRatio, spec.limitRatioKeys...)
-		if err != nil {
-			return nil, err
-		}
-		targets = append(targets, resourceTarget{
-			metric:       m,
-			resourceType: spec.resourceType,
-			target:       t,
-			safetyMargin: sm,
-			limitRatio:   lr,
-		})
-	}
-	if len(targets) == 0 {
-		return nil, fmt.Errorf("missing metric param")
 	}
 
 	cfg := &config{
-		targets:       targets,
+		controlled:    controlled,
+		resources:     resConfigs,
 		resourceLevel: resourceLevel,
 		container:     container,
 		labelKey:      getParam(params, "labelKey", "label_key", "label"),
@@ -503,7 +551,6 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 		}
 		cfg.minCpu = q.MilliValue()
 	}
-
 	if maxCpuStr := getParam(params, "maxCpu", "max_cpu"); maxCpuStr != "" {
 		q, err := resource.ParseQuantity(maxCpuStr)
 		if err != nil {
@@ -511,7 +558,6 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 		}
 		cfg.maxCpu = q.MilliValue()
 	}
-
 	if minMemStr := getParam(params, "minMemory", "min_memory"); minMemStr != "" {
 		q, err := resource.ParseQuantity(minMemStr)
 		if err != nil {
@@ -519,7 +565,6 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 		}
 		cfg.minMemory = q.Value()
 	}
-
 	if maxMemStr := getParam(params, "maxMemory", "max_memory"); maxMemStr != "" {
 		q, err := resource.ParseQuantity(maxMemStr)
 		if err != nil {
@@ -529,4 +574,31 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 	}
 
 	return cfg, nil
+}
+
+func parseControlledResources(param string, userMetrics map[string]struct{ name, param string }) (map[string]bool, error) {
+	controlled := make(map[string]bool, len(resourceSpecs))
+	if param == "" {
+		for _, spec := range resourceSpecs {
+			_, set := userMetrics[spec.name]
+			controlled[spec.name] = set || len(userMetrics) == 0
+		}
+		return controlled, nil
+	}
+
+	for _, name := range strings.Split(param, ",") {
+		name = strings.TrimSpace(name)
+		known := false
+		for _, spec := range resourceSpecs {
+			if spec.name == name {
+				known = true
+				break
+			}
+		}
+		if !known {
+			return nil, fmt.Errorf("invalid controlled-resources %q: %q is not one of cpu, memory", param, name)
+		}
+		controlled[name] = true
+	}
+	return controlled, nil
 }
