@@ -10,8 +10,6 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
 
-	corelisters "k8s.io/client-go/listers/core/v1"
-
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/cron"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/engine/watchclient"
@@ -40,8 +38,9 @@ type PeriodicRecommender interface {
 	PeriodicRecommend(def *pb.RecommenderDefinition) *pb.Recommendation
 }
 
-// The VPA recommender owns the metrics the user doesn't configure.
+// Both VPA and PerPodVertical own the metrics the user doesn't configure.
 var _ MetricsOwner = (*vpa.VPARecommender)(nil)
+var _ MetricsOwner = (*perpodvertical.PerPodVerticalRecommender)(nil)
 
 // The Cron recommender runs periodically without needing control metrics.
 var _ PeriodicRecommender = (*cron.Recommender)(nil)
@@ -58,7 +57,7 @@ type Engine struct {
 	clusterName string
 }
 
-func NewEngine(recommenderClassLister listers.RecommenderClassLister, nodeLister corelisters.NodeLister, serverAddress, clusterName string) *Engine {
+func NewEngine(recommenderClassLister listers.RecommenderClassLister, serverAddress, clusterName string) *Engine {
 	conn, err := grpc.NewClient(serverAddress, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		slog.Error("did not connect", "error", err)
@@ -75,7 +74,7 @@ func NewEngine(recommenderClassLister listers.RecommenderClassLister, nodeLister
 			"Linear":         &linear.LinearRecommender{},
 			"Cron":           &cron.Recommender{},
 			"VPA":            &vpa.VPARecommender{},
-			"PerPodVertical": &perpodvertical.PerPodVerticalRecommender{NodeLister: nodeLister},
+			"PerPodVertical": &perpodvertical.PerPodVerticalRecommender{},
 		},
 		clusterName: clusterName,
 	}
