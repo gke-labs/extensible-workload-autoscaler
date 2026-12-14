@@ -132,6 +132,15 @@ Feature: Per-pod vertical scaling
       When the per-pod vertical recommender evaluates StatefulSet "cache"
       Then the "cache-0" CPU request for "redis" should be below "400m"
 
+    Example: Replacement DaemonSet pod inherits its node's decaying history
+      Given DaemonSet "log-agent" has container "fluentbit" on node "worker-east"
+      And "worker-east" observed pod lifecycle and CPU usage:
+        | pod             | duration | cpuUsage | outcome                    |
+        | log-agent-7k2p9 | 1h       | 800m     | evicted under EvictOnFailure |
+        | log-agent-4p8r2 | 1m       | 150m     | running 2m after eviction  |
+      When the per-pod vertical recommender evaluates DaemonSet "log-agent"
+      Then the "worker-east" CPU request for "fluentbit" should be at least "800m"
+
   Rule: Server arbitrates labelled recommendations across active recommenders
     Active recommenders are merged by label key, label value, and container,
     taking the maximum per resource. DryRun recommenders are excluded from the

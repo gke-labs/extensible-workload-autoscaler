@@ -149,3 +149,48 @@ func TestDecayingDistributionDecaysAfterFourHalfLives(t *testing.T) {
 		t.Errorf("p90 after 4 half-lives = %v, want < 0.4", got)
 	}
 }
+
+func TestDecayingDistributionDaemonSetSurvivesEviction(t *testing.T) {
+	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	policy := newDecayingTemporalPolicy("cpu", "DecayingDistribution(0.05,p90)", 24*time.Hour, label.Pod)
+	nodeLabels := map[string]string{label.Hostname: "worker-east"}
+	ms := NewMetricStore()
+
+	workloadBefore := map[string]*pb.PodState{
+		"log-agent-7k2p9": pb.PodState_builder{Name: new("log-agent-7k2p9"), NodeName: new("worker-east"), Phase: new("Running")}.Build(),
+	}
+	// Original pod reports 0.8 cores for 1 hour (60 samples, 1 minute apart).
+	for m := 62; m > 2; m-- {
+		ts := now.Add(-time.Duration(m) * time.Minute)
+		batch := pb.MetricBatch_builder{
+			PodName:       new("log-agent-7k2p9"),
+			ContainerName: new("fluentbit"),
+			Samples:       []*pb.MetricSample{gaugeSample("cpu", 0.8, ts, nodeLabels)},
+		}.Build()
+		if err := ms.IngestMetrics(policy, workloadBefore, []*pb.MetricBatch{batch}, ts); err != nil {
+			t.Fatalf("IngestMetrics() error = %v", err)
+		}
+	}
+
+	// Replacement pod starts 2m after eviction and reports 0.15 cores for 1m.
+	workloadAfter := map[string]*pb.PodState{
+		"log-agent-4p8r2": pb.PodState_builder{Name: new("log-agent-4p8r2"), NodeName: new("worker-east"), Phase: new("Running")}.Build(),
+	}
+	batch := pb.MetricBatch_builder{
+		PodName:       new("log-agent-4p8r2"),
+		ContainerName: new("fluentbit"),
+		Samples:       []*pb.MetricSample{gaugeSample("cpu", 0.15, now, nodeLabels)},
+	}.Build()
+	if err := ms.IngestMetrics(policy, workloadAfter, []*pb.MetricBatch{batch}, now); err != nil {
+		t.Fatalf("IngestMetrics() error = %v", err)
+	}
+
+	cm := ms.calculate(policy.GetMetrics(), workloadAfter, now)
+	got := labelledValue(t, cm, "cpu", map[string]string{
+		label.Hostname:  "worker-east",
+		label.Container: "fluentbit",
+	})
+	if got < 0.8 {
+		t.Errorf("DaemonSet p90 after pod replacement = %v, want >= 0.8", got)
+	}
+}
