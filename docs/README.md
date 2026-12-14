@@ -14,8 +14,9 @@ This folder contains the xAS documentation.
 
 ## Writing rules
 
-Textual documentation is written in Markdown, with a soft limit of 80 chars per
-line. Titles are not capitalized. In general, favor [reference-style links].
+Textual documentation is written in Markdown with the [Markdown GitHub syntax],
+and a soft limit of 80 chars per line. Titles are not capitalized. In general,
+favor [reference-style links].
 
 Since they are read by developers, documents are kept short and to the point.
 
@@ -28,5 +29,7 @@ as `name` or `metadata` are.
 
 
 <!-- References -->
+
+[Markdown GitHub syntax]: https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github
 
 [reference-style links]: https://www.markdownguide.org/basic-syntax/#reference-style-links
