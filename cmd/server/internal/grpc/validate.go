@@ -9,6 +9,7 @@ import (
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store/aggregation"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 )
 
 func validateGetPolicyRequest(req *pb.GetPolicyRequest) error {
@@ -144,11 +145,29 @@ func validateMetricDefinition(m *pb.MetricDefinition) error {
 				}
 			}
 		}
+		removedLabels := make(map[string]bool, len(m.GetLabel().GetDrop()))
+		for _, k := range m.GetLabel().GetDrop() {
+			removedLabels[k] = true
+		}
+		removedAll := false
 		for i, s := range m.GetAggregation().GetSeries() {
-			switch s.GetOp() {
+			op := s.GetOp()
+			switch op {
 			case "Min", "Max", "Sum", "Avg":
+			case aggregation.OpCPUUtilization, aggregation.OpMemoryUtilization:
+				if s.GetLabel() != label.Container {
+					return status.Errorf(codes.InvalidArgument, "metric %s: series aggregation[%d]: %s requires label %q, got %q", m.GetName(), i, op, label.Container, s.GetLabel())
+				}
+				if removedAll || removedLabels[label.Pod] || removedLabels[label.Container] {
+					return status.Errorf(codes.InvalidArgument, "metric %s: series aggregation[%d]: %s requires both %q and %q labels", m.GetName(), i, op, label.Pod, label.Container)
+				}
 			default:
-				return status.Errorf(codes.InvalidArgument, "metric %s: series aggregation[%d]: unsupported op %q (supported: Min, Max, Sum, Avg)", m.GetName(), i, s.GetOp())
+				return status.Errorf(codes.InvalidArgument, "metric %s: series aggregation[%d]: unsupported op %q (supported: Min, Max, Sum, Avg, CPUUtilization, MemoryUtilization)", m.GetName(), i, op)
+			}
+			if s.GetLabel() == "" {
+				removedAll = true
+			} else {
+				removedLabels[s.GetLabel()] = true
 			}
 		}
 	}

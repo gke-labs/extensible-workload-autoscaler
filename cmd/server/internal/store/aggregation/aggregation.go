@@ -111,16 +111,37 @@ func (a *DimensionalSeriesAggregation) Reduce(series iter.Seq[*model.Series], wo
 	return aggregates
 }
 
-// SeriesAggregationStep drops Label (or all remaining labels when Label is
-// empty) and merges aggregates that share the remaining labels using
-// Reducer.
-type SeriesAggregationStep struct {
-	Label   string
-	Reducer SeriesReducer
+// SeriesAggregationStep transforms a set of series aggregates into a reduced
+// set (e.g. dropping a label and merging series that share the remaining
+// labels).
+type SeriesAggregationStep func(aggregates []*SeriesAggregate, workload map[string]*pb.PodState) []*SeriesAggregate
+
+// NewSeriesAggregationStep builds a pipeline step for a SeriesAggregation
+// definition.
+func NewSeriesAggregationStep(s *pb.SeriesAggregation) SeriesAggregationStep {
+	if resourceName, ok := UtilizationResource(s.GetOp()); ok {
+		return NewResourceUtilizationStep(resourceName)
+	}
+	return newReducerStep(s.GetLabel(), NewSeriesReducer(s.GetOp()))
+}
+
+func newReducerStep(dropLabel string, reducer SeriesReducer) SeriesAggregationStep {
+	return func(aggregates []*SeriesAggregate, _ map[string]*pb.PodState) []*SeriesAggregate {
+		if dropLabel == "" {
+			for _, agg := range aggregates {
+				agg.labels = nil
+			}
+		} else {
+			for _, agg := range aggregates {
+				delete(agg.labels, dropLabel)
+			}
+		}
+		return groupBy(aggregates, reducer)
+	}
 }
 
 // PipelineSeriesAggregation aggregates series by applying filters followed by
-// an ordered pipeline of label-removal and reduction steps.
+// an ordered pipeline of cross-series aggregation steps.
 type PipelineSeriesAggregation struct {
 	Filters []SeriesFilter
 	Steps   []SeriesAggregationStep
@@ -143,16 +164,7 @@ func (a *PipelineSeriesAggregation) Reduce(series iter.Seq[*model.Series], workl
 	}
 
 	for _, step := range a.Steps {
-		if step.Label == "" {
-			for _, agg := range aggregates {
-				agg.labels = nil
-			}
-		} else {
-			for _, agg := range aggregates {
-				delete(agg.labels, step.Label)
-			}
-		}
-		aggregates = groupBy(aggregates, step.Reducer)
+		aggregates = step(aggregates, workload)
 	}
 	return aggregates
 }
@@ -175,10 +187,7 @@ func CreateSeriesAggregation(def *pb.MetricDefinition, typ model.SampleType, res
 	if def.HasAggregation() {
 		steps := make([]SeriesAggregationStep, 0, len(def.GetAggregation().GetSeries()))
 		for _, s := range def.GetAggregation().GetSeries() {
-			steps = append(steps, SeriesAggregationStep{
-				Label:   s.GetLabel(),
-				Reducer: NewSeriesReducer(s.GetOp()),
-			})
+			steps = append(steps, NewSeriesAggregationStep(s))
 		}
 		return &PipelineSeriesAggregation{
 			Filters: seriesFilters,

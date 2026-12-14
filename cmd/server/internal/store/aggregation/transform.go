@@ -6,7 +6,6 @@ import (
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store/model"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
-	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 // SeriesTransform modifies an aggregate in-place.
@@ -64,7 +63,7 @@ func containerWeight(pod *pb.PodState, containerName, resourceName string) float
 	}
 	var request, total float64
 	for _, c := range pod.GetContainers() {
-		v, ok := containerRequest(c, resourceName)
+		v, ok := parseResourceRequest(c.GetRequests(), resourceName)
 		if !ok {
 			continue
 		}
@@ -77,25 +76,6 @@ func containerWeight(pod *pb.PodState, containerName, resourceName string) float
 		return 0
 	}
 	return request / total
-}
-
-// containerRequest returns the amount of resourceName requested by the
-// container. It reports false if the container does not declare a valid
-// (parseable, positive) request for the resource.
-func containerRequest(c *pb.ContainerState, resourceName string) (float64, bool) {
-	raw, ok := c.GetRequests()[resourceName]
-	if !ok {
-		return 0, false
-	}
-	q, err := resource.ParseQuantity(raw)
-	if err != nil {
-		return 0, false
-	}
-	v := q.AsApproximateFloat64()
-	if v <= 0 {
-		return 0, false
-	}
-	return v, true
 }
 
 // CreatePercentileTransform returns a transform replacing the distribution

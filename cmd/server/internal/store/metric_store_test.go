@@ -798,3 +798,209 @@ func TestIngestDecayingDistributionTemporal(t *testing.T) {
 		}
 	})
 }
+
+func TestIngestResourceUtilization(t *testing.T) {
+	mib := float64(1024 * 1024)
+	podStart := timestamppb.New(t0.Add(-10 * time.Minute))
+
+	t.Run("cpu_and_memory_container_and_pod_level_requests", func(t *testing.T) {
+		policy := pb.Policy_builder{Metrics: []*pb.MetricDefinition{
+			pb.MetricDefinition_builder{
+				Name: new("cpu_util"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new("xas.dev/container")}.Build(),
+						pb.SeriesAggregation_builder{Op: new("Avg"), Label: new("xas.dev/pod")}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+			pb.MetricDefinition_builder{
+				Name: new("mem_util"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("MemoryUtilization"), Label: new("xas.dev/container")}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		}}.Build()
+
+		workload := map[string]*pb.PodState{
+			"pod-container-req": pb.PodState_builder{
+				Name:      new("pod-container-req"),
+				IsReady:   new(true),
+				StartTime: podStart,
+				Containers: []*pb.ContainerState{
+					pb.ContainerState_builder{Name: new("app"), Requests: map[string]string{"cpu": "100m", "memory": "100Mi"}}.Build(),
+					pb.ContainerState_builder{Name: new("sidecar"), Requests: map[string]string{"cpu": "100m", "memory": "300Mi"}}.Build(),
+				},
+			}.Build(),
+			"pod-level-req": pb.PodState_builder{
+				Name:      new("pod-level-req"),
+				IsReady:   new(true),
+				StartTime: podStart,
+				Requests:  map[string]string{"cpu": "500m", "memory": "400Mi"},
+				Containers: []*pb.ContainerState{
+					pb.ContainerState_builder{Name: new("app")}.Build(),
+					pb.ContainerState_builder{Name: new("sidecar")}.Build(),
+				},
+			}.Build(),
+		}
+
+		ms := NewMetricStore()
+		batches := []*pb.MetricBatch{
+			pb.MetricBatch_builder{
+				PodName: new("pod-container-req"), ContainerName: new("app"),
+				Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_util"), ResourceName: new("cpu"), Gauge: new(0.12), Timestamp: timestamppb.New(t0)}.Build(),
+					pb.MetricSample_builder{Name: new("mem_util"), ResourceName: new("memory"), Gauge: new(50 * mib), Timestamp: timestamppb.New(t0)}.Build(),
+				},
+			}.Build(),
+			pb.MetricBatch_builder{
+				PodName: new("pod-container-req"), ContainerName: new("sidecar"),
+				Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_util"), ResourceName: new("cpu"), Gauge: new(0.04), Timestamp: timestamppb.New(t0)}.Build(),
+					pb.MetricSample_builder{Name: new("mem_util"), ResourceName: new("memory"), Gauge: new(150 * mib), Timestamp: timestamppb.New(t0)}.Build(),
+				},
+			}.Build(),
+			pb.MetricBatch_builder{
+				PodName: new("pod-level-req"), ContainerName: new("app"),
+				Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_util"), ResourceName: new("cpu"), Gauge: new(0.15), Timestamp: timestamppb.New(t0)}.Build(),
+					pb.MetricSample_builder{Name: new("mem_util"), ResourceName: new("memory"), Gauge: new(100 * mib), Timestamp: timestamppb.New(t0)}.Build(),
+				},
+			}.Build(),
+			pb.MetricBatch_builder{
+				PodName: new("pod-level-req"), ContainerName: new("sidecar"),
+				Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_util"), ResourceName: new("cpu"), Gauge: new(0.05), Timestamp: timestamppb.New(t0)}.Build(),
+					pb.MetricSample_builder{Name: new("mem_util"), ResourceName: new("memory"), Gauge: new(200 * mib), Timestamp: timestamppb.New(t0)}.Build(),
+				},
+			}.Build(),
+		}
+		if err := ms.IngestMetrics(policy, workload, batches, t0); err != nil {
+			t.Fatalf("IngestMetrics failed: %v", err)
+		}
+
+		cm := ms.calculate(policy.GetMetrics(), workload, t0)
+		// pod-container-req CPU: (0.12 + 0.04) / (0.1 + 0.1) = 0.8
+		// pod-level-req CPU: (0.15 + 0.05) / 0.5 = 0.4
+		// Avg across pods: 0.6
+		if got, want := cm.GetValues()["cpu_util"], 0.6; !cmp.Equal(got, want, cmpopts.EquateApprox(0, 1e-9)) {
+			t.Errorf("Global cpu_util = %v, want %v", got, want)
+		}
+		// pod-container-req mem: (50Mi + 150Mi) / (100Mi + 300Mi) = 0.5
+		if got, want := cm.GetPodMetrics()["pod-container-req"].GetValues()["mem_util"], 0.5; !cmp.Equal(got, want, cmpopts.EquateApprox(0, 1e-9)) {
+			t.Errorf("Pod pod-container-req mem_util = %v, want %v", got, want)
+		}
+		// pod-level-req mem: (100Mi + 200Mi) / 400Mi = 0.75
+		if got, want := cm.GetPodMetrics()["pod-level-req"].GetValues()["mem_util"], 0.75; !cmp.Equal(got, want, cmpopts.EquateApprox(0, 1e-9)) {
+			t.Errorf("Pod pod-level-req mem_util = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("label_filter_on_container", func(t *testing.T) {
+		policy := pb.Policy_builder{Metrics: []*pb.MetricDefinition{
+			pb.MetricDefinition_builder{
+				Name:  new("app_cpu_util"),
+				Label: pb.LabelFiltering_builder{Filter: map[string]string{"xas.dev/container": "app"}}.Build(),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new("xas.dev/container")}.Build(),
+						pb.SeriesAggregation_builder{Op: new("Avg"), Label: new("xas.dev/pod")}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		}}.Build()
+
+		workload := map[string]*pb.PodState{
+			"p1": pb.PodState_builder{
+				Name:      new("p1"),
+				IsReady:   new(true),
+				StartTime: podStart,
+				Containers: []*pb.ContainerState{
+					pb.ContainerState_builder{Name: new("app"), Requests: map[string]string{"cpu": "100m"}}.Build(),
+					pb.ContainerState_builder{Name: new("sidecar"), Requests: map[string]string{"cpu": "300m"}}.Build(),
+				},
+			}.Build(),
+		}
+
+		ms := NewMetricStore()
+		batches := []*pb.MetricBatch{
+			pb.MetricBatch_builder{
+				PodName: new("p1"), ContainerName: new("app"),
+				Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("app_cpu_util"), ResourceName: new("cpu"), Gauge: new(0.08), Timestamp: timestamppb.New(t0)}.Build()},
+			}.Build(),
+			pb.MetricBatch_builder{
+				PodName: new("p1"), ContainerName: new("sidecar"),
+				Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("app_cpu_util"), ResourceName: new("cpu"), Gauge: new(0.01), Timestamp: timestamppb.New(t0)}.Build()},
+			}.Build(),
+		}
+		if err := ms.IngestMetrics(policy, workload, batches, t0); err != nil {
+			t.Fatalf("IngestMetrics failed: %v", err)
+		}
+
+		cm := ms.calculate(policy.GetMetrics(), workload, t0)
+		// Only app passes the filter: 0.08 / 0.1 = 0.8.
+		if got, want := cm.GetValues()["app_cpu_util"], 0.8; !cmp.Equal(got, want, cmpopts.EquateApprox(0, 1e-9)) {
+			t.Errorf("Filtered app_cpu_util = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("skips_initializing_cpu_pod", func(t *testing.T) {
+		policy := pb.Policy_builder{Metrics: []*pb.MetricDefinition{
+			pb.MetricDefinition_builder{
+				Name: new("cpu_util"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new("xas.dev/container")}.Build(),
+						pb.SeriesAggregation_builder{Op: new("Avg"), Label: new("xas.dev/pod")}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		}}.Build()
+
+		workload := map[string]*pb.PodState{
+			"steady": pb.PodState_builder{
+				Name:                    new("steady"),
+				Phase:                   new("Running"),
+				IsReady:                 new(true),
+				StartTime:               podStart,
+				ReadyLastTransitionTime: podStart,
+				Containers: []*pb.ContainerState{
+					pb.ContainerState_builder{Name: new("app"), Requests: map[string]string{"cpu": "100m"}}.Build(),
+				},
+			}.Build(),
+			"starting": pb.PodState_builder{
+				Name:                    new("starting"),
+				Phase:                   new("Running"),
+				IsReady:                 new(true),
+				StartTime:               timestamppb.New(t0.Add(-time.Minute)),
+				ReadyLastTransitionTime: timestamppb.New(t0.Add(time.Second)), // Ready after sample timestamp.
+				Containers: []*pb.ContainerState{
+					pb.ContainerState_builder{Name: new("app"), Requests: map[string]string{"cpu": "100m"}}.Build(),
+				},
+			}.Build(),
+		}
+
+		ms := NewMetricStore()
+		batches := []*pb.MetricBatch{
+			pb.MetricBatch_builder{
+				PodName: new("steady"), ContainerName: new("app"),
+				Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_util"), ResourceName: new("cpu"), Gauge: new(0.05), Timestamp: timestamppb.New(t0)}.Build()},
+			}.Build(),
+			pb.MetricBatch_builder{
+				PodName: new("starting"), ContainerName: new("app"),
+				Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_util"), ResourceName: new("cpu"), Gauge: new(0.95), Timestamp: timestamppb.New(t0)}.Build()},
+			}.Build(),
+		}
+		if err := ms.IngestMetrics(policy, workload, batches, t0); err != nil {
+			t.Fatalf("IngestMetrics failed: %v", err)
+		}
+
+		cm := ms.calculate(policy.GetMetrics(), workload, t0)
+		// Only steady pod is eligible for CPU: 0.05 / 0.1 = 0.5.
+		if got, want := cm.GetValues()["cpu_util"], 0.5; !cmp.Equal(got, want, cmpopts.EquateApprox(0, 1e-9)) {
+			t.Errorf("Global cpu_util = %v, want %v", got, want)
+		}
+	})
+}
