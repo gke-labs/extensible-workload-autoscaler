@@ -113,6 +113,15 @@ Feature: Per-pod vertical scaling
       When the per-pod vertical recommender evaluates StatefulSet "cache"
       Then the "cache-0" CPU request for "redis" should exceed "800m"
 
+    Example: Old high load decays once newer samples dominate after four half-lives
+      Given StatefulSet "cache" uses a "24h" half-life and "p90" percentile
+      And pod "cache-0" container "redis" reported periodic CPU usage:
+        | window          | cpuUsage |
+        | 120h to 96h ago | 900m     |
+        | last 96h        | 200m     |
+      When the per-pod vertical recommender evaluates StatefulSet "cache"
+      Then the "cache-0" CPU request for "redis" should be below "400m"
+
   Rule: Server arbitrates labelled recommendations across active recommenders
     Active recommenders are merged by label key, label value, and container,
     taking the maximum per resource. DryRun recommenders are excluded from the
