@@ -151,6 +151,15 @@ Feature: Per-pod vertical scaling
       When the per-pod vertical recommender evaluates Deployment "infer"
       Then the "a100" CPU request for "server" should be at least "900m"
 
+    Example: StatefulSet pod retains decaying history after moving to another node
+      Given pod "cache-0" of StatefulSet "cache" runs container "redis"
+      And "cache-0" observed node lifecycle and CPU usage:
+        | node   | duration | cpuUsage | outcome                    |
+        | node-a | 1h       | 800m     | evicted under EvictOnFailure |
+        | node-b | 15m      | 150m     | running 2m after eviction  |
+      When the per-pod vertical recommender evaluates StatefulSet "cache"
+      Then the "cache-0" CPU request for "redis" should be at least "800m"
+
   Rule: Server arbitrates labelled recommendations across active recommenders
     Active recommenders are merged by label key, label value, and container,
     taking the maximum per resource. DryRun recommenders are excluded from the
