@@ -41,7 +41,6 @@ kubectl --context="${KUBE_CONTEXT}" apply -f "${ROOT}"/manifests/crd/
 export KIND_CLUSTER_NAME="${CLUSTER_NAME}"
 
 # Build system binaries and resolve manifest references using ko in one unified step.
-# A single yaml file must not contain more than 4 ko:// images. Otherwise it will hang.
 "${ROOT}"/hack/run-tool.sh ko resolve -f "${ROOT}"/manifests/xas-server.yaml | kubectl --context="${KUBE_CONTEXT}" apply -f -
 "${ROOT}"/hack/run-tool.sh ko resolve -f "${ROOT}"/manifests/xas-core-node-metrics-provider.yaml | kubectl --context="${KUBE_CONTEXT}" apply -f -
 "${ROOT}"/hack/run-tool.sh ko resolve -f "${ROOT}"/manifests/xas-core-recommenders.yaml | kubectl --context="${KUBE_CONTEXT}" apply -f -
