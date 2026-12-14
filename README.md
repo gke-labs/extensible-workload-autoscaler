@@ -85,7 +85,7 @@ To cleanup and delete the cluster, run `hack/delete-kind-cluster.sh`.
 
 ## How Does xAS Work?
 
-See the [user guide](docs/user-guide.md) to learn how to use xAS.
+See the [user guide](docs/user-guide/user-guide.md) to learn how to use xAS.
 
 The [architecture document](docs/design/architecture.md) explains how xAS is designed
 and defines the key concepts.
