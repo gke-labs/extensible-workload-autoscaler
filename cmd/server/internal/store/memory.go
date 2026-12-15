@@ -79,7 +79,7 @@ type MemoryStore struct {
 	clock clock.Clock
 
 	// Storage: PolicyID -> PolicyState
-	state map[policyID]*PolicyState
+	state map[policy.ID]*PolicyState
 
 	// cmWatchers holds the control metric watchers of each cluster.
 	cmWatchers map[string]*Watchers[ControlMetricEvent]
@@ -94,7 +94,7 @@ func NewMemoryStore() *MemoryStore {
 func NewMemoryStoreWithClock(c clock.Clock) *MemoryStore {
 	return &MemoryStore{
 		clock:       c,
-		state:       make(map[policyID]*PolicyState),
+		state:       make(map[policy.ID]*PolicyState),
 		cmWatchers:  make(map[string]*Watchers[ControlMetricEvent]),
 		recWatchers: make(map[string]*Watchers[RecommendationEvent]),
 	}
@@ -137,13 +137,13 @@ func (s *MemoryStore) CreatePolicy(clusterName string, p *pb.Policy) (*pb.Policy
 	return s.setPolicyState(p, ps, key)
 }
 
-func (s *MemoryStore) getPolicyState(clusterName string, p *pb.Policy) (policyID, *PolicyState) {
-	key := policyID{cluster: clusterName, ns: p.GetId().GetNamespace(), name: p.GetId().GetName()}
+func (s *MemoryStore) getPolicyState(clusterName string, p *pb.Policy) (policy.ID, *PolicyState) {
+	key := policy.ID{Cluster: clusterName, Namespace: p.GetId().GetNamespace(), Name: p.GetId().GetName()}
 	ps := s.state[key]
 	return key, ps
 }
 
-func (s *MemoryStore) setPolicyState(p *pb.Policy, ps *PolicyState, key policyID) (*pb.Policy, error) {
+func (s *MemoryStore) setPolicyState(p *pb.Policy, ps *PolicyState, key policy.ID) (*pb.Policy, error) {
 	created := proto.Clone(p).(*pb.Policy)
 
 	// Drop the metrics of removed recommenders before computing the ETag, so
@@ -201,12 +201,12 @@ func (s *MemoryStore) UpdatePolicy(clusterName string, allowMissing bool, p *pb.
 func (s *MemoryStore) DeletePolicy(id *pb.PolicyId) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	key := newPolicyID(id)
+	key := policy.IDFromProto(id)
 	delete(s.state, key)
-	if watchers, ok := s.cmWatchers[key.cluster]; ok {
+	if watchers, ok := s.cmWatchers[key.Cluster]; ok {
 		watchers.Forget(key)
 	}
-	if watchers, ok := s.recWatchers[key.cluster]; ok {
+	if watchers, ok := s.recWatchers[key.Cluster]; ok {
 		watchers.Forget(key)
 	}
 	return nil
@@ -215,7 +215,7 @@ func (s *MemoryStore) DeletePolicy(id *pb.PolicyId) error {
 func (s *MemoryStore) GetPolicy(id *pb.PolicyId) *pb.Policy {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	key := newPolicyID(id)
+	key := policy.IDFromProto(id)
 	ps, ok := s.state[key]
 	if !ok || ps.Policy == nil {
 		return nil
@@ -231,7 +231,7 @@ func (s *MemoryStore) ListPolicies(clusterName string) []*pb.Policy {
 		if ps.Policy == nil {
 			continue
 		}
-		if clusterName != "" && key.cluster != clusterName {
+		if clusterName != "" && key.Cluster != clusterName {
 			continue
 		}
 		policies = append(policies, ps.Policy)
@@ -242,7 +242,7 @@ func (s *MemoryStore) ListPolicies(clusterName string) []*pb.Policy {
 func (s *MemoryStore) GetWorkload(id *pb.PolicyId) (*pb.Workload, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	ps, ok := s.state[newPolicyID(id)]
+	ps, ok := s.state[policy.IDFromProto(id)]
 	if !ok || ps.Policy == nil {
 		return nil, false
 	}
@@ -257,7 +257,7 @@ func (s *MemoryStore) UpdateWorkload(req *pb.UpdateWorkloadRequest) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	key := newPolicyID(req.GetId())
+	key := policy.IDFromProto(req.GetId())
 	ps, ok := s.state[key]
 	if !ok || ps.Policy == nil {
 		return ErrUnknownPolicy
@@ -276,7 +276,7 @@ func (s *MemoryStore) AddBatch(req *pb.IngestMetricsRequest) error {
 	defer s.mu.Unlock()
 
 	for _, pBatch := range req.GetPolicyMetrics() {
-		key := policyID{cluster: req.GetClusterName(), ns: pBatch.GetNamespace(), name: pBatch.GetName()}
+		key := policy.ID{Cluster: req.GetClusterName(), Namespace: pBatch.GetNamespace(), Name: pBatch.GetName()}
 		ps, ok := s.state[key]
 		if !ok || ps.Policy == nil {
 			return fmt.Errorf("%w: %v", ErrUnknownPolicy, key)
@@ -287,11 +287,11 @@ func (s *MemoryStore) AddBatch(req *pb.IngestMetricsRequest) error {
 		}
 		ps.ControlMetrics = calculatePolicyControlMetrics(ps, s.clock.Now())
 
-		watchers, watchersOk := s.cmWatchers[key.cluster]
+		watchers, watchersOk := s.cmWatchers[key.Cluster]
 		if watchersOk && !watchers.Throttled(key) {
 			res := ps.ControlMetrics
 			watchers.Notify(key, ControlMetricEvent{
-				ID:                        key.toProto(),
+				ID:                        key.Proto(),
 				ReadyReplicas:             res.GetReadyReplicas(),
 				ControlMetrics:            res.GetControlMetrics(),
 				RecommenderControlMetrics: res.GetRecommenderControlMetrics(),
@@ -305,7 +305,7 @@ func (s *MemoryStore) UpdateRecommenderState(req *pb.UpdateRecommenderStateReque
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	key := newPolicyID(req.GetId())
+	key := policy.IDFromProto(req.GetId())
 	ps, ok := s.state[key]
 	if !ok || ps.Policy == nil {
 		return ErrUnknownPolicy
@@ -367,8 +367,8 @@ func (s *MemoryStore) updateRecommenderStatus(ps *PolicyState, name string, stat
 // notifyRecommendation notifies the recommendation watchers of a policy's
 // cluster of its current arbitrated recommendation, unless the cluster has
 // never been watched or the policy is throttled. The caller must hold mu.
-func (s *MemoryStore) notifyRecommendation(key policyID, ps *PolicyState) {
-	watchers, ok := s.recWatchers[key.cluster]
+func (s *MemoryStore) notifyRecommendation(key policy.ID, ps *PolicyState) {
+	watchers, ok := s.recWatchers[key.Cluster]
 	if !ok || watchers.Throttled(key) {
 		return
 	}
@@ -378,9 +378,9 @@ func (s *MemoryStore) notifyRecommendation(key policyID, ps *PolicyState) {
 // recommendationEvent returns the event reporting the current arbitrated
 // recommendation of a policy: what GetArbitratedRecommendation returns. The caller must
 // hold mu.
-func recommendationEvent(key policyID, ps *PolicyState) RecommendationEvent {
+func recommendationEvent(key policy.ID, ps *PolicyState) RecommendationEvent {
 	return RecommendationEvent{
-		ID:             key.toProto(),
+		ID:             key.Proto(),
 		Recommendation: ps.ArbitratedRecommendation,
 		Explanation:    ps.Explanation,
 		MetricStatuses: metricStatuses(ps),
@@ -390,7 +390,7 @@ func recommendationEvent(key policyID, ps *PolicyState) RecommendationEvent {
 func (s *MemoryStore) GetArbitratedRecommendation(id *pb.PolicyId) (*pb.ArbitratedRecommendation, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	key := newPolicyID(id)
+	key := policy.IDFromProto(id)
 	ps, ok := s.state[key]
 	if !ok || ps.Policy == nil {
 		return nil, false
@@ -483,7 +483,7 @@ func metricStatus(name, owner string, cm *pb.ControlMetrics, ts *timestamppb.Tim
 func (s *MemoryStore) GetControlMetrics(id *pb.PolicyId) (*pb.GetControlMetricsResponse, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	key := newPolicyID(id)
+	key := policy.IDFromProto(id)
 	ps, ok := s.state[key]
 	if !ok || ps.ControlMetrics == nil {
 		return nil, false

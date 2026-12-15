@@ -10,6 +10,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 )
 
 // ControlMetricEvent reports the control metrics of a policy after a
@@ -113,8 +114,8 @@ type Watchers[E any] struct {
 	// equal reports whether two events carry the same data (see Notify).
 	equal func(E, E) bool
 	// limiters rate-limits the notifications of each policy.
-	limiters map[policyID]*rate.Limiter
-	lastEvt  map[policyID]E
+	limiters map[policy.ID]*rate.Limiter
+	lastEvt  map[policy.ID]E
 	watchers map[*watcher[E]]struct{}
 }
 
@@ -125,8 +126,8 @@ func NewWatchers[E any](clusterName string, equal func(E, E) bool) *Watchers[E] 
 		clusterName: clusterName,
 		equal:       equal,
 		watchers:    make(map[*watcher[E]]struct{}),
-		lastEvt:     make(map[policyID]E),
-		limiters:    make(map[policyID]*rate.Limiter),
+		lastEvt:     make(map[policy.ID]E),
+		limiters:    make(map[policy.ID]*rate.Limiter),
 	}
 }
 
@@ -163,7 +164,7 @@ func (w *Watchers[E]) Watch() (<-chan E, func()) {
 // Throttled reports whether notifications for the policy are rate-limited.
 // Each policy has its own limiter, so a chatty policy cannot starve the
 // others.
-func (w *Watchers[E]) Throttled(id policyID) bool {
+func (w *Watchers[E]) Throttled(id policy.ID) bool {
 	w.mu.RLock()
 	limiter, ok := w.limiters[id]
 	w.mu.RUnlock()
@@ -179,7 +180,7 @@ func (w *Watchers[E]) Throttled(id policyID) bool {
 // Notify notifies watchers of a new event of a policy, unless it is equal to
 // the last event of that policy. Callers should first call Throttled to
 // determine whether to call Notify.
-func (w *Watchers[E]) Notify(id policyID, evt E) {
+func (w *Watchers[E]) Notify(id policy.ID, evt E) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
@@ -202,7 +203,7 @@ func (w *Watchers[E]) Notify(id policyID, evt E) {
 // Forget drops the state kept for a policy: its last event, so that it is no
 // longer replayed to new watchers, and its rate limiter. Call it when the
 // policy is deleted.
-func (w *Watchers[E]) Forget(id policyID) {
+func (w *Watchers[E]) Forget(id policy.ID) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	delete(w.lastEvt, id)

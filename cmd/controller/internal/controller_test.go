@@ -15,6 +15,7 @@ import (
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	xasv1 "github.com/gke-labs/extensible-workload-autoscaler/api/xas/v1"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 )
 
 func TestPolicyEqual(t *testing.T) {
@@ -168,8 +169,8 @@ func TestPolicyEventHandler(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			q := workqueue.NewTypedRateLimitingQueueWithConfig(
-				workqueue.DefaultTypedControllerRateLimiter[policyID](),
-				workqueue.TypedRateLimitingQueueConfig[policyID]{Name: "TestScalingPolicies"},
+				workqueue.DefaultTypedControllerRateLimiter[policy.ID](),
+				workqueue.TypedRateLimitingQueueConfig[policy.ID]{Name: "TestScalingPolicies"},
 			)
 			t.Cleanup(q.ShutDown)
 

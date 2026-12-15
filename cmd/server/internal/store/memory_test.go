@@ -674,8 +674,8 @@ func TestDeletePolicy(t *testing.T) {
 	}
 
 	// Internal maps should be empty (or at least key should be missing)
-	dump := s.Dump().(map[policyID]*PolicyState)
-	if _, exists := dump[policyID{cluster: "default", ns: "default", name: "pol"}]; exists {
+	dump := s.Dump().(map[policy.ID]*PolicyState)
+	if _, exists := dump[policy.ID{Cluster: "default", Namespace: "default", Name: "pol"}]; exists {
 		t.Error("PolicyState still exists after deletion")
 	}
 }
@@ -784,8 +784,8 @@ func TestOrphanedMetricCleanup(t *testing.T) {
 	s.CalculateAll()
 
 	// 5. Verify m1 is gone from series map
-	dump := s.Dump().(map[policyID]*PolicyState)
-	policySeries := dump[policyID{cluster: "default", ns: "default", name: "pol"}].Metrics.Series
+	dump := s.Dump().(map[policy.ID]*PolicyState)
+	policySeries := dump[policy.ID{Cluster: "default", Namespace: "default", Name: "pol"}].Metrics.Series
 
 	if _, exists := policySeries[metricID{name: "m1"}]; exists {
 		t.Error("Orphaned metric m1 still exists in series map")
@@ -847,8 +847,8 @@ func TestRemoveRecommender(t *testing.T) {
 	}
 
 	// 5. Verify cleanup of internal RecommenderStatuses map
-	dump := s.Dump().(map[policyID]*PolicyState)
-	if _, exists := dump[policyID{cluster: "default", ns: "default", name: "pol"}].RecommenderStatuses["r1"]; exists {
+	dump := s.Dump().(map[policy.ID]*PolicyState)
+	if _, exists := dump[policy.ID{Cluster: "default", Namespace: "default", Name: "pol"}].RecommenderStatuses["r1"]; exists {
 		t.Error("Orphaned status for r1 still exists in RecommenderStatuses map")
 	}
 }
@@ -1388,8 +1388,8 @@ func TestRecommenderOwnedMetricsCleanup(t *testing.T) {
 	ingest(s, now, ns, name, "p1", "cpu", 1)
 	ingestOwned(s, now, ns, name, "p1", "vpa", "cpu", 10)
 
-	dump := s.Dump().(map[policyID]*PolicyState)
-	if _, ok := dump[policyID{cluster: "default", ns: "default", name: "pol"}].Metrics.Series[metricID{name: "cpu", owner: "vpa"}]; !ok {
+	dump := s.Dump().(map[policy.ID]*PolicyState)
+	if _, ok := dump[policy.ID{Cluster: "default", Namespace: "default", Name: "pol"}].Metrics.Series[metricID{name: "cpu", owner: "vpa"}]; !ok {
 		t.Fatal("Owned metric series was not tracked under its metric key")
 	}
 
@@ -1399,7 +1399,7 @@ func TestRecommenderOwnedMetricsCleanup(t *testing.T) {
 	mustUpdatePolicy(t, s, "default", pol)
 	s.CalculateAll()
 
-	series := s.Dump().(map[policyID]*PolicyState)[policyID{cluster: "default", ns: "default", name: "pol"}].Metrics.Series
+	series := s.Dump().(map[policy.ID]*PolicyState)[policy.ID{Cluster: "default", Namespace: "default", Name: "pol"}].Metrics.Series
 	if _, ok := series[metricID{name: "cpu", owner: "vpa"}]; ok {
 		t.Error("Orphaned owned metric still exists in series map")
 	}
@@ -1700,7 +1700,7 @@ func TestGetWorkload(t *testing.T) {
 func TestRemovedRecommenderOwnedMetricsGC(t *testing.T) {
 	s := NewMemoryStore()
 	ns, name := "default", "pol"
-	key := policyID{cluster: "default", ns: ns, name: name}
+	key := policy.ID{Cluster: "default", Namespace: ns, Name: name}
 	id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(name)}.Build()
 	owned := func(owner string) *pb.MetricDefinitionList {
 		return pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
@@ -1738,7 +1738,7 @@ func TestRemovedRecommenderOwnedMetricsGC(t *testing.T) {
 	if got := slices.Sorted(maps.Keys(stored.GetRecommenderMetrics())); !slices.Equal(got, []string{"other"}) {
 		t.Errorf("recommender_metrics after removing vpa = %v, want [other]", got)
 	}
-	series := s.Dump().(map[policyID]*PolicyState)[key].Metrics.Series
+	series := s.Dump().(map[policy.ID]*PolicyState)[key].Metrics.Series
 	if _, ok := series[metricID{name: "cpu", owner: "vpa"}]; ok {
 		t.Error("series of the removed recommender's metric still exists")
 	}
