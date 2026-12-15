@@ -54,9 +54,12 @@ spec:
       provider: "kubelet"
       params:
         type: "cpu"
-        mode: "utilization"
-      gauge:
-        aggregation: "Avg"
+      aggregation:
+        series:
+          - op: "CPUUtilization"
+            label: "xas.dev/container"
+          - op: "Avg"
+            label: "xas.dev/pod"
 
   scaling:
     - recommender: "linear"
