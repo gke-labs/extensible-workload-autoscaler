@@ -59,6 +59,20 @@ spec:
     # Interval between two scrapes of each endpoint (Go duration, minimum 1s).
     scrapeInterval: "5s"
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: xas-core-node-metrics-provider
+  namespace: xas-system
+data:
+  # Re-read every 30s. Changes to serverAddress and clusterName take effect only after a restart.
+  # See cmd/core-node-metrics-provider/internal/config/configpb/config.proto for all the fields.
+  config.yaml: |
+    serverAddress: xas-server.xas-system.svc.cluster.local:80
+    clusterName: default
+    logLevel: DEBUG
+    reconcileInterval: 5s
+---
 apiVersion: apps/v1
 kind: DaemonSet
 metadata:
@@ -78,9 +92,7 @@ spec:
         - name: provider
           image: ko://github.com/gke-labs/extensible-workload-autoscaler/cmd/core-node-metrics-provider
           args:
-            - "--server-address=xas-server.xas-system.svc.cluster.local:80"
-            - "--cluster-name=default"
-            - "--debug"
+            - "--config=/etc/xas/config.yaml"
           env:
             - name: NODE_NAME
               valueFrom:
@@ -90,3 +102,13 @@ spec:
               valueFrom:
                 fieldRef:
                   fieldPath: status.hostIP
+          volumeMounts:
+            # Mount the directory, not the file with subPath: subPath mounts
+            # are not updated when the ConfigMap changes.
+            - name: config
+              mountPath: /etc/xas
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: xas-core-node-metrics-provider

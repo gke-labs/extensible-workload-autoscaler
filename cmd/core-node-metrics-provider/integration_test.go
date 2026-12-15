@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -27,6 +28,7 @@ import (
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	xasv1 "github.com/gke-labs/extensible-workload-autoscaler/api/xas/v1"
+	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-node-metrics-provider/internal/config"
 	clientset "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/clientset/versioned"
 )
 
@@ -387,10 +389,19 @@ func startProvider(t *testing.T, server *fakeXASServer, kubeletPayload string, i
 		"scrapeInterval": interval.String(),
 	})
 
+	configPath := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(configPath, []byte("serverAddress: "+serverAddr+"\nclusterName: test-cluster\nlogLevel: DEBUG\nreconcileInterval: 5s\n"), 0o600); err != nil {
+		t.Fatalf("Failed to write the config: %v", err)
+	}
+	conf, err := config.Load(configPath)
+	if err != nil {
+		t.Fatalf("Failed to load the config: %v", err)
+	}
+
 	runCtx, cancel := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() {
-		done <- run(runCtx, testKubeClient, testXASClient, serverAddr, "node-1", "127.0.0.1", "test-cluster")
+		done <- run(runCtx, conf, testKubeClient, testXASClient, serverAddr, "node-1", "127.0.0.1", "test-cluster")
 	}()
 
 	var stopOnce sync.Once

@@ -29,9 +29,6 @@ import (
 )
 
 const (
-	// reconcileInterval is the interval between two reconciliations of the
-	// scrape targets with the policies and their pods.
-	reconcileInterval = 5 * time.Second
 	// scrapeIntervalKey is the MetricProviderClass config key of the interval
 	// between two scrapes of the endpoints of the class, as a Go duration
 	// (e.g. "10s"). It is a class setting, not a metric param: every metric
@@ -49,7 +46,17 @@ const (
 	sendFlushTimeout = 5 * time.Second
 )
 
+// Config is the configuration the provider reads on each use, so that it picks
+// up reloads.
+type Config interface {
+	// ReconcileInterval is the interval between two periodic reconciliations
+	// of the scrape targets with the policies and their pods.
+	ReconcileInterval() time.Duration
+}
+
 type CoreNodeMetricsProvider struct {
+	cfg Config
+
 	// podLister lists the pods of this node, from the cache of a pod informer.
 	podLister      corelisters.PodLister
 	providerLister listers.MetricProviderClassLister
@@ -80,7 +87,7 @@ type CoreNodeMetricsProvider struct {
 	reconcileRequests chan struct{}
 }
 
-func NewCoreNodeMetricsProvider(podLister corelisters.PodLister, providerLister listers.MetricProviderClassLister, serverAddress, nodeName, hostIP, clusterName string) (*CoreNodeMetricsProvider, error) {
+func NewCoreNodeMetricsProvider(cfg Config, podLister corelisters.PodLister, providerLister listers.MetricProviderClassLister, serverAddress, nodeName, hostIP, clusterName string) (*CoreNodeMetricsProvider, error) {
 	token, _ := os.ReadFile("/var/run/secrets/kubernetes.io/serviceaccount/token")
 
 	conn, err := grpc.NewClient(serverAddress, grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -90,6 +97,7 @@ func NewCoreNodeMetricsProvider(podLister corelisters.PodLister, providerLister 
 	client := pb.NewXASServerClient(conn)
 
 	a := &CoreNodeMetricsProvider{
+		cfg:            cfg,
 		podLister:      podLister,
 		providerLister: providerLister,
 		grpcConn:       conn,
@@ -113,7 +121,7 @@ func NewCoreNodeMetricsProvider(podLister corelisters.PodLister, providerLister 
 }
 
 // Run runs one goroutine per scrape target, and reconciles the scrape targets
-// with the policies and their pods every reconcileInterval, and whenever a
+// with the policies and their pods every ReconcileInterval, and whenever a
 // reconcile is requested, until the context is cancelled.
 func (a *CoreNodeMetricsProvider) Run(ctx context.Context) {
 	defer a.grpcConn.Close()
@@ -134,8 +142,10 @@ func (a *CoreNodeMetricsProvider) Run(ctx context.Context) {
 	scrapers := newScraperSet(a.scrapeAndSend)
 	defer scrapers.stop()
 
-	ticker := time.NewTicker(reconcileInterval)
-	defer ticker.Stop()
+	// A timer re-armed after each periodic reconcile, rather than a ticker,
+	// so that a reloaded interval takes effect.
+	timer := time.NewTimer(a.cfg.ReconcileInterval())
+	defer timer.Stop()
 	for {
 		if err := a.reconcile(ctx, scrapers); err != nil && ctx.Err() == nil {
 			slog.Error("Failed to reconcile the scrape targets", "error", err)
@@ -143,7 +153,8 @@ func (a *CoreNodeMetricsProvider) Run(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticker.C:
+		case <-timer.C:
+			timer.Reset(a.cfg.ReconcileInterval())
 		case <-a.reconcileRequests:
 		}
 	}

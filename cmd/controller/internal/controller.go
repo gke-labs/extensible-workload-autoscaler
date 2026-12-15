@@ -55,7 +55,15 @@ func (c *Controller) policyIDOf(p *xasv1.ScalingPolicy) policy.ID {
 	return policy.ID{Cluster: c.clusterName, Namespace: p.Namespace, Name: p.Name}
 }
 
+// Config is the configuration the controller reads on each use, so that it
+// picks up reloads.
+type Config interface {
+	// PollInterval is how often every policy is re-enqueued for a sync.
+	PollInterval() time.Duration
+}
+
 type Controller struct {
+	cfg                  Config
 	kubeclientset        kubernetes.Interface
 	xasclientset         clientset.Interface
 	scaleClient          scale.ScalesGetter
@@ -76,6 +84,7 @@ type Controller struct {
 }
 
 func NewController(
+	cfg Config,
 	kubeclientset kubernetes.Interface,
 	xasclientset clientset.Interface,
 	scaleClient scale.ScalesGetter,
@@ -95,6 +104,7 @@ func NewController(
 	client := pb.NewXASServerClient(conn)
 
 	c := &Controller{
+		cfg:                  cfg,
 		kubeclientset:        kubeclientset,
 		xasclientset:         xasclientset,
 		scaleClient:          scaleClient,
@@ -144,7 +154,7 @@ func (c *Controller) Run(workers int, ctx context.Context) error {
 	go c.handleRecommendations(ctx, recChan)
 
 	// Start a poller loop to re-enqueue items periodically
-	go wait.Until(c.poller, 5*time.Second, ctx.Done())
+	go c.runPoller(ctx)
 
 	slog.Info("Started workers")
 	<-ctx.Done()
@@ -699,6 +709,24 @@ func (c *Controller) enqueuePolicy(obj interface{}) {
 		return
 	}
 	c.workqueue.Add(policy.ID{Cluster: c.clusterName, Namespace: accessor.GetNamespace(), Name: accessor.GetName()})
+}
+
+// runPoller runs the poller now, then every PollInterval until ctx is done. It
+// re-arms a timer after each run, rather than using a ticker, so that a
+// reloaded interval takes effect.
+func (c *Controller) runPoller(ctx context.Context) {
+	c.poller()
+	timer := time.NewTimer(c.cfg.PollInterval())
+	defer timer.Stop()
+	for {
+		select {
+		case <-timer.C:
+			c.poller()
+			timer.Reset(c.cfg.PollInterval())
+		case <-ctx.Done():
+			return
+		}
+	}
 }
 
 func (c *Controller) poller() {

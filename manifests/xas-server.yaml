@@ -3,6 +3,20 @@ kind: Namespace
 metadata:
   name: xas-system
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: xas-server
+  namespace: xas-system
+data:
+  # Re-read every 30s. Changes to the ports take effect only after a restart.
+  # See cmd/server/internal/config/configpb/config.proto for all the fields.
+  config.yaml: |
+    grpcPort: 8080
+    metricsPort: 9090
+    logLevel: DEBUG
+    calculateInterval: 5s
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -22,14 +36,19 @@ spec:
         - name: server
           image: ko://github.com/gke-labs/extensible-workload-autoscaler/cmd/server
           args:
-            - "--debug"
+            - "--config=/etc/xas/config.yaml"
           ports:
             - containerPort: 8080
-          env:
-            - name: PORT
-              value: "8080"
-            - name: METRICS_PORT
-              value: "9090"
+          volumeMounts:
+            # Mount the directory, not the file with subPath: subPath mounts
+            # are not updated when the ConfigMap changes.
+            - name: config
+              mountPath: /etc/xas
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: xas-server
 ---
 apiVersion: v1
 kind: Service
@@ -98,6 +117,24 @@ roleRef:
   name: xas-controller
   apiGroup: rbac.authorization.k8s.io
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: xas-controller
+  namespace: xas-system
+data:
+  # Re-read every 30s. Only logLevel and pollInterval take effect without a restart.
+  # See cmd/controller/internal/config/configpb/config.proto for all the fields.
+  config.yaml: |
+    serverAddress: xas-server.xas-system.svc.cluster.local:80
+    clusterName: default
+    logLevel: DEBUG
+    pollInterval: 5s
+    webhook:
+      bindAddress: ":9443"
+      certFile: /etc/webhook/certs/tls.crt
+      keyFile: /etc/webhook/certs/tls.key
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -118,12 +155,7 @@ spec:
         - name: controller
           image: ko://github.com/gke-labs/extensible-workload-autoscaler/cmd/controller
           args:
-            - "--server-address=xas-server.xas-system.svc.cluster.local:80"
-            - "--cluster-name=default"
-            - "--webhook-bind-address=:9443"
-            - "--webhook-cert-file=/etc/webhook/certs/tls.crt"
-            - "--webhook-key-file=/etc/webhook/certs/tls.key"
-            - "--debug"
+            - "--config=/etc/xas/config.yaml"
           ports:
             - name: webhook
               containerPort: 9443
@@ -131,10 +163,18 @@ spec:
             - name: webhook-certs
               mountPath: /etc/webhook/certs
               readOnly: true
+            # Mount the directory, not the file with subPath: subPath mounts
+            # are not updated when the ConfigMap changes.
+            - name: config
+              mountPath: /etc/xas
+              readOnly: true
       volumes:
         - name: webhook-certs
           secret:
             secretName: xas-controller-webhook-tls
+        - name: config
+          configMap:
+            name: xas-controller
 ---
 apiVersion: v1
 kind: Service

@@ -1,0 +1,39 @@
+edition = "2024";
+
+package xas.coreclustermetricsprovider.config;
+
+import "google/protobuf/duration.proto";
+
+option go_package = "github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/config/configpb";
+
+// Config is the configuration of the core cluster metrics provider. It is read
+// from the file passed with --config (YAML or JSON), and re-read periodically:
+// the code decides which fields take effect on reload and which only at
+// startup. Unknown fields are ignored.
+message Config {
+  // Address of the xAS Server (host:port). Required. Startup only.
+  string server_address = 1;
+
+  // Name of the cluster the provider runs in. Required. Startup only.
+  string cluster_name = 2;
+
+  // Minimum level of the logs. Required. Reloadable.
+  LogLevel log_level = 3;
+
+  // Path to a kubeconfig, to run out of the cluster. Optional: the
+  // in-cluster config is used if absent. Startup only.
+  string kubeconfig = 4;
+
+  // How often the external and custom metrics are scraped and sent to the
+  // Server. Required. Reloadable.
+  google.protobuf.Duration scrape_interval = 5;
+}
+
+// LogLevel is a minimum level of the logs.
+enum LogLevel {
+  LOG_LEVEL_UNSPECIFIED = 0;
+  DEBUG = 1;
+  INFO = 2;
+  WARN = 3;
+  ERROR = 4;
+}
