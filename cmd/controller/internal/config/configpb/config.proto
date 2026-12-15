@@ -1,0 +1,53 @@
+edition = "2024";
+
+package xas.controller.config;
+
+import "google/protobuf/duration.proto";
+
+option go_package = "github.com/gke-labs/extensible-workload-autoscaler/cmd/controller/internal/config/configpb";
+
+// Config is the configuration of the xAS controller. It is read from the file
+// passed with --config (YAML or JSON), and re-read periodically: the code
+// decides which fields take effect on reload and which only at startup.
+// Unknown fields are ignored.
+message Config {
+  // Address of the xAS Server (host:port). Required. Startup only.
+  string server_address = 1;
+
+  // Name of the cluster the controller runs in. Required. Startup only.
+  string cluster_name = 2;
+
+  // Minimum level of the logs. Required. Reloadable.
+  LogLevel log_level = 3;
+
+  // Path to a kubeconfig, to run out of the cluster. Optional: the
+  // in-cluster config is used if absent. Startup only.
+  string kubeconfig = 4;
+
+  // How often every policy is re-enqueued for a sync. Required. Reloadable.
+  google.protobuf.Duration poll_interval = 5;
+
+  // The mutating admission webhook. Not served if absent.
+  Webhook webhook = 6;
+}
+
+// LogLevel is a minimum level of the logs.
+enum LogLevel {
+  LOG_LEVEL_UNSPECIFIED = 0;
+  DEBUG = 1;
+  INFO = 2;
+  WARN = 3;
+  ERROR = 4;
+}
+
+// Webhook is the configuration of the mutating admission webhook.
+message Webhook {
+  // Address to serve the webhook on over HTTPS. Required.
+  string bind_address = 1;
+
+  // Path to the TLS certificate of the webhook. Required.
+  string cert_file = 2;
+
+  // Path to the TLS private key of the webhook. Required.
+  string key_file = 3;
+}

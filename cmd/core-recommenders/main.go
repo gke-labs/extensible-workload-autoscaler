@@ -12,27 +12,38 @@ import (
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 
+	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/config"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/engine"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/logging"
 	clientset "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/clientset/versioned"
 	informers "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/informers/externalversions"
 )
 
+// configPollInterval is how often the config file is re-read.
+const configPollInterval = 30 * time.Second
+
 func main() {
-	serverAddress := flag.String("server-address", "localhost:8080", "xAS Server Address (host:port)")
-	clusterName := flag.String("cluster-name", "default", "Name of the cluster")
-	kubeconfig := flag.String("kubeconfig", "", "Path to a kubeconfig. Only required if out-of-cluster.")
-	debug := flag.Bool("debug", false, "Enable debug logging")
+	configPath := flag.String("config", "", "Path to the config file (YAML or JSON). Required.")
 	flag.Parse()
 
-	logging.Setup(*debug)
+	conf, err := config.Load(*configPath)
+	if err != nil {
+		slog.Error("Error loading the config", "error", err)
+		os.Exit(1)
+	}
 
-	slog.Info("Starting Core Recommenders", "address", *serverAddress, "cluster", *clusterName)
+	// The logger reads the level from the config on each log.
+	logging.SetupLevel(conf)
+
+	// Startup only: read once.
+	initial := conf.Current()
+	serverAddress, clusterName, kubeconfig := initial.GetServerAddress(), initial.GetClusterName(), initial.GetKubeconfig()
+
+	slog.Info("Starting Core Recommenders", "address", serverAddress, "cluster", clusterName)
 
 	var cfg *rest.Config
-	var err error
-	if *kubeconfig != "" {
-		cfg, err = clientcmd.BuildConfigFromFlags("", *kubeconfig)
+	if kubeconfig != "" {
+		cfg, err = clientcmd.BuildConfigFromFlags("", kubeconfig)
 	} else {
 		cfg, err = rest.InClusterConfig()
 	}
@@ -50,10 +61,12 @@ func main() {
 	factory := informers.NewSharedInformerFactory(xasClient, time.Second*30)
 	recommenderLister := factory.XAS().V1().RecommenderClasses().Lister()
 
-	eng := engine.NewEngine(recommenderLister, *serverAddress, *clusterName)
+	eng := engine.NewEngine(conf, recommenderLister, serverAddress, clusterName)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	go conf.Run(ctx, configPollInterval)
 
 	factory.Start(ctx.Done())
 	factory.WaitForCacheSync(ctx.Done())

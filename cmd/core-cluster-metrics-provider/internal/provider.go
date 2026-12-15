@@ -19,7 +19,16 @@ import (
 	listers "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/listers/xas/v1"
 )
 
+// Config is the configuration the provider reads on each use, so that it picks
+// up reloads.
+type Config interface {
+	// ScrapeInterval is how often the metrics are scraped and sent to the
+	// Server.
+	ScrapeInterval() time.Duration
+}
+
 type CoreClusterMetricsProvider struct {
+	cfg                   Config
 	kubeClient            kubernetes.Interface
 	externalMetricsClient externalclient.ExternalMetricsClient
 	customMetricsClient   customclient.CustomMetricsClient
@@ -32,6 +41,7 @@ type CoreClusterMetricsProvider struct {
 }
 
 func NewCoreClusterMetricsProvider(
+	cfg Config,
 	kubeClient kubernetes.Interface,
 	externalMetricsClient externalclient.ExternalMetricsClient,
 	customMetricsClient customclient.CustomMetricsClient,
@@ -46,6 +56,7 @@ func NewCoreClusterMetricsProvider(
 	client := pb.NewXASServerClient(conn)
 
 	return &CoreClusterMetricsProvider{
+		cfg:                   cfg,
 		kubeClient:            kubeClient,
 		externalMetricsClient: externalMetricsClient,
 		customMetricsClient:   customMetricsClient,
@@ -58,13 +69,16 @@ func NewCoreClusterMetricsProvider(
 
 func (p *CoreClusterMetricsProvider) Run(ctx context.Context) {
 	defer p.grpcConn.Close()
-	ticker := time.NewTicker(5 * time.Second)
-	defer ticker.Stop()
+	// A timer re-armed after each scrape, rather than a ticker, so that a
+	// reloaded interval takes effect.
+	timer := time.NewTimer(p.cfg.ScrapeInterval())
+	defer timer.Stop()
 
 	for {
 		select {
-		case <-ticker.C:
+		case <-timer.C:
 			p.scrapeAndSend()
+			timer.Reset(p.cfg.ScrapeInterval())
 		case <-ctx.Done():
 			return
 		}

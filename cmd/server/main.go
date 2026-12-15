@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
@@ -18,6 +19,7 @@ import (
 	"google.golang.org/grpc/reflection"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/config"
 	servergrpc "github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/grpc"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/ui"
@@ -25,37 +27,50 @@ import (
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/logging"
 )
 
+// configPollInterval is how often the config file is re-read.
+const configPollInterval = 30 * time.Second
+
 func main() {
-	var debug bool
-	flag.BoolVar(&debug, "debug", false, "Enable debug logging")
+	configPath := flag.String("config", "", "Path to the config file (YAML or JSON). Required.")
 	flag.Parse()
 
-	logging.Setup(debug)
+	conf, err := config.Load(*configPath)
+	if err != nil {
+		slog.Error("Error loading the config", "error", err)
+		os.Exit(1)
+	}
+
+	// The logger reads the level from the config on each log.
+	logging.SetupLevel(conf)
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	go conf.Run(ctx, configPollInterval)
+
 	metricsStore := store.NewMemoryStore()
 
 	go func() {
-		ticker := time.NewTicker(5 * time.Second)
-		defer ticker.Stop()
+		// A timer re-armed after each run, rather than a ticker, so that a
+		// reloaded interval takes effect.
+		timer := time.NewTimer(conf.CalculateInterval())
+		defer timer.Stop()
 		for {
 			select {
-			case <-ticker.C:
+			case <-timer.C:
 				metricsStore.CalculateAll()
+				timer.Reset(conf.CalculateInterval())
 			case <-ctx.Done():
 				return
 			}
 		}
 	}()
 
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "50051"
-	}
+	// Startup only: read once.
+	initial := conf.Current()
+	port, metricsPort := initial.GetGrpcPort(), initial.GetMetricsPort()
 
-	lis, err := net.Listen("tcp", ":"+port)
+	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
 		slog.Error("failed to listen", "error", err)
 		os.Exit(1)
@@ -72,11 +87,6 @@ func main() {
 		}
 	}()
 
-	metricsPort := os.Getenv("METRICS_PORT")
-	if metricsPort == "" {
-		metricsPort = "8080"
-	}
-
 	mux := http.NewServeMux()
 	ui.RegisterHandlers(mux, metricsStore)
 	mux.Handle("/metrics", promhttp.Handler())
@@ -91,7 +101,7 @@ func main() {
 	})
 
 	httpServer := &http.Server{
-		Addr:    ":" + metricsPort,
+		Addr:    fmt.Sprintf(":%d", metricsPort),
 		Handler: mux,
 	}
 

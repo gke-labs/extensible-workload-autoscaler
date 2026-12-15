@@ -7,12 +7,16 @@ import (
 
 // Setup configures the default slog logger to output JSON in a format to standard output.
 func Setup(debug bool) {
-	opts := &slog.HandlerOptions{
-		Level: slog.LevelInfo,
-	}
+	level := slog.LevelInfo
 	if debug {
-		opts.Level = slog.LevelDebug
+		level = slog.LevelDebug
 	}
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, opts))
+	SetupLevel(level)
+}
+
+// SetupLevel is like Setup with a minimum level. The handler calls
+// level.Level() for each log, so a level that changes at runtime takes effect.
+func SetupLevel(level slog.Leveler) {
+	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
 	slog.SetDefault(logger)
 }

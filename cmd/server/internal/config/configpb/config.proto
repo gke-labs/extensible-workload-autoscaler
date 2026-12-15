@@ -1,0 +1,36 @@
+edition = "2024";
+
+package xas.server.config;
+
+import "google/protobuf/duration.proto";
+
+option go_package = "github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/config/configpb";
+
+// Config is the configuration of the xAS Server. It is read from the file
+// passed with --config (YAML or JSON), and re-read periodically: the code
+// decides which fields take effect on reload and which only at startup.
+// Unknown fields are ignored.
+message Config {
+  // Minimum level of the logs. Required. Reloadable.
+  LogLevel log_level = 1;
+
+  // Port of the gRPC API. Required. Startup only.
+  int32 grpc_port = 2;
+
+  // Port of the HTTP server of the metrics, the UI and /storez. Required.
+  // Startup only.
+  int32 metrics_port = 3;
+
+  // How often the metric store recalculates the aggregated metrics.
+  // Required. Reloadable.
+  google.protobuf.Duration calculate_interval = 4;
+}
+
+// LogLevel is a minimum level of the logs.
+enum LogLevel {
+  LOG_LEVEL_UNSPECIFIED = 0;
+  DEBUG = 1;
+  INFO = 2;
+  WARN = 3;
+  ERROR = 4;
+}

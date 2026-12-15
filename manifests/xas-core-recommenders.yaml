@@ -54,6 +54,20 @@ metadata:
 spec:
   type: PerPodVertical
 ---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: xas-core-recommenders
+  namespace: xas-system
+data:
+  # Re-read every 30s. Changes to serverAddress and clusterName take effect only after a restart.
+  # See cmd/core-recommenders/internal/config/configpb/config.proto for all the fields.
+  config.yaml: |
+    serverAddress: xas-server.xas-system.svc.cluster.local:80
+    clusterName: default
+    logLevel: DEBUG
+    tickInterval: 5s
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -74,6 +88,14 @@ spec:
         - name: recommenders
           image: ko://github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders
           args:
-            - "--server-address=xas-server.xas-system.svc.cluster.local:80"
-            - "--cluster-name=default"
-            - "--debug"
+            - "--config=/etc/xas/config.yaml"
+          volumeMounts:
+            # Mount the directory, not the file with subPath: subPath mounts
+            # are not updated when the ConfigMap changes.
+            - name: config
+              mountPath: /etc/xas
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: xas-core-recommenders

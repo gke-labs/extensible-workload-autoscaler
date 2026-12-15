@@ -46,7 +46,16 @@ var _ MetricsOwner = (*perpodvertical.PerPodVerticalRecommender)(nil)
 // The Cron recommender runs periodically without needing control metrics.
 var _ PeriodicRecommender = (*cron.Recommender)(nil)
 
+// Config is the configuration the engine reads on each use, so that it picks
+// up reloads.
+type Config interface {
+	// TickInterval is how often the engine re-lists the policies and runs the
+	// periodic recommenders.
+	TickInterval() time.Duration
+}
+
 type Engine struct {
+	cfg                    Config
 	grpcConn               *grpc.ClientConn
 	client                 pb.XASServerClient
 	state                  State
@@ -58,7 +67,7 @@ type Engine struct {
 	clusterName string
 }
 
-func NewEngine(recommenderClassLister listers.RecommenderClassLister, serverAddress, clusterName string) *Engine {
+func NewEngine(cfg Config, recommenderClassLister listers.RecommenderClassLister, serverAddress, clusterName string) *Engine {
 	conn, err := grpc.NewClient(serverAddress, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
 		slog.Error("did not connect", "error", err)
@@ -67,6 +76,7 @@ func NewEngine(recommenderClassLister listers.RecommenderClassLister, serverAddr
 	client := pb.NewXASServerClient(conn)
 
 	return &Engine{
+		cfg:                    cfg,
 		grpcConn:               conn,
 		client:                 client,
 		state:                  make(State),
@@ -83,8 +93,10 @@ func NewEngine(recommenderClassLister listers.RecommenderClassLister, serverAddr
 
 func (e *Engine) Run(ctx context.Context) {
 	defer e.grpcConn.Close()
-	ticker := time.NewTicker(5 * time.Second) // Fast loop
-	defer ticker.Stop()
+	// A timer re-armed after each tick, rather than a ticker, so that a
+	// reloaded interval takes effect.
+	timer := time.NewTimer(e.cfg.TickInterval())
+	defer timer.Stop()
 
 	// Learn the policies before watching their metrics.
 	e.Tick(ctx)
@@ -97,8 +109,9 @@ func (e *Engine) Run(ctx context.Context) {
 		select {
 		case metric := <-ch:
 			e.handleControlMetricsUpdate(ctx, metric)
-		case <-ticker.C:
+		case <-timer.C:
 			e.Tick(ctx)
+			timer.Reset(e.cfg.TickInterval())
 		case <-ctx.Done():
 			return
 		}

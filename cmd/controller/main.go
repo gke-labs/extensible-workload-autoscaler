@@ -21,36 +21,38 @@ import (
 	"k8s.io/client-go/tools/clientcmd"
 
 	controller "github.com/gke-labs/extensible-workload-autoscaler/cmd/controller/internal"
+	"github.com/gke-labs/extensible-workload-autoscaler/cmd/controller/internal/config"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/logging"
 	clientset "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/clientset/versioned"
 	informers "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/informers/externalversions"
 )
 
-func main() {
-	var serverAddress string
-	var clusterName string
-	var kubeconfig string
-	var webhookBindAddress string
-	var webhookCertFile string
-	var webhookKeyFile string
-	var debug bool
+// configPollInterval is how often the config file is re-read.
+const configPollInterval = 30 * time.Second
 
-	flag.StringVar(&serverAddress, "server-address", "xas-server:8080", "Address of the xAS Server (host:port)")
-	flag.StringVar(&clusterName, "cluster-name", "default", "Name of the cluster this controller is running in")
-	flag.StringVar(&kubeconfig, "kubeconfig", "", "Path to a kubeconfig. Only required if out-of-cluster.")
-	flag.StringVar(&webhookBindAddress, "webhook-bind-address", ":9443", "Address to serve the mutating admission webhook over HTTPS")
-	flag.StringVar(&webhookCertFile, "webhook-cert-file", "", "Path to TLS certificate for the mutating admission webhook")
-	flag.StringVar(&webhookKeyFile, "webhook-key-file", "", "Path to TLS private key for the mutating admission webhook")
-	flag.BoolVar(&debug, "debug", false, "Enable debug logging")
+func main() {
+	configPath := flag.String("config", "", "Path to the config file (YAML or JSON). Required.")
 	flag.Parse()
 
-	logging.Setup(debug)
+	conf, err := config.Load(*configPath)
+	if err != nil {
+		slog.Error("Error loading the config", "error", err)
+		os.Exit(1)
+	}
+
+	// The logger reads the level from the config on each log.
+	logging.SetupLevel(conf)
+
+	// Startup only: read once.
+	initial := conf.Current()
+	serverAddress, clusterName, kubeconfig := initial.GetServerAddress(), initial.GetClusterName(), initial.GetKubeconfig()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
+	go conf.Run(ctx, configPollInterval)
+
 	var cfg *rest.Config
-	var err error
 	if kubeconfig != "" {
 		cfg, err = clientcmd.BuildConfigFromFlags("", kubeconfig)
 	} else {
@@ -88,6 +90,7 @@ func main() {
 	xasInformerFactory := informers.NewSharedInformerFactory(xasClient, time.Second*30)
 
 	ctl := controller.NewController(
+		conf,
 		kubeClient,
 		xasClient,
 		scaleClient,
@@ -103,19 +106,16 @@ func main() {
 	kubeInformerFactory.Start(ctx.Done())
 	xasInformerFactory.Start(ctx.Done())
 
-	if (webhookCertFile != "") != (webhookKeyFile != "") {
-		slog.Error("Both --webhook-cert-file and --webhook-key-file must be set to enable the webhook server")
-		os.Exit(1)
-	}
-	if webhookCertFile != "" && webhookKeyFile != "" {
+	if initial.HasWebhook() {
+		webhook := initial.GetWebhook()
 		srv := &http.Server{
-			Addr:              webhookBindAddress,
+			Addr:              webhook.GetBindAddress(),
 			Handler:           ctl.WebhookHandler(),
 			ReadHeaderTimeout: 10 * time.Second,
 		}
 		go func() {
-			slog.Info("Starting mutating admission webhook server", "addr", webhookBindAddress)
-			if err := srv.ListenAndServeTLS(webhookCertFile, webhookKeyFile); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			slog.Info("Starting mutating admission webhook server", "addr", webhook.GetBindAddress())
+			if err := srv.ListenAndServeTLS(webhook.GetCertFile(), webhook.GetKeyFile()); err != nil && !errors.Is(err, http.ErrServerClosed) {
 				slog.Error("Webhook server failed", "error", err)
 			}
 		}()
