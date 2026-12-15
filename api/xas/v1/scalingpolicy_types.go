@@ -233,10 +233,11 @@ type Aggregation struct {
 //	    window: "1m"
 type TemporalAggregation struct {
 	// Op is the time window aggregation operator: "Avg", "Last", "Max", or
-	// "DecayingDistribution(<bucketSize>,<percentile>)" where <bucketSize> is a
-	// Kubernetes quantity (e.g. "100Mi", "0.1") and <percentile> is a percentile,
-	// e.g. "DecayingDistribution(10, p99)". DecayingDistribution only supports
-	// gauge metrics.
+	// "DecayingDistribution(<bucketSize>,<percentile>)".
+	//
+	// For DecayingDistribution, <bucketSize> is a Kubernetes quantity (e.g.
+	// "100Mi", "0.1") and <percentile> is a percentile, e.g.
+	// "DecayingDistribution(10, p99)". Only supports gauge metrics.
 	Op string `json:"op,omitempty"`
 	// Window is the duration of the aggregation temporal window. For
 	// DecayingDistribution, it is its half-life.
@@ -268,12 +269,19 @@ type TemporalAggregation struct {
 //	foo{pod='b'} 5
 type SeriesAggregation struct {
 	// Op is the cross-series aggregation operator. One of 'Min', 'Max', 'Sum',
-	// or 'Avg'.
-	// +kubebuilder:validation:Enum=Sum;Avg;Min;Max
+	// 'Avg', 'CPUUtilization', or 'MemoryUtilization'.
+	//
+	// "CPUUtilization" and "MemoryUtilization" aggregate container usage metrics
+	// into Pod utilization. They require both the "xas.dev/container" and
+	// "xas.dev/pod" labels.
+	// +kubebuilder:validation:Enum=Sum;Avg;Min;Max;CPUUtilization;MemoryUtilization
 	// +kubebuilder:default="Sum"
 	Op string `json:"op,omitempty"`
+
 	// Label is a label to aggregate and remove. Optional: if empty, aggregates
 	// and removes all remaining labels.
+	//
+	// Must be 'xas.dev/container' for 'CPUUtilization' and 'MemoryUtilization'.
 	Label string `json:"label,omitempty"`
 }
 
