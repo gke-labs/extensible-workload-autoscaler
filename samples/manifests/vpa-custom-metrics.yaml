@@ -63,7 +63,6 @@ spec:
       provider: "kubelet"
       params:
         type: "cpu"
-        mode: "usage"
       aggregation:
         temporal:
           op: "DecayingDistribution(0.05,p95)"
