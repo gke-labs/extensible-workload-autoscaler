@@ -5,7 +5,7 @@
 The computation model defines the aggregation rules turning a _raw metric_ into
 a _control metric_.
 
-> [NOTE!]
+> [!NOTE]
 > See [this document](metrics.md) for an overview of the different types of
 > metrics.
 
