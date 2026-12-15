@@ -61,6 +61,10 @@ on node `node1` could be defined in the following way (in
 cpu{"xas.dev/pod"="pod1", "xas.dev/container"="httpd", "kubernetes.io/hostname"="node1"} 1.1
 ```
 
+> [!NOTE]
+> This is just an example: unless explicitly asked, CPU metrics are not
+> annotated with a node name.
+
 
 <!-- References -->
 
