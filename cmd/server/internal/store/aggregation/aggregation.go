@@ -119,8 +119,8 @@ type SeriesAggregationStep func(aggregates []*SeriesAggregate, workload map[stri
 // NewSeriesAggregationStep builds a pipeline step for a SeriesAggregation
 // definition.
 func NewSeriesAggregationStep(s *pb.SeriesAggregation) SeriesAggregationStep {
-	if resourceName, ok := UtilizationResource(s.GetOp()); ok {
-		return NewResourceUtilizationStep(resourceName)
+	if s.GetOp() == OpUtilization {
+		return NewResourceUtilizationStep()
 	}
 	return newReducerStep(s.GetLabel(), NewSeriesReducer(s.GetOp()))
 }
@@ -277,11 +277,13 @@ func CreateSeriesAggregation(def *pb.MetricDefinition, typ model.SampleType, res
 
 // SeriesAggregate is the result of aggregating a set of series.
 //
-// It contains the remaining dimensions after aggregation (in labels) and the
-// aggregated value. An empty/nil labels map represents a global aggregate.
+// It contains the remaining dimensions after aggregation (in labels), the
+// resource name described by the series if any, and the aggregated value. An
+// empty/nil labels map represents a global aggregate.
 type SeriesAggregate struct {
-	labels map[string]string
-	sample model.Sample
+	labels       map[string]string
+	resourceName string
+	sample       model.Sample
 }
 
 func NewSeriesAggregate(s *model.Series) (*SeriesAggregate, bool) {
@@ -290,8 +292,9 @@ func NewSeriesAggregate(s *model.Series) (*SeriesAggregate, bool) {
 		return nil, false
 	}
 	return &SeriesAggregate{
-		labels: maps.Clone(s.Labels),
-		sample: sample,
+		labels:       maps.Clone(s.Labels),
+		resourceName: s.ResourceName,
+		sample:       sample,
 	}, true
 }
 
@@ -413,7 +416,13 @@ func groupBy(aggregates []*SeriesAggregate, reduce SeriesReducer) []*SeriesAggre
 	samples := make(map[model.SeriesID][]model.Sample)
 	for _, s := range aggregates {
 		id := model.NewSeriesID(s.labels)
-		groups[id] = s
+		if g, ok := groups[id]; ok {
+			if g.resourceName != s.resourceName {
+				g.resourceName = ""
+			}
+		} else {
+			groups[id] = s
+		}
 		samples[id] = append(samples[id], s.sample)
 	}
 	result := make([]*SeriesAggregate, 0, len(groups))

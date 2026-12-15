@@ -2508,16 +2508,16 @@ type SeriesAggregation_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
 	// The cross-series aggregation operator: "Min", "Max", "Sum", "Avg",
-	// "CPUUtilization", or "MemoryUtilization".
+	// or "Utilization".
 	//
-	// "CPUUtilization" and "MemoryUtilization" aggregate container usage metrics
-	// into Pod utilization. They require both the "xas.dev/container" and
-	// "xas.dev/pod" labels.
+	// "Utilization" aggregates container CPU or memory usage metrics into Pod
+	// utilization. It requires both the "xas.dev/container" and "xas.dev/pod"
+	// labels, and samples whose resource_name is "cpu" or "memory".
 	Op *string
 	// The label to aggregate and remove. Optional: if empty, aggregates and
 	// removes all remaining labels.
 	//
-	// Must be "xas.dev/container" for "CPUUtilization" and "MemoryUtilization".
+	// Must be "xas.dev/container" for "Utilization".
 	Label *string
 }
 

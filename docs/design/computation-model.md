@@ -15,12 +15,12 @@ a _control metric_.
 
 #### CPU and memory utilization
 
-One can use the `CPUUtilization` and `MemoryUtilization` operators to aggregate
-the container dimension across timeseries.
+One can use the `Utilization` operator to aggregate the container dimension
+across timeseries.
 
 This turns timeseries containing the CPU or memory usage metrics for containers
-in a Pod into a Pod CPU utilization, i(i.e. a percentage representing the ratio
-between a CPU (or memory) usage and the assigned [container resource request].
+in a Pod into a Pod utilization (i.e. a percentage representing the ratio
+between the CPU or memory usage and the assigned [container resource request]).
 
 For example, this is a typical metric definition used to drive horizontal
 autoscaling based on CPU utilization. It allows one to keep the load of Pods in
@@ -35,17 +35,17 @@ metrics:
     type: cpu
   aggregation:
     series:
-    - op: CPUUtilization
+    - op: Utilization
       label: xas.dev/container
     - op: Avg
       label: xas.dev/pod
 ```
 
+The `Utilization` operator supports [Pod-level resource requests]. It is an
+error to use it with a sample that's not tagged as a `cpu` or `memory` metric.
+
 Note that since this operator requires to retrieve resource requests, it
 requires both a Pod and container label.
-
-Both `CPUUtilization` and `MemoryUtilization` operators support
-[Pod-level resource requests].
 
 
 <!-- References -->

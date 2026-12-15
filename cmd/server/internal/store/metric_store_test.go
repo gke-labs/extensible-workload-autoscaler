@@ -809,7 +809,7 @@ func TestIngestResourceUtilization(t *testing.T) {
 				Name: new("cpu_util"),
 				Aggregation: pb.Aggregation_builder{
 					Series: []*pb.SeriesAggregation{
-						pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new("xas.dev/container")}.Build(),
+						pb.SeriesAggregation_builder{Op: new("Utilization"), Label: new("xas.dev/container")}.Build(),
 						pb.SeriesAggregation_builder{Op: new("Avg"), Label: new("xas.dev/pod")}.Build(),
 					},
 				}.Build(),
@@ -818,7 +818,7 @@ func TestIngestResourceUtilization(t *testing.T) {
 				Name: new("mem_util"),
 				Aggregation: pb.Aggregation_builder{
 					Series: []*pb.SeriesAggregation{
-						pb.SeriesAggregation_builder{Op: new("MemoryUtilization"), Label: new("xas.dev/container")}.Build(),
+						pb.SeriesAggregation_builder{Op: new("Utilization"), Label: new("xas.dev/container")}.Build(),
 					},
 				}.Build(),
 			}.Build(),
@@ -905,7 +905,7 @@ func TestIngestResourceUtilization(t *testing.T) {
 				Label: pb.LabelFiltering_builder{Filter: map[string]string{"xas.dev/container": "app"}}.Build(),
 				Aggregation: pb.Aggregation_builder{
 					Series: []*pb.SeriesAggregation{
-						pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new("xas.dev/container")}.Build(),
+						pb.SeriesAggregation_builder{Op: new("Utilization"), Label: new("xas.dev/container")}.Build(),
 						pb.SeriesAggregation_builder{Op: new("Avg"), Label: new("xas.dev/pod")}.Build(),
 					},
 				}.Build(),
@@ -952,7 +952,7 @@ func TestIngestResourceUtilization(t *testing.T) {
 				Name: new("cpu_util"),
 				Aggregation: pb.Aggregation_builder{
 					Series: []*pb.SeriesAggregation{
-						pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new("xas.dev/container")}.Build(),
+						pb.SeriesAggregation_builder{Op: new("Utilization"), Label: new("xas.dev/container")}.Build(),
 						pb.SeriesAggregation_builder{Op: new("Avg"), Label: new("xas.dev/pod")}.Build(),
 					},
 				}.Build(),
@@ -1001,6 +1001,105 @@ func TestIngestResourceUtilization(t *testing.T) {
 		// Only steady pod is eligible for CPU: 0.05 / 0.1 = 0.5.
 		if got, want := cm.GetValues()["cpu_util"], 0.5; !cmp.Equal(got, want, cmpopts.EquateApprox(0, 1e-9)) {
 			t.Errorf("Global cpu_util = %v, want %v", got, want)
+		}
+	})
+
+	t.Run("rejects_non_cpu_or_memory_resource_name", func(t *testing.T) {
+		policy := pb.Policy_builder{Metrics: []*pb.MetricDefinition{
+			pb.MetricDefinition_builder{
+				Name: new("util"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("Utilization"), Label: new("xas.dev/container")}.Build(),
+						pb.SeriesAggregation_builder{Op: new("Avg"), Label: new("xas.dev/pod")}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		}}.Build()
+
+		workload := map[string]*pb.PodState{
+			"p1": pb.PodState_builder{
+				Name:      new("p1"),
+				IsReady:   new(true),
+				StartTime: podStart,
+				Containers: []*pb.ContainerState{
+					pb.ContainerState_builder{Name: new("app"), Requests: map[string]string{"cpu": "100m"}}.Build(),
+				},
+			}.Build(),
+		}
+
+		for _, tc := range []struct {
+			name         string
+			resourceName string
+		}{
+			{name: "empty", resourceName: ""},
+			{name: "unsupported", resourceName: "ephemeral-storage"},
+			{name: "wrong_case", resourceName: "CPU"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				ms := NewMetricStore()
+				sample := pb.MetricSample_builder{Name: new("util"), Gauge: new(0.05), Timestamp: timestamppb.New(t0)}.Build()
+				if tc.resourceName != "" {
+					sample.SetResourceName(tc.resourceName)
+				}
+				batches := []*pb.MetricBatch{
+					pb.MetricBatch_builder{
+						PodName: new("p1"), ContainerName: new("app"),
+						Samples: []*pb.MetricSample{sample},
+					}.Build(),
+				}
+				if err := ms.IngestMetrics(policy, workload, batches, t0); err == nil {
+					t.Fatalf("Expected error for resource_name %q, got nil", tc.resourceName)
+				}
+				if len(ms.Series) != 0 {
+					t.Errorf("Expected no series stored on error, got %d", len(ms.Series))
+				}
+			})
+		}
+	})
+
+	t.Run("rejects_untagged_sample_after_valid_sample", func(t *testing.T) {
+		policy := pb.Policy_builder{Metrics: []*pb.MetricDefinition{
+			pb.MetricDefinition_builder{
+				Name: new("cpu_util"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("Utilization"), Label: new("xas.dev/container")}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		}}.Build()
+
+		workload := map[string]*pb.PodState{
+			"p1": pb.PodState_builder{
+				Name:      new("p1"),
+				IsReady:   new(true),
+				StartTime: podStart,
+				Containers: []*pb.ContainerState{
+					pb.ContainerState_builder{Name: new("app"), Requests: map[string]string{"cpu": "100m"}}.Build(),
+				},
+			}.Build(),
+		}
+
+		ms := NewMetricStore()
+		validBatch := []*pb.MetricBatch{
+			pb.MetricBatch_builder{
+				PodName: new("p1"), ContainerName: new("app"),
+				Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_util"), ResourceName: new("cpu"), Gauge: new(0.05), Timestamp: timestamppb.New(t0)}.Build()},
+			}.Build(),
+		}
+		if err := ms.IngestMetrics(policy, workload, validBatch, t0); err != nil {
+			t.Fatalf("IngestMetrics valid sample failed: %v", err)
+		}
+
+		invalidBatch := []*pb.MetricBatch{
+			pb.MetricBatch_builder{
+				PodName: new("p1"), ContainerName: new("app"),
+				Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_util"), Gauge: new(0.08), Timestamp: timestamppb.New(t0.Add(time.Second))}.Build()},
+			}.Build(),
+		}
+		if err := ms.IngestMetrics(policy, workload, invalidBatch, t0.Add(time.Second)); err == nil {
+			t.Fatalf("Expected error for subsequent untagged sample, got nil")
 		}
 	})
 }

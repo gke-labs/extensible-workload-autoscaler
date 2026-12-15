@@ -107,6 +107,9 @@ func (ms *MetricStore) ingestSample(policy *pb.Policy, workload map[string]*pb.P
 		}
 		return fmt.Errorf("metric %s not defined in policy", sample.GetName())
 	}
+	if aggregation.UsesUtilization(def) && !aggregation.IsUtilizationResource(sample.GetResourceName()) {
+		return fmt.Errorf("metric %s: %s operator requires sample resource_name to be \"cpu\" or \"memory\", got %q", def.GetName(), aggregation.OpUtilization, sample.GetResourceName())
+	}
 	typ, ok := sampleType(sample)
 	if !ok {
 		return nil // Drop samples without data: they are invalid.
@@ -195,12 +198,12 @@ func sampleType(m *pb.MetricSample) (model.SampleType, bool) {
 //   - ingestTime, the time at which the sample was collected, tracks whether
 //     the series is still being reported (see gcSeries).
 func (ms *MetricStore) seriesIngestSample(ser *model.Series, m *pb.MetricSample, typ model.SampleType, ingestTime time.Time) {
-	// The samples of a series are all of the type of its first sample, which
-	// its time window was built for: a sample of another type (e.g. the source
-	// redefined the metric) is dropped. It does not keep the series alive
-	// either, so that the series is garbage collected and recreated for the
-	// new type if the source does not report the old one anymore.
-	if typ != ser.Type {
+	// The samples of a series are all of the type and resource of its first
+	// sample: a sample of another type or resource (e.g. the source redefined
+	// the metric) is dropped. It does not keep the series alive either, so
+	// that the series is garbage collected and recreated if the source does
+	// not report the old one anymore.
+	if typ != ser.Type || m.GetResourceName() != ser.ResourceName {
 		return
 	}
 	ts, ok := sampleTimestamp(m, ingestTime)

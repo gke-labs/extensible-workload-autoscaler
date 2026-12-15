@@ -56,7 +56,7 @@ spec:
         type: "cpu"
       aggregation:
         series:
-          - op: "CPUUtilization"
+          - op: "Utilization"
             label: "xas.dev/container"
           - op: "Avg"
             label: "xas.dev/pod"

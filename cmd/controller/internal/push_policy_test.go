@@ -372,7 +372,7 @@ func TestPushPolicySyncsUtilizationAggregation(t *testing.T) {
 					Params:   map[string]string{"type": "cpu"},
 					Aggregation: &xasv1.Aggregation{
 						Series: []xasv1.SeriesAggregation{
-							{Op: "CPUUtilization", Label: "xas.dev/container"},
+							{Op: "Utilization", Label: "xas.dev/container"},
 							{Op: "Avg", Label: "xas.dev/pod"},
 						},
 					},
@@ -383,7 +383,7 @@ func TestPushPolicySyncsUtilizationAggregation(t *testing.T) {
 					Params:   map[string]string{"type": "memory"},
 					Aggregation: &xasv1.Aggregation{
 						Series: []xasv1.SeriesAggregation{
-							{Op: "MemoryUtilization", Label: "xas.dev/container"},
+							{Op: "Utilization", Label: "xas.dev/container"},
 							{Op: "Avg", Label: "xas.dev/pod"},
 						},
 					},
@@ -408,7 +408,7 @@ func TestPushPolicySyncsUtilizationAggregation(t *testing.T) {
 			Params:   map[string]string{"type": "cpu"},
 			Aggregation: pb.Aggregation_builder{
 				Series: []*pb.SeriesAggregation{
-					pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new("xas.dev/container")}.Build(),
+					pb.SeriesAggregation_builder{Op: new("Utilization"), Label: new("xas.dev/container")}.Build(),
 					pb.SeriesAggregation_builder{Op: new("Avg"), Label: new("xas.dev/pod")}.Build(),
 				},
 			}.Build(),
@@ -419,7 +419,7 @@ func TestPushPolicySyncsUtilizationAggregation(t *testing.T) {
 			Params:   map[string]string{"type": "memory"},
 			Aggregation: pb.Aggregation_builder{
 				Series: []*pb.SeriesAggregation{
-					pb.SeriesAggregation_builder{Op: new("MemoryUtilization"), Label: new("xas.dev/container")}.Build(),
+					pb.SeriesAggregation_builder{Op: new("Utilization"), Label: new("xas.dev/container")}.Build(),
 					pb.SeriesAggregation_builder{Op: new("Avg"), Label: new("xas.dev/pod")}.Build(),
 				},
 			}.Build(),

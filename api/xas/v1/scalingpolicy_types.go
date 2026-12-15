@@ -269,19 +269,19 @@ type TemporalAggregation struct {
 //	foo{pod='b'} 5
 type SeriesAggregation struct {
 	// Op is the cross-series aggregation operator. One of 'Min', 'Max', 'Sum',
-	// 'Avg', 'CPUUtilization', or 'MemoryUtilization'.
+	// 'Avg', or 'Utilization'.
 	//
-	// "CPUUtilization" and "MemoryUtilization" aggregate container usage metrics
-	// into Pod utilization. They require both the "xas.dev/container" and
-	// "xas.dev/pod" labels.
-	// +kubebuilder:validation:Enum=Sum;Avg;Min;Max;CPUUtilization;MemoryUtilization
+	// "Utilization" aggregates container CPU or memory usage metrics into Pod
+	// utilization. It requires both the "xas.dev/container" and "xas.dev/pod"
+	// labels, and samples tagged as a "cpu" or "memory" resource.
+	// +kubebuilder:validation:Enum=Sum;Avg;Min;Max;Utilization
 	// +kubebuilder:default="Sum"
 	Op string `json:"op,omitempty"`
 
 	// Label is a label to aggregate and remove. Optional: if empty, aggregates
 	// and removes all remaining labels.
 	//
-	// Must be 'xas.dev/container' for 'CPUUtilization' and 'MemoryUtilization'.
+	// Must be 'xas.dev/container' for 'Utilization'.
 	Label string `json:"label,omitempty"`
 }
 
