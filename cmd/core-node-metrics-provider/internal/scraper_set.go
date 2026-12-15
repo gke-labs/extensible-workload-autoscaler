@@ -15,9 +15,9 @@ import (
 // Users of a scraperSet create it with newScraperSet, then call only sync and
 // stop, from a single goroutine. The other methods are internal.
 type scraperSet struct {
-	// scrape scrapes the endpoint of a target once and sends what is exported
-	// from it.
-	scrape func(ctx context.Context, t target)
+	// newScraper creates the scrape function of a target, called once when its
+	// goroutine starts so stateful exporters are isolated per target.
+	newScraper func(t target) func(ctx context.Context)
 
 	running map[target]*runningScraper
 }
@@ -27,10 +27,10 @@ type runningScraper struct {
 	done   chan struct{} // Closed when the goroutine returns.
 }
 
-func newScraperSet(scrape func(ctx context.Context, t target)) *scraperSet {
+func newScraperSet(newScraper func(t target) func(ctx context.Context)) *scraperSet {
 	return &scraperSet{
-		scrape:  scrape,
-		running: make(map[target]*runningScraper),
+		newScraper: newScraper,
+		running:    make(map[target]*runningScraper),
 	}
 }
 
@@ -84,20 +84,20 @@ func (s *scraperSet) start(ctx context.Context, t target) {
 	ctx, cancel := context.WithCancel(ctx)
 	r := &runningScraper{cancel: cancel, done: make(chan struct{})}
 	s.running[t] = r
+	scrape := s.newScraper(t)
 	go func() {
 		defer close(r.done)
-		s.run(ctx, t)
+		s.run(ctx, t.interval, scrape)
 	}()
 }
 
 // run is the goroutine of a target: it scrapes the target's endpoint right
-// away, then every interval of the target, until the context is cancelled.
-// Internal to start.
-func (s *scraperSet) run(ctx context.Context, t target) {
-	ticker := time.NewTicker(t.interval)
+// away, then every interval, until the context is cancelled. Internal to start.
+func (s *scraperSet) run(ctx context.Context, interval time.Duration, scrape func(ctx context.Context)) {
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
-		s.scrape(ctx, t)
+		scrape(ctx)
 		select {
 		case <-ctx.Done():
 			return

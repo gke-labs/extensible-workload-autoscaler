@@ -64,10 +64,6 @@ type CoreNodeMetricsProvider struct {
 	kubeletClient *http.Client
 	token         string
 
-	// kubelet exports the metrics scraped from the kubelet. A node has a
-	// single kubelet endpoint, so it is used by a single scraper goroutine.
-	kubelet *kubeletExporter
-
 	// receivers is the latest snapshot of the metrics that read each scrape
 	// target, stored by reconcile and read by the scrapers.
 	receivers atomic.Pointer[receivers]
@@ -105,7 +101,6 @@ func NewCoreNodeMetricsProvider(podLister corelisters.PodLister, providerLister 
 				TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 			},
 		},
-		kubelet:           newKubeletExporter(nodeName),
 		reconcileRequests: make(chan struct{}, 1),
 	}
 	a.sender = newSender(sendQueueSize, sendFlushTimeout, a.sendBatch)
@@ -131,7 +126,7 @@ func (a *CoreNodeMetricsProvider) Run(ctx context.Context) {
 		<-sendingDone
 	}()
 
-	scrapers := newScraperSet(a.scrapeAndSend)
+	scrapers := newScraperSet(a.newScraper)
 	defer scrapers.stop()
 
 	ticker := time.NewTicker(reconcileInterval)
@@ -338,7 +333,7 @@ type metricUse struct {
 }
 
 // buildReceivers returns the targets to scrape for the metrics of the
-// policies, the kubelet endpoint of this node and the Prometheus endpoint of
+// policies, the kubelet endpoints of this node and the Prometheus endpoint of
 // each pod, along with the metrics that read each. An endpoint read by
 // several metrics of the same exporter, of one or several policies, is a
 // single target, scraped at the scrape interval of its class.
@@ -390,9 +385,33 @@ func (a *CoreNodeMetricsProvider) buildReceivers(policies []*groupedPolicy) rece
 	return rcv
 }
 
+// newExporter returns the Exporter for a scrape target's exporterKind, or nil
+// when the kind is unknown. Each kubelet target gets its own kubeletExporter
+// so concurrent scrapes of different kubelet endpoints do not share mutable
+// sample state.
+func (a *CoreNodeMetricsProvider) newExporter(kind exporterKind) Exporter {
+	switch kind {
+	case exporterKubelet:
+		return newKubeletExporter(a.nodeName)
+	case exporterPrometheus:
+		return prometheusExporter{}
+	default:
+		return nil
+	}
+}
+
+// newScraper returns the scrape function of a target, owning its Exporter for
+// the lifetime of the target's scraper goroutine.
+func (a *CoreNodeMetricsProvider) newScraper(t target) func(ctx context.Context) {
+	exporter := a.newExporter(t.exporter)
+	return func(ctx context.Context) {
+		a.scrapeAndSend(ctx, t, exporter)
+	}
+}
+
 // scrapeTarget scrapes the endpoint of a target once and exports every metric
 // that reads it in the latest receivers, returning the batches of each policy.
-func (a *CoreNodeMetricsProvider) scrapeTarget(ctx context.Context, t target) map[*groupedPolicy][]*pb.MetricBatch {
+func (a *CoreNodeMetricsProvider) scrapeTarget(ctx context.Context, t target, exporter Exporter) map[*groupedPolicy][]*pb.MetricBatch {
 	var uses []metricUse
 	if rcv := a.receivers.Load(); rcv != nil {
 		uses = (*rcv)[t]
@@ -403,15 +422,16 @@ func (a *CoreNodeMetricsProvider) scrapeTarget(ctx context.Context, t target) ma
 	}
 
 	var client *http.Client
-	var exporter Exporter
 	switch t.exporter {
 	case exporterKubelet:
 		client = a.kubeletClient
-		exporter = a.kubelet
 	case exporterPrometheus:
 		client = a.httpClient
-		exporter = prometheusExporter{}
 	default:
+		slog.Error("Unknown exporter for scrape target", "exporter", t.exporter, "url", t.url)
+		return nil
+	}
+	if exporter == nil {
 		slog.Error("Unknown exporter for scrape target", "exporter", t.exporter, "url", t.url)
 		return nil
 	}
@@ -429,16 +449,16 @@ func (a *CoreNodeMetricsProvider) scrapeTarget(ctx context.Context, t target) ma
 			batches[u.policy] = append(batches[u.policy], exporter.Export(families, pod, u.def, u.class)...)
 		}
 	}
-	if t.exporter == exporterKubelet {
-		a.kubelet.forgetUnseen()
+	if k, ok := exporter.(*kubeletExporter); ok {
+		k.forgetUnseen()
 	}
 	return batches
 }
 
 // scrapeAndSend scrapes the endpoint of a target once and queues the batches
 // of each policy for sending.
-func (a *CoreNodeMetricsProvider) scrapeAndSend(ctx context.Context, t target) {
-	for pol, batches := range a.scrapeTarget(ctx, t) {
+func (a *CoreNodeMetricsProvider) scrapeAndSend(ctx context.Context, t target, exporter Exporter) {
+	for pol, batches := range a.scrapeTarget(ctx, t, exporter) {
 		if len(batches) == 0 {
 			continue
 		}

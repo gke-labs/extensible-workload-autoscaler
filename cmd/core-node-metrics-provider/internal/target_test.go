@@ -1,10 +1,16 @@
 package internal
 
 import (
+	"context"
+	"fmt"
+	"io"
 	"net/http"
 	"sort"
+	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -55,7 +61,6 @@ func TestBuildReceivers(t *testing.T) {
 			testClass("kubelet", "Kubelet", map[string]string{"port": "10250", "path": "/metrics/resource"}),
 			testClass("prometheus", "Prometheus", map[string]string{"port": "8080", "path": "/metrics"}),
 		),
-		kubelet: newKubeletExporter(""),
 	}
 
 	pod1, pod2 := testPod("pod-1", "1.1.1.1"), testPod("pod-2", "2.2.2.2")
@@ -118,7 +123,6 @@ func TestBuildReceiversInterval(t *testing.T) {
 			testClass("kubelet", "Kubelet", nil),
 			testClass("prometheus", "Prometheus", map[string]string{"scrapeInterval": "10s"}),
 		),
-		kubelet: newKubeletExporter(""),
 	}
 	pol := &groupedPolicy{Name: "a", Pods: []corev1.Pod{testPod("pod-1", "1.1.1.1")}, Metrics: []*pb.MetricDefinition{
 		metricDef("cpu", "kubelet", map[string]string{"type": "cpu"}),
@@ -159,7 +163,6 @@ b 2
 	p := &CoreNodeMetricsProvider{
 		httpClient:     &http.Client{Transport: transport},
 		providerLister: testClassLister(t, testClass("prometheus", "Prometheus", nil)),
-		kubelet:        newKubeletExporter(""),
 	}
 	pol := &groupedPolicy{Name: "a", Pods: []corev1.Pod{testPod("pod-1", "1.1.1.1")}, Metrics: []*pb.MetricDefinition{
 		metricDef("metric-a", "prometheus", map[string]string{"metric": "a"}),
@@ -190,7 +193,7 @@ func scrapeAll(t *testing.T, p *CoreNodeMetricsProvider, policies []*groupedPoli
 	p.receivers.Store(&rcv)
 	all := make(map[*groupedPolicy][]*pb.MetricBatch)
 	for tg := range rcv {
-		for pol, b := range p.scrapeTarget(t.Context(), tg) {
+		for pol, b := range p.scrapeTarget(t.Context(), tg, p.newExporter(tg.exporter)) {
 			all[pol] = append(all[pol], b...)
 		}
 	}
@@ -202,18 +205,146 @@ func scrapeAll(t *testing.T, p *CoreNodeMetricsProvider, policies []*groupedPoli
 func TestScrapeTargetUnknownExporter(t *testing.T) {
 	transport := &countingTransport{mockTransport: mockTransport{body: "# TYPE a gauge\na 1\n"}}
 	client := &http.Client{Transport: transport}
-	p := &CoreNodeMetricsProvider{httpClient: client, kubeletClient: client, kubelet: newKubeletExporter("")}
+	p := &CoreNodeMetricsProvider{httpClient: client, kubeletClient: client}
 	pol := &groupedPolicy{Name: "a", Pods: []corev1.Pod{testPod("pod-1", "1.1.1.1")}}
 	use := metricUse{policy: pol, def: metricDef("metric-a", "prometheus", map[string]string{"metric": "a"}), pods: pol.Pods}
 
 	for _, tg := range []target{{url: "http://1.1.1.1:8080/metrics"}, {exporter: "other", url: "http://1.1.1.1:8080/metrics"}} {
 		rcv := receivers{tg: {use}}
 		p.receivers.Store(&rcv)
-		if got := p.scrapeTarget(t.Context(), tg); got != nil {
+		if got := p.scrapeTarget(t.Context(), tg, p.newExporter(tg.exporter)); got != nil {
 			t.Errorf("scrapeTarget(%v) = %v, want nil", tg, got)
 		}
 	}
 	if n := transport.requests.Load(); n != 0 {
 		t.Errorf("scraped %d times, want 0", n)
 	}
+}
+
+type pathTransport struct {
+	mu     sync.Mutex
+	bodies map[string][]string
+	calls  map[string]int
+}
+
+func (p *pathTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	p.mu.Lock()
+	idx := p.calls[req.URL.Path]
+	p.calls[req.URL.Path] = idx + 1
+	list := p.bodies[req.URL.Path]
+	p.mu.Unlock()
+
+	if idx >= len(list) {
+		idx = len(list) - 1
+	}
+	return &http.Response{
+		StatusCode: http.StatusOK,
+		Body:       io.NopCloser(strings.NewReader(list[idx])),
+		Header:     make(http.Header),
+	}, nil
+}
+
+// TestMultipleKubeletEndpoints checks that concurrent scrapes of different
+// kubelet endpoints keep isolated exporter state without racing or evicting
+// each other's samples.
+func TestMultipleKubeletEndpoints(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cpuBody := func(pod string, val float64, tsMs int64) string {
+			return fmt.Sprintf("# TYPE container_cpu_usage_seconds_total counter\ncontainer_cpu_usage_seconds_total{namespace=\"default\",pod=%q,container=\"main\"} %g %d\n", pod, val, tsMs)
+		}
+		transport := &pathTransport{
+			bodies: map[string][]string{
+				"/metrics/resource": {
+					cpuBody("pod-a", 10.0, 1000000),
+					cpuBody("pod-a", 12.0, 1010000), // 0.2 cores over 10s
+				},
+				"/metrics/cadvisor": {
+					cpuBody("pod-b", 20.0, 1000000),
+					cpuBody("pod-b", 25.0, 1010000), // 0.5 cores over 10s
+				},
+			},
+			calls: make(map[string]int),
+		}
+
+		var mu sync.Mutex
+		sent := make(map[string][]float64) // policy name -> gauge values
+		p := &CoreNodeMetricsProvider{
+			hostIP:        "10.0.0.1",
+			kubeletClient: &http.Client{Transport: transport},
+			providerLister: testClassLister(t,
+				testClass("kubelet", "Kubelet", map[string]string{"port": "10250", "path": "/metrics/resource", "scrapeInterval": "1s"}),
+			),
+		}
+		p.sender = newSender(10, time.Second, func(_ context.Context, req *pb.IngestMetricsRequest) error {
+			mu.Lock()
+			defer mu.Unlock()
+			for _, pm := range req.GetPolicyMetrics() {
+				for _, b := range pm.GetBatches() {
+					for _, s := range b.GetSamples() {
+						sent[pm.GetName()] = append(sent[pm.GetName()], s.GetGauge())
+					}
+				}
+			}
+			return nil
+		})
+
+		sendCtx, stopSending := context.WithCancel(t.Context())
+		sendingDone := make(chan struct{})
+		go func() {
+			defer close(sendingDone)
+			p.sender.run(sendCtx)
+		}()
+		t.Cleanup(func() {
+			stopSending()
+			<-sendingDone
+		})
+
+		polA := &groupedPolicy{
+			Namespace: "default",
+			Name:      "pol-a",
+			Pods:      []corev1.Pod{testPod("pod-a", "1.1.1.1")},
+			Metrics:   []*pb.MetricDefinition{metricDef("cpu", "kubelet", map[string]string{"type": "cpu"})},
+		}
+		polB := &groupedPolicy{
+			Namespace: "default",
+			Name:      "pol-b",
+			Pods:      []corev1.Pod{testPod("pod-b", "2.2.2.2")},
+			Metrics:   []*pb.MetricDefinition{metricDef("cpu", "kubelet", map[string]string{"type": "cpu", "path": "/metrics/cadvisor"})},
+		}
+
+		rcv := p.buildReceivers([]*groupedPolicy{polA, polB})
+		p.receivers.Store(&rcv)
+		if len(rcv) != 2 {
+			t.Fatalf("buildReceivers() produced %d targets, want 2", len(rcv))
+		}
+
+		scrapers := newScraperSet(p.newScraper)
+		t.Cleanup(scrapers.stop)
+		var targets []target
+		for tg := range rcv {
+			targets = append(targets, tg)
+		}
+		scrapers.sync(t.Context(), targets)
+		synctest.Wait()
+
+		// Advance one scrape interval so both targets take their second sample
+		// and emit CPU rates computed against their own first sample.
+		time.Sleep(time.Second)
+		synctest.Wait()
+
+		mu.Lock()
+		got := map[string][]float64{
+			"pol-a": append([]float64(nil), sent["pol-a"]...),
+			"pol-b": append([]float64(nil), sent["pol-b"]...),
+		}
+		mu.Unlock()
+
+		want := map[string][]float64{
+			"pol-a": {0.2},
+			"pol-b": {0.5},
+		}
+		if diff := cmp.Diff(want, got); diff != "" {
+			t.Errorf("exported CPU rates mismatch (-want +got):\n%s", diff)
+		}
+	})
 }

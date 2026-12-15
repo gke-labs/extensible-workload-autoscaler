@@ -90,7 +90,7 @@ func TestReconcileError(t *testing.T) {
 				running := target{exporter: exporterPrometheus, url: "http://a", interval: testInterval}
 				rcv := receivers{running: nil}
 				p.receivers.Store(&rcv)
-				scrapers := newScraperSet(func(context.Context, target) {})
+				scrapers := newScraperSet(func(target) func(context.Context) { return func(context.Context) {} })
 				t.Cleanup(scrapers.stop)
 				scrapers.sync(t.Context(), []target{running})
 
@@ -195,7 +195,7 @@ func TestReconcileSkipsInvalidSelector(t *testing.T) {
 			providerLister: testClassLister(t, testClass("prometheus", "Prometheus", nil)),
 			podLister:      testPodLister(t, labelledPod("default", "pod-1", map[string]string{"app": "a"}, corev1.PodRunning)),
 		}
-		scrapers := newScraperSet(func(context.Context, target) {})
+		scrapers := newScraperSet(func(target) func(context.Context) { return func(context.Context) {} })
 		t.Cleanup(scrapers.stop)
 
 		if err := p.reconcile(t.Context(), scrapers); err != nil {
