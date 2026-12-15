@@ -3814,6 +3814,145 @@ func TestValidateMetricDefinition_Aggregation(t *testing.T) {
 			}.Build(),
 			wantErr: true,
 		},
+		{
+			name: "valid_cpu_utilization",
+			metric: pb.MetricDefinition_builder{
+				Name: new("cpu_util"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new(label.Container)}.Build(),
+						pb.SeriesAggregation_builder{Op: new("Avg"), Label: new(label.Pod)}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		},
+		{
+			name: "valid_memory_utilization",
+			metric: pb.MetricDefinition_builder{
+				Name: new("mem_util"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("MemoryUtilization"), Label: new(label.Container)}.Build(),
+						pb.SeriesAggregation_builder{Op: new("Max"), Label: new(label.Pod)}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		},
+		{
+			name: "valid_utilization_after_unrelated_label_drop_and_step",
+			metric: pb.MetricDefinition_builder{
+				Name:  new("cpu_util"),
+				Label: pb.LabelFiltering_builder{Drop: []string{"extra"}}.Build(),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("Sum"), Label: new("method")}.Build(),
+						pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new(label.Container)}.Build(),
+						pb.SeriesAggregation_builder{Op: new("Avg"), Label: new(label.Pod)}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+		},
+		{
+			name: "cpu_utilization_missing_label",
+			metric: pb.MetricDefinition_builder{
+				Name: new("cpu_util"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("CPUUtilization")}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "cpu_utilization_wrong_label",
+			metric: pb.MetricDefinition_builder{
+				Name: new("cpu_util"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new(label.Pod)}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "memory_utilization_wrong_label",
+			metric: pb.MetricDefinition_builder{
+				Name: new("mem_util"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("MemoryUtilization"), Label: new(label.Hostname)}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "cpu_utilization_after_dropping_pod_label",
+			metric: pb.MetricDefinition_builder{
+				Name:  new("cpu_util"),
+				Label: pb.LabelFiltering_builder{Drop: []string{label.Pod}}.Build(),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new(label.Container)}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "memory_utilization_after_dropping_container_label",
+			metric: pb.MetricDefinition_builder{
+				Name:  new("mem_util"),
+				Label: pb.LabelFiltering_builder{Drop: []string{label.Container}}.Build(),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("MemoryUtilization"), Label: new(label.Container)}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "cpu_utilization_after_pod_aggregated_away",
+			metric: pb.MetricDefinition_builder{
+				Name: new("cpu_util"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("Avg"), Label: new(label.Pod)}.Build(),
+						pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new(label.Container)}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "cpu_utilization_after_all_labels_aggregated_away",
+			metric: pb.MetricDefinition_builder{
+				Name: new("cpu_util"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("Sum")}.Build(),
+						pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new(label.Container)}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "duplicate_cpu_utilization",
+			metric: pb.MetricDefinition_builder{
+				Name: new("cpu_util"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new(label.Container)}.Build(),
+						pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new(label.Container)}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
 	}
 
 	for i, tc := range tests {
@@ -3948,5 +4087,219 @@ func TestAggregationDecayingDistribution(t *testing.T) {
 	}
 	if diff := cmp.Diff(want, res.GetControlMetrics().GetValues(), cmpopts.EquateApprox(0, 0.01)); diff != "" {
 		t.Errorf("ControlMetrics values mismatch (-want +got):\n%s", diff)
+	}
+}
+
+func TestAggregationResourceUtilization(t *testing.T) {
+	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
+	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
+	defer cleanup()
+	ctx := context.Background()
+
+	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("p1")}.Build()
+	_, err := client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
+		Policy: pb.Policy_builder{
+			Id: id,
+			Metrics: []*pb.MetricDefinition{
+				// Global CPU utilization: container CPUUtilization -> pod Avg.
+				pb.MetricDefinition_builder{
+					Name:     new("cpu_utilization"),
+					Provider: new("kubelet"),
+					Params:   map[string]string{"type": "cpu"},
+					Aggregation: pb.Aggregation_builder{
+						Series: []*pb.SeriesAggregation{
+							pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new(label.Container)}.Build(),
+							pb.SeriesAggregation_builder{Op: new("Avg"), Label: new(label.Pod)}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+				// Per-node memory utilization: temporal Avg -> MemoryUtilization -> pod Avg.
+				pb.MetricDefinition_builder{
+					Name:     new("mem_utilization_by_node"),
+					Provider: new("kubelet"),
+					Params:   map[string]string{"type": "memory", "nodeLabel": label.Hostname},
+					Aggregation: pb.Aggregation_builder{
+						Temporal: pb.TemporalAggregation_builder{
+							Op:     new("Avg"),
+							Window: durationpb.New(time.Minute),
+						}.Build(),
+						Series: []*pb.SeriesAggregation{
+							pb.SeriesAggregation_builder{Op: new("MemoryUtilization"), Label: new(label.Container)}.Build(),
+							pb.SeriesAggregation_builder{Op: new("Avg"), Label: new(label.Pod)}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+				// Per-pod memory utilization: MemoryUtilization only (keeps xas.dev/pod).
+				pb.MetricDefinition_builder{
+					Name:     new("mem_utilization_by_pod"),
+					Provider: new("kubelet"),
+					Params:   map[string]string{"type": "memory"},
+					Aggregation: pb.Aggregation_builder{
+						Series: []*pb.SeriesAggregation{
+							pb.SeriesAggregation_builder{Op: new("MemoryUtilization"), Label: new(label.Container)}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+			},
+		}.Build(),
+	}.Build())
+	if err != nil {
+		t.Fatalf("CreatePolicy failed: %v", err)
+	}
+
+	podStart := timestamppb.New(clk.Now().Add(-10 * time.Minute))
+	if _, err := client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{
+		Id: id,
+		Workload: pb.Workload_builder{
+			Pods: []*pb.PodState{
+				// pod1: container-level requests on both containers.
+				pb.PodState_builder{
+					Name:      new("pod1"),
+					IsReady:   new(true),
+					StartTime: podStart,
+					Containers: []*pb.ContainerState{
+						pb.ContainerState_builder{Name: new("app"), Requests: map[string]string{"cpu": "100m", "memory": "100Mi"}}.Build(),
+						pb.ContainerState_builder{Name: new("sidecar"), Requests: map[string]string{"cpu": "300m", "memory": "300Mi"}}.Build(),
+					},
+				}.Build(),
+				// pod2: pod-level CPU and memory requests (no container requests).
+				pb.PodState_builder{
+					Name:      new("pod2"),
+					IsReady:   new(true),
+					StartTime: podStart,
+					Requests:  map[string]string{"cpu": "500m", "memory": "1Gi"},
+					Containers: []*pb.ContainerState{
+						pb.ContainerState_builder{Name: new("app")}.Build(),
+						pb.ContainerState_builder{Name: new("sidecar")}.Build(),
+					},
+				}.Build(),
+				// pod3: no resource requests at all (should be dropped by utilization ops).
+				pb.PodState_builder{
+					Name:      new("pod3"),
+					IsReady:   new(true),
+					StartTime: podStart,
+					Containers: []*pb.ContainerState{
+						pb.ContainerState_builder{Name: new("app")}.Build(),
+					},
+				}.Build(),
+			},
+		}.Build(),
+	}.Build()); err != nil {
+		t.Fatalf("UpdateWorkload failed: %v", err)
+	}
+
+	mib := float64(1024 * 1024)
+	if _, err := client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
+		ClusterName: new("c1"), Timestamp: timestamppb.New(clk.Now()),
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
+			Namespace: new("ns"), Name: new("p1"),
+			Batches: []*pb.MetricBatch{
+				// pod1 on node1:
+				//   CPU: (0.1 + 0.1) / (0.1 + 0.3) = 0.5
+				//   Mem t0: app 50Mi, sidecar 150Mi
+				pb.MetricBatch_builder{PodName: new("pod1"), ContainerName: new("app"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_utilization"), ResourceName: new("cpu"), Gauge: new(0.1)}.Build(),
+					pb.MetricSample_builder{Name: new("mem_utilization_by_node"), ResourceName: new("memory"), Gauge: new(50 * mib), Labels: map[string]string{label.Hostname: "node1"}}.Build(),
+					pb.MetricSample_builder{Name: new("mem_utilization_by_pod"), ResourceName: new("memory"), Gauge: new(50 * mib)}.Build(),
+				}}.Build(),
+				pb.MetricBatch_builder{PodName: new("pod1"), ContainerName: new("sidecar"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_utilization"), ResourceName: new("cpu"), Gauge: new(0.1)}.Build(),
+					pb.MetricSample_builder{Name: new("mem_utilization_by_node"), ResourceName: new("memory"), Gauge: new(150 * mib), Labels: map[string]string{label.Hostname: "node1"}}.Build(),
+					pb.MetricSample_builder{Name: new("mem_utilization_by_pod"), ResourceName: new("memory"), Gauge: new(150 * mib)}.Build(),
+				}}.Build(),
+				// pod2 on node2 (pod-level requests: cpu 500m, memory 1Gi):
+				//   CPU: (0.35 + 0.10) / 0.5 = 0.9
+				//   Mem: (256Mi + 256Mi) / 1024Mi = 0.5
+				pb.MetricBatch_builder{PodName: new("pod2"), ContainerName: new("app"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_utilization"), ResourceName: new("cpu"), Gauge: new(0.35)}.Build(),
+					pb.MetricSample_builder{Name: new("mem_utilization_by_node"), ResourceName: new("memory"), Gauge: new(256 * mib), Labels: map[string]string{label.Hostname: "node2"}}.Build(),
+					pb.MetricSample_builder{Name: new("mem_utilization_by_pod"), ResourceName: new("memory"), Gauge: new(256 * mib)}.Build(),
+				}}.Build(),
+				pb.MetricBatch_builder{PodName: new("pod2"), ContainerName: new("sidecar"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_utilization"), ResourceName: new("cpu"), Gauge: new(0.10)}.Build(),
+					pb.MetricSample_builder{Name: new("mem_utilization_by_node"), ResourceName: new("memory"), Gauge: new(256 * mib), Labels: map[string]string{label.Hostname: "node2"}}.Build(),
+					pb.MetricSample_builder{Name: new("mem_utilization_by_pod"), ResourceName: new("memory"), Gauge: new(256 * mib)}.Build(),
+				}}.Build(),
+				// pod3 (no requests): dropped.
+				pb.MetricBatch_builder{PodName: new("pod3"), ContainerName: new("app"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("cpu_utilization"), ResourceName: new("cpu"), Gauge: new(1.0)}.Build(),
+					pb.MetricSample_builder{Name: new("mem_utilization_by_node"), ResourceName: new("memory"), Gauge: new(500 * mib), Labels: map[string]string{label.Hostname: "node1"}}.Build(),
+					pb.MetricSample_builder{Name: new("mem_utilization_by_pod"), ResourceName: new("memory"), Gauge: new(500 * mib)}.Build(),
+				}}.Build(),
+			},
+		}.Build()},
+	}.Build()); err != nil {
+		t.Fatalf("IngestMetrics t0 failed: %v", err)
+	}
+
+	// Second scrape for pod1/app memory at t=1010: 150Mi -> temporal Avg(50Mi, 150Mi) = 100Mi.
+	// node1 (pod1): (100Mi + 150Mi) / 400Mi = 0.625.
+	// pod1 latest mem_utilization_by_pod: (150Mi + 150Mi) / 400Mi = 0.75.
+	clk.Advance(10 * time.Second)
+	if _, err := client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
+		ClusterName: new("c1"), Timestamp: timestamppb.New(clk.Now()),
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
+			Namespace: new("ns"), Name: new("p1"),
+			Batches: []*pb.MetricBatch{
+				pb.MetricBatch_builder{PodName: new("pod1"), ContainerName: new("app"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("mem_utilization_by_node"), ResourceName: new("memory"), Gauge: new(150 * mib), Labels: map[string]string{label.Hostname: "node1"}}.Build(),
+					pb.MetricSample_builder{Name: new("mem_utilization_by_pod"), ResourceName: new("memory"), Gauge: new(150 * mib)}.Build(),
+				}}.Build(),
+			},
+		}.Build()},
+	}.Build()); err != nil {
+		t.Fatalf("IngestMetrics t1 failed: %v", err)
+	}
+
+	memStore.CalculateAll()
+	res := getControlMetrics(t, ctx, client, id)
+
+	wantRes := pb.GetControlMetricsResponse_builder{
+		Timestamp:     timestamppb.New(clk.Now()),
+		ReadyReplicas: new(int32(3)),
+		ControlMetrics: pb.ControlMetrics_builder{
+			Values: map[string]float64{
+				// Avg(pod1=0.5, pod2=0.9) = 0.7; pod3 dropped.
+				"cpu_utilization": 0.7,
+			},
+			PodMetrics: map[string]*pb.MetricValues{
+				"pod1": pb.MetricValues_builder{Values: map[string]float64{"mem_utilization_by_pod": 0.75}}.Build(),
+				"pod2": pb.MetricValues_builder{Values: map[string]float64{"mem_utilization_by_pod": 0.5}}.Build(),
+			},
+			LabelledMetrics: []*pb.LabelledControlMetrics{
+				pb.LabelledControlMetrics_builder{
+					Name:  new("mem_utilization_by_node"),
+					Value: new(0.625),
+					Labels: []*pb.MetricLabel{
+						pb.MetricLabel_builder{Key: new(label.Hostname), Value: new("node1")}.Build(),
+					},
+				}.Build(),
+				pb.LabelledControlMetrics_builder{
+					Name:  new("mem_utilization_by_node"),
+					Value: new(0.5),
+					Labels: []*pb.MetricLabel{
+						pb.MetricLabel_builder{Key: new(label.Hostname), Value: new("node2")}.Build(),
+					},
+				}.Build(),
+				pb.LabelledControlMetrics_builder{
+					Name:  new("mem_utilization_by_pod"),
+					Value: new(0.75),
+					Labels: []*pb.MetricLabel{
+						pb.MetricLabel_builder{Key: new(label.Pod), Value: new("pod1")}.Build(),
+					},
+				}.Build(),
+				pb.LabelledControlMetrics_builder{
+					Name:  new("mem_utilization_by_pod"),
+					Value: new(0.5),
+					Labels: []*pb.MetricLabel{
+						pb.MetricLabel_builder{Key: new(label.Pod), Value: new("pod2")}.Build(),
+					},
+				}.Build(),
+			},
+		}.Build(),
+	}.Build()
+
+	if diff := cmp.Diff(wantRes, res, protocmp.Transform(), protocmp.IgnoreDefaultScalars(), cmpopts.EquateApprox(0, 1e-9), sortLabelledMetrics); diff != "" {
+		t.Errorf("ControlMetrics mismatch (-want +got):\n%s", diff)
 	}
 }
