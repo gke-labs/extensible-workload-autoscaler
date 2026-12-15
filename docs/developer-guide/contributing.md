@@ -32,6 +32,11 @@ use GitHub pull requests for this purpose. Consult
 [GitHub Help](https://help.github.com/articles/about-pull-requests/) for more
 information on using pull requests.
 
+Keep pull requests focused: avoid mixing refactors (no behavior change),
+behavior changes, and unrelated cleanups in the same pull request. Write
+self-contained commit messages that explain *what* changed and *why*, since
+GitHub does not copy pull request descriptions into `main`.
+
 ### Contributing metric providers and recommenders
 
 xAS is _extensible_, allowing anyone to write new _metric providers_ (collecting
