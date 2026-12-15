@@ -772,6 +772,10 @@ func buildPodState(pod *corev1.Pod, nodeLister corelisters.NodeLister) *pb.PodSt
 		Labels:     maps.Clone(pod.Labels),
 		NodeLabels: nodeLabels,
 	}.Build()
+	if pod.Spec.Resources != nil {
+		state.SetRequests(resourceListStrings(pod.Spec.Resources.Requests))
+		state.SetLimits(resourceListStrings(pod.Spec.Resources.Limits))
+	}
 	if pod.DeletionTimestamp != nil {
 		state.SetDeletionTimestamp(timestamppb.New(pod.DeletionTimestamp.Time))
 	}

@@ -376,7 +376,13 @@ message PodState {
   // Pod labels attached to this pod.
   map<string, string> labels = 9 [(google.api.field_behavior) = OPTIONAL];
   // Labels from the node where this pod runs (or ran).
-  map<string, string> node_labels = 10 [(google.api.field_behavior) = OPTIONAL]; 
+  map<string, string> node_labels = 10 [(google.api.field_behavior) = OPTIONAL];
+  // Maps a resource to its pod-level requested value (e.g. 'cpu: 5m',
+  // 'memory: 10Mi').
+  map<string, string> requests = 11 [(google.api.field_behavior) = OPTIONAL];
+  // Maps a resource to its pod-level limit value (e.g. 'cpu: 5m',
+  // 'memory: 10Mi').
+  map<string, string> limits = 12 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // ContainerState represents the state of a given container instance.

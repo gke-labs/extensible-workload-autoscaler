@@ -359,6 +359,77 @@ func TestPushPolicySyncsAggregation(t *testing.T) {
 	}
 }
 
+func TestPushPolicySyncsUtilizationAggregation(t *testing.T) {
+	sp := &xasv1.ScalingPolicy{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "prod", Name: "web"},
+		Spec: xasv1.ScalingPolicySpec{
+			ScaleTargetRef: xasv1.CrossVersionObjectReference{Kind: "Deployment", Name: "web", APIVersion: "apps/v1"},
+			Horizontal:     &xasv1.HorizontalScaling{MaxReplicas: 10},
+			Metrics: []xasv1.MetricDefinition{
+				{
+					Name:     "cpu_utilization",
+					Provider: "kubelet",
+					Params:   map[string]string{"type": "cpu"},
+					Aggregation: &xasv1.Aggregation{
+						Series: []xasv1.SeriesAggregation{
+							{Op: "CPUUtilization", Label: "xas.dev/container"},
+							{Op: "Avg", Label: "xas.dev/pod"},
+						},
+					},
+				},
+				{
+					Name:     "memory_utilization",
+					Provider: "kubelet",
+					Params:   map[string]string{"type": "memory"},
+					Aggregation: &xasv1.Aggregation{
+						Series: []xasv1.SeriesAggregation{
+							{Op: "MemoryUtilization", Label: "xas.dev/container"},
+							{Op: "Avg", Label: "xas.dev/pod"},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	client := &fakePolicyClient{}
+	c := newPushPolicyController(t, client)
+	if err := c.pushPolicy(sp, "app=web"); err != nil {
+		t.Fatalf("Unexpected pushPolicy error: %v", err)
+	}
+	if len(client.requests) != 1 {
+		t.Fatalf("Got %d UpdatePolicy requests, want 1", len(client.requests))
+	}
+
+	wantMetrics := []*pb.MetricDefinition{
+		pb.MetricDefinition_builder{
+			Name:     new("cpu_utilization"),
+			Provider: new("kubelet"),
+			Params:   map[string]string{"type": "cpu"},
+			Aggregation: pb.Aggregation_builder{
+				Series: []*pb.SeriesAggregation{
+					pb.SeriesAggregation_builder{Op: new("CPUUtilization"), Label: new("xas.dev/container")}.Build(),
+					pb.SeriesAggregation_builder{Op: new("Avg"), Label: new("xas.dev/pod")}.Build(),
+				},
+			}.Build(),
+		}.Build(),
+		pb.MetricDefinition_builder{
+			Name:     new("memory_utilization"),
+			Provider: new("kubelet"),
+			Params:   map[string]string{"type": "memory"},
+			Aggregation: pb.Aggregation_builder{
+				Series: []*pb.SeriesAggregation{
+					pb.SeriesAggregation_builder{Op: new("MemoryUtilization"), Label: new("xas.dev/container")}.Build(),
+					pb.SeriesAggregation_builder{Op: new("Avg"), Label: new("xas.dev/pod")}.Build(),
+				},
+			}.Build(),
+		}.Build(),
+	}
+	if diff := cmp.Diff(wantMetrics, client.requests[0].GetPolicy().GetMetrics(), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
+		t.Errorf("Synced utilization metrics mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestPushPolicySyncsLabelFiltering(t *testing.T) {
 	sp := &xasv1.ScalingPolicy{
 		ObjectMeta: metav1.ObjectMeta{Namespace: "prod", Name: "web"},
