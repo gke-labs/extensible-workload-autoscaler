@@ -9,6 +9,7 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 )
 
 // PolicyState holds the cached state of a policy's target workload.
@@ -23,17 +24,17 @@ type PolicyState struct {
 // State holds the controller's cached state for all policies.
 type State struct {
 	mu           sync.RWMutex
-	policyStates map[policyID]*PolicyState
+	policyStates map[policy.ID]*PolicyState
 }
 
 // NewState creates a new State object.
 func NewState() *State {
 	return &State{
-		policyStates: make(map[policyID]*PolicyState),
+		policyStates: make(map[policy.ID]*PolicyState),
 	}
 }
 
-func (s *State) getOrCreateLocked(id policyID) *PolicyState {
+func (s *State) getOrCreateLocked(id policy.ID) *PolicyState {
 	ps, ok := s.policyStates[id]
 	if !ok {
 		ps = &PolicyState{}
@@ -44,7 +45,7 @@ func (s *State) getOrCreateLocked(id policyID) *PolicyState {
 
 // setSelector records the latest observed pod selector for the given policy's
 // target workload, creating the PolicyState entry if it does not exist yet.
-func (s *State) setSelector(id policyID, selector string) {
+func (s *State) setSelector(id policy.ID, selector string) {
 	var parsed labels.Selector
 	if selector != "" {
 		if sel, err := labels.Parse(selector); err == nil {
@@ -59,7 +60,7 @@ func (s *State) setSelector(id policyID, selector string) {
 }
 
 // setRecommendation caches the latest arbitrated recommendation for the policy.
-func (s *State) setRecommendation(id policyID, rec *pb.Recommendation) {
+func (s *State) setRecommendation(id policy.ID, rec *pb.Recommendation) {
 	var cloned *pb.Recommendation
 	if rec != nil {
 		cloned = proto.Clone(rec).(*pb.Recommendation)
@@ -78,17 +79,17 @@ func (s *State) recommendationForPod(pod *corev1.Pod) *pb.Recommendation {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	podLabels := labels.Set(pod.Labels)
-	ids := make([]policyID, 0, len(s.policyStates))
+	ids := make([]policy.ID, 0, len(s.policyStates))
 	for id := range s.policyStates {
-		if id.namespace == pod.Namespace {
+		if id.Namespace == pod.Namespace {
 			ids = append(ids, id)
 		}
 	}
-	slices.SortFunc(ids, func(a, b policyID) int {
-		if a.name < b.name {
+	slices.SortFunc(ids, func(a, b policy.ID) int {
+		if a.Name < b.Name {
 			return -1
 		}
-		if a.name > b.name {
+		if a.Name > b.Name {
 			return 1
 		}
 		return 0
@@ -107,7 +108,7 @@ func (s *State) recommendationForPod(pod *corev1.Pod) *pb.Recommendation {
 
 // getSelector returns the cached pod selector for the given policy's target
 // workload. The second return value is false if no selector is cached.
-func (s *State) getSelector(id policyID) (string, bool) {
+func (s *State) getSelector(id policy.ID) (string, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	ps, ok := s.policyStates[id]
@@ -118,7 +119,7 @@ func (s *State) getSelector(id policyID) (string, bool) {
 }
 
 // delete removes all cached state for the given policy.
-func (s *State) delete(id policyID) {
+func (s *State) delete(id policy.ID) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.policyStates, id)

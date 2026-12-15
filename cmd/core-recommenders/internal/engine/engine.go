@@ -17,6 +17,7 @@ import (
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/perpodvertical"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/vpa"
 	xasgrpc "github.com/gke-labs/extensible-workload-autoscaler/internal/grpc"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 	listers "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/listers/xas/v1"
 )
 
@@ -108,13 +109,12 @@ func (e *Engine) Run(ctx context.Context) {
 // control metrics and pushes their recommendations. Updates for policies the
 // engine does not know about (see Tick) are dropped.
 func (e *Engine) handleControlMetricsUpdate(ctx context.Context, metric *pb.ControlMetricsEvent) {
-	policyID, clusterName := PolicyIDFromProto(metric.GetId())
-
-	if clusterName != e.clusterName {
-		slog.Error("Received metrics from another cluster", "unexpected_cluster_name", clusterName)
+	id := policy.IDFromProto(metric.GetId())
+	if id.Cluster != e.clusterName {
+		slog.Error("Received metrics from another cluster", "unexpected_cluster_name", id.Cluster)
 		return
 	}
-	ps, ok := e.state[policyID]
+	ps, ok := e.state[id]
 	if !ok {
 		slog.Debug("Ignoring the metrics of an unknown policy", "policy", metric.GetId().GetName())
 		return
@@ -153,14 +153,14 @@ func (e *Engine) Tick(ctx context.Context) {
 		return
 	}
 	state := make(State, len(policies))
-	for _, policy := range policies {
-		policyID, clusterName := PolicyIDFromProto(policy.GetId())
-		if clusterName != e.clusterName {
-			slog.Error("Received a policy from another cluster", "unexpected_cluster_name", clusterName)
+	for _, p := range policies {
+		id := policy.IDFromProto(p.GetId())
+		if id.Cluster != e.clusterName {
+			slog.Error("Received a policy from another cluster", "unexpected_cluster_name", id.Cluster)
 			continue
 		}
-		if ps := e.processPolicy(policy); ps != nil {
-			state[policyID] = ps
+		if ps := e.processPolicy(p); ps != nil {
+			state[id] = ps
 		}
 	}
 	e.state = state

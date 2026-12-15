@@ -39,6 +39,7 @@ import (
 	xasv1 "github.com/gke-labs/extensible-workload-autoscaler/api/xas/v1"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/controller/internal/watchclient"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/podutil"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 	clientset "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/clientset/versioned"
 	informers "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/informers/externalversions/xas/v1"
 	listers "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/listers/xas/v1"
@@ -49,23 +50,9 @@ const (
 	recChanCapacity = 100
 )
 
-// policyID identifies a ScalingPolicy in the workqueue.
-type policyID struct {
-	namespace string
-	name      string
-}
-
-func policyIDOf(p *xasv1.ScalingPolicy) policyID {
-	return policyID{namespace: p.Namespace, name: p.Name}
-}
-
-// protoPolicyID converts a policyID to the gRPC PolicyId, scoped to this controller's cluster.
-func (c *Controller) protoPolicyID(id policyID) *pb.PolicyId {
-	return pb.PolicyId_builder{
-		ClusterName: new(c.clusterName),
-		Namespace:   new(id.namespace),
-		Name:        new(id.name),
-	}.Build()
+// policyIDOf returns the ID of p, scoped to this controller's cluster.
+func (c *Controller) policyIDOf(p *xasv1.ScalingPolicy) policy.ID {
+	return policy.ID{Cluster: c.clusterName, Namespace: p.Namespace, Name: p.Name}
 }
 
 type Controller struct {
@@ -79,7 +66,7 @@ type Controller struct {
 	nodeLister           corelisters.NodeLister
 	policiesSynced       cache.InformerSynced
 	nodesSynced          cache.InformerSynced
-	workqueue            workqueue.TypedRateLimitingInterface[policyID]
+	workqueue            workqueue.TypedRateLimitingInterface[policy.ID]
 	state                *State
 
 	grpcConn   *grpc.ClientConn
@@ -119,8 +106,8 @@ func NewController(
 		policiesSynced:       policyInformer.Informer().HasSynced,
 		nodesSynced:          nodeInformer.Informer().HasSynced,
 		workqueue: workqueue.NewTypedRateLimitingQueueWithConfig(
-			workqueue.DefaultTypedControllerRateLimiter[policyID](),
-			workqueue.TypedRateLimitingQueueConfig[policyID]{Name: "ScalingPolicies"},
+			workqueue.DefaultTypedControllerRateLimiter[policy.ID](),
+			workqueue.TypedRateLimitingQueueConfig[policy.ID]{Name: "ScalingPolicies"},
 		),
 		state:       NewState(),
 		grpcConn:    conn,
@@ -184,9 +171,9 @@ func (c *Controller) handleRecommendations(ctx context.Context, ch <-chan *pb.Ar
 // handleRecommendation applies a single streamed recommendation: it resolves
 // the policy and its target deployment, then runs actuate and updateStatus.
 func (c *Controller) handleRecommendation(resp *pb.ArbitratedRecommendationsEvent) error {
-	id := policyID{namespace: resp.GetId().GetNamespace(), name: resp.GetId().GetName()}
+	id := policy.IDFromProto(resp.GetId())
 
-	policy, err := c.policiesLister.ScalingPolicies(id.namespace).Get(id.name)
+	policy, err := c.policiesLister.ScalingPolicies(id.Namespace).Get(id.Name)
 	if err != nil {
 		return fmt.Errorf("getting policy: %w", err)
 	}
@@ -313,15 +300,15 @@ func (c *Controller) processNextWorkItem() bool {
 
 	if err := c.syncHandler(id); err != nil {
 		c.workqueue.AddRateLimited(id)
-		utilruntime.HandleError(fmt.Errorf("error syncing '%s/%s': %w, requeuing", id.namespace, id.name, err))
+		utilruntime.HandleError(fmt.Errorf("error syncing '%s': %w, requeuing", id, err))
 		return true
 	}
 	c.workqueue.Forget(id)
 	return true
 }
 
-func (c *Controller) syncHandler(id policyID) error {
-	policy, err := c.policiesLister.ScalingPolicies(id.namespace).Get(id.name)
+func (c *Controller) syncHandler(id policy.ID) error {
+	policy, err := c.policiesLister.ScalingPolicies(id.Namespace).Get(id.Name)
 	if err != nil {
 		if errors.IsNotFound(err) {
 			return c.reconcileDelete(id)
@@ -348,11 +335,11 @@ func (c *Controller) validateReferences(p *xasv1.ScalingPolicy) error {
 	return nil
 }
 
-func (c *Controller) reconcileDelete(id policyID) error {
-	slog.Info("Policy deleted in K8s, syncing deletion to Server", "namespace", id.namespace, "name", id.name)
+func (c *Controller) reconcileDelete(id policy.ID) error {
+	slog.Info("Policy deleted in K8s, syncing deletion to Server", "policy", id)
 	c.state.delete(id)
 	req := pb.DeletePolicyRequest_builder{
-		Id: c.protoPolicyID(id),
+		Id: id.Proto(),
 	}.Build()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -367,7 +354,7 @@ func (c *Controller) reconcilePolicy(policy *xasv1.ScalingPolicy) error {
 		// The object is being deleted
 		if containsString(policy.ObjectMeta.Finalizers, xasFinalizer) {
 			// our finalizer is present, so lets handle any external dependency
-			if err := c.reconcileDelete(policyIDOf(policy)); err != nil {
+			if err := c.reconcileDelete(c.policyIDOf(policy)); err != nil {
 				// if fail to delete the external dependency here, return with error
 				// so that it can be retried
 				return err
@@ -403,7 +390,7 @@ func (c *Controller) reconcilePolicy(policy *xasv1.ScalingPolicy) error {
 		return err
 	}
 	selector := target.selector
-	c.state.setSelector(policyIDOf(policy), selector)
+	c.state.setSelector(c.policyIDOf(policy), selector)
 
 	// 2. Push Policy to Server
 	if err := c.pushPolicy(policy, selector); err != nil {
@@ -626,7 +613,7 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	policyId := c.protoPolicyID(policyIDOf(p))
+	policyId := c.policyIDOf(p).Proto()
 	getPoliciesReq := pb.GetPolicyRequest_builder{
 		Id: policyId,
 	}.Build()
@@ -711,7 +698,7 @@ func (c *Controller) enqueuePolicy(obj interface{}) {
 		utilruntime.HandleError(fmt.Errorf("cannot enqueue object %#v: %w", obj, err))
 		return
 	}
-	c.workqueue.Add(policyID{namespace: accessor.GetNamespace(), name: accessor.GetName()})
+	c.workqueue.Add(policy.ID{Cluster: c.clusterName, Namespace: accessor.GetNamespace(), Name: accessor.GetName()})
 }
 
 func (c *Controller) poller() {
@@ -722,7 +709,7 @@ func (c *Controller) poller() {
 	}
 
 	for _, p := range allPolicies {
-		c.workqueue.Add(policyIDOf(p))
+		c.workqueue.Add(c.policyIDOf(p))
 	}
 }
 
@@ -744,7 +731,7 @@ func (c *Controller) syncWorkload(policy *xasv1.ScalingPolicy, selector string) 
 
 	// 3. Send
 	req := pb.UpdateWorkloadRequest_builder{
-		Id:       c.protoPolicyID(policyIDOf(policy)),
+		Id:       c.policyIDOf(policy).Proto(),
 		Workload: workload,
 	}.Build()
 

@@ -14,6 +14,7 @@ import (
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/cron"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/clock"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 )
 
 // recommendClient serves what Tick and processPolicy read, echoes policy
@@ -112,7 +113,7 @@ func testWorkload(pod string) *pb.Workload {
 
 // stateCmpOpts compares States, whose keys and values have unexported fields
 // and hold protos.
-var stateCmpOpts = []cmp.Option{cmp.AllowUnexported(PolicyID{}, PolicyState{}), protocmp.Transform(), protocmp.IgnoreDefaultScalars()}
+var stateCmpOpts = []cmp.Option{cmp.AllowUnexported(PolicyState{}), protocmp.Transform(), protocmp.IgnoreDefaultScalars()}
 
 func TestProcessPolicy(t *testing.T) {
 	policy := testPolicy(policyID("default", "prod", "web"))
@@ -168,9 +169,9 @@ func TestTick(t *testing.T) {
 	api := testPolicy(policyID("default", "prod", "api"))
 	gone := testPolicy(policyID("default", "prod", "gone"))
 	workload := testWorkload("pod-1")
-	webID, _ := PolicyIDFromProto(web.GetId())
-	apiID, _ := PolicyIDFromProto(api.GetId())
-	goneID, _ := PolicyIDFromProto(gone.GetId())
+	webID := policy.IDFromProto(web.GetId())
+	apiID := policy.IDFromProto(api.GetId())
+	goneID := policy.IDFromProto(gone.GetId())
 
 	t.Run("replaces the state with the policies the Server lists", func(t *testing.T) {
 		client := &recommendClient{policies: []*pb.Policy{web, api}, workload: workload}
@@ -274,9 +275,9 @@ func TestTick(t *testing.T) {
 
 func TestHandleControlMetricsUpdate(t *testing.T) {
 	id := policyID("default", "prod", "web")
+	webID := policy.IDFromProto(id)
 	policy := testPolicy(id)
 	workload := testWorkload("web-1")
-	webID, _ := PolicyIDFromProto(id)
 	policyWide := pb.ControlMetrics_builder{Values: map[string]float64{"cpu": 2}}.Build()
 	vpaOwned := pb.ControlMetrics_builder{Values: map[string]float64{"cpu": 30}}.Build()
 	update := pb.ControlMetricsEvent_builder{
@@ -456,7 +457,7 @@ func TestHandleControlMetricsUpdate(t *testing.T) {
 
 func TestRunPeriodicRecommenders(t *testing.T) {
 	id := policyID("default", "prod", "web")
-	webID, _ := PolicyIDFromProto(id)
+	webID := policy.IDFromProto(id)
 	workload := testWorkload("web-1")
 
 	t.Run("runs_only_periodic_recommenders_and_skips_others", func(t *testing.T) {

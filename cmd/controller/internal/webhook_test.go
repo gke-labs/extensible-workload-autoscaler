@@ -16,12 +16,13 @@ import (
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 )
 
 func TestWebhookAdmitPod(t *testing.T) {
 	tests := []struct {
 		name      string
-		policyID  policyID
+		policyID  policy.ID
 		selector  string
 		nodes     []*corev1.Node
 		rec       *pb.Recommendation
@@ -30,7 +31,7 @@ func TestWebhookAdmitPod(t *testing.T) {
 	}{
 		{
 			name:     "recreated_statefulset_pod_gets_per_pod_resources",
-			policyID: policyID{namespace: "default", name: "cache"},
+			policyID: policy.ID{Namespace: "default", Name: "cache"},
 			selector: "app=cache",
 			rec: pb.Recommendation_builder{
 				LabelledContainerResources: []*pb.LabelledContainerResource{
@@ -57,7 +58,7 @@ func TestWebhookAdmitPod(t *testing.T) {
 		},
 		{
 			name:     "renamed_deployment_pod_gets_workload_fallback",
-			policyID: policyID{namespace: "default", name: "api"},
+			policyID: policy.ID{Namespace: "default", Name: "api"},
 			selector: "app=api",
 			rec: pb.Recommendation_builder{
 				LabelledContainerResources: []*pb.LabelledContainerResource{
@@ -84,7 +85,7 @@ func TestWebhookAdmitPod(t *testing.T) {
 		},
 		{
 			name:     "daemonset_pod_node_affinity_matches_target_node",
-			policyID: policyID{namespace: "default", name: "log-agent"},
+			policyID: policy.ID{Namespace: "default", Name: "log-agent"},
 			selector: "app=log-agent",
 			rec: pb.Recommendation_builder{
 				LabelledContainerResources: []*pb.LabelledContainerResource{
@@ -116,7 +117,7 @@ func TestWebhookAdmitPod(t *testing.T) {
 		},
 		{
 			name:     "unscheduled_deployment_pod_uses_workload_fallback",
-			policyID: policyID{namespace: "default", name: "infer"},
+			policyID: policy.ID{Namespace: "default", Name: "infer"},
 			selector: "app=infer",
 			nodes: []*corev1.Node{
 				{

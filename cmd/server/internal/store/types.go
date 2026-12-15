@@ -1,39 +1,8 @@
 package store
 
 import (
-	"fmt"
-
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 )
-
-// policyID identifies a policy across clusters.
-type policyID struct {
-	// cluster is the name of the cluster the policy belongs to.
-	cluster string
-	// ns is the namespace of the policy.
-	ns string
-	// name is the name of the policy.
-	name string
-}
-
-// newPolicyID returns the policyID of the policy identified by id.
-func newPolicyID(id *pb.PolicyId) policyID {
-	return policyID{cluster: id.GetClusterName(), ns: id.GetNamespace(), name: id.GetName()}
-}
-
-// toProto returns the proto PolicyId identifying the policy.
-func (id policyID) toProto() *pb.PolicyId {
-	return pb.PolicyId_builder{
-		ClusterName: new(id.cluster),
-		Namespace:   new(id.ns),
-		Name:        new(id.name),
-	}.Build()
-}
-
-// MarshalText implements encoding.TextMarshaler for JSON encoding.
-func (id policyID) MarshalText() ([]byte, error) {
-	return fmt.Appendf(nil, "%s/%s/%s", id.cluster, id.ns, id.name), nil
-}
 
 // metricID identifies the metric whose state is tracked. A metric is
 // identified by the <name, owner> pair: its name is only unique within its
