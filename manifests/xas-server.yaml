@@ -120,4 +120,31 @@ spec:
           args:
             - "--server-address=xas-server.xas-system.svc.cluster.local:80"
             - "--cluster-name=default"
+            - "--webhook-bind-address=:9443"
+            - "--webhook-cert-file=/etc/webhook/certs/tls.crt"
+            - "--webhook-key-file=/etc/webhook/certs/tls.key"
             - "--debug"
+          ports:
+            - name: webhook
+              containerPort: 9443
+          volumeMounts:
+            - name: webhook-certs
+              mountPath: /etc/webhook/certs
+              readOnly: true
+      volumes:
+        - name: webhook-certs
+          secret:
+            secretName: xas-controller-webhook-tls
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: xas-controller-webhook
+  namespace: xas-system
+spec:
+  selector:
+    app: xas-controller
+  ports:
+    - name: https
+      port: 443
+      targetPort: webhook

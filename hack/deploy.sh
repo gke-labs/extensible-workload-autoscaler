@@ -36,6 +36,9 @@ echo "=========================================================="
 
 kubectl --context="${KUBE_CONTEXT}" apply -f "${ROOT}"/manifests/crd/
 
+# Generate TLS certs and register the mutating admission webhook for pod sizing.
+CLUSTER_NAME="${CLUSTER_NAME}" KUBE_CONTEXT="${KUBE_CONTEXT}" "${ROOT}/hack/setup-webhook-certs.sh"
+
 # For ko resolve to push images to the KinD image cache.
 # See https://ko.build/configuration/#local-publishing-options
 export KIND_CLUSTER_NAME="${CLUSTER_NAME}"
