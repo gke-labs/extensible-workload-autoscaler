@@ -17,25 +17,76 @@ import (
 
 const mib = 1024 * 1024
 
-func TestUtilizationResource(t *testing.T) {
+func TestIsUtilizationResource(t *testing.T) {
 	tests := []struct {
-		name         string
-		op           string
-		wantResource string
-		wantOK       bool
+		name     string
+		resource string
+		want     bool
 	}{
-		{name: "cpu_utilization", op: OpCPUUtilization, wantResource: "cpu", wantOK: true},
-		{name: "memory_utilization", op: OpMemoryUtilization, wantResource: "memory", wantOK: true},
-		{name: "sum", op: "Sum", wantOK: false},
-		{name: "avg", op: "Avg", wantOK: false},
-		{name: "empty", op: "", wantOK: false},
+		{name: "cpu", resource: "cpu", want: true},
+		{name: "memory", resource: "memory", want: true},
+		{name: "empty", resource: "", want: false},
+		{name: "unsupported", resource: "ephemeral-storage", want: false},
+		{name: "wrong_case", resource: "CPU", want: false},
 	}
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			got, ok := UtilizationResource(tc.op)
-			if ok != tc.wantOK || got != tc.wantResource {
-				t.Errorf("UtilizationResource(%q) = (%q, %v), want (%q, %v)", tc.op, got, ok, tc.wantResource, tc.wantOK)
+			if got := IsUtilizationResource(tc.resource); got != tc.want {
+				t.Errorf("IsUtilizationResource(%q) = %v, want %v", tc.resource, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestUsesUtilization(t *testing.T) {
+	tests := []struct {
+		name string
+		def  *pb.MetricDefinition
+		want bool
+	}{
+		{
+			name: "nil_definition",
+			def:  nil,
+			want: false,
+		},
+		{
+			name: "no_aggregation",
+			def:  pb.MetricDefinition_builder{Name: new("m"), Gauge: pb.Gauge_builder{}.Build()}.Build(),
+			want: false,
+		},
+		{
+			name: "only_sum_and_avg",
+			def: pb.MetricDefinition_builder{
+				Name: new("m"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("Sum"), Label: new(label.Container)}.Build(),
+						pb.SeriesAggregation_builder{Op: new("Avg"), Label: new(label.Pod)}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+			want: false,
+		},
+		{
+			name: "with_utilization_step",
+			def: pb.MetricDefinition_builder{
+				Name: new("m"),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new(OpUtilization), Label: new(label.Container)}.Build(),
+						pb.SeriesAggregation_builder{Op: new("Avg"), Label: new(label.Pod)}.Build(),
+					},
+				}.Build(),
+			}.Build(),
+			want: true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := UsesUtilization(tc.def); got != tc.want {
+				t.Errorf("UsesUtilization() = %v, want %v", got, tc.want)
 			}
 		})
 	}
@@ -43,8 +94,9 @@ func TestUtilizationResource(t *testing.T) {
 
 func TestResourceUtilizationStep(t *testing.T) {
 	type inputSeries struct {
-		labels map[string]string
-		value  float64
+		labels       map[string]string
+		resourceName string
+		value        float64
 	}
 	type wantAggregate struct {
 		labels map[string]string
@@ -67,15 +119,15 @@ func TestResourceUtilizationStep(t *testing.T) {
 	}
 
 	tests := []struct {
-		name     string
-		op       string
-		workload map[string]*pb.PodState
-		inputs   []inputSeries
-		want     []wantAggregate
+		name         string
+		resourceName string // default resourceName for inputs that leave it unset
+		workload     map[string]*pb.PodState
+		inputs       []inputSeries
+		want         []wantAggregate
 	}{
 		{
-			name: "cpu_single_container",
-			op:   OpCPUUtilization,
+			name:         "cpu_single_container",
+			resourceName: "cpu",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", nil, container("app", map[string]string{"cpu": "100m"})),
 			},
@@ -87,8 +139,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			},
 		},
 		{
-			name: "cpu_multi_container",
-			op:   OpCPUUtilization,
+			name:         "cpu_multi_container",
+			resourceName: "cpu",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", nil,
 					container("c1", map[string]string{"cpu": "100m"}),
@@ -105,8 +157,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			},
 		},
 		{
-			name: "cpu_burst_above_request",
-			op:   OpCPUUtilization,
+			name:         "cpu_burst_above_request",
+			resourceName: "cpu",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", nil, container("app", map[string]string{"cpu": "100m"})),
 			},
@@ -118,8 +170,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			},
 		},
 		{
-			name: "cpu_zero_usage",
-			op:   OpCPUUtilization,
+			name:         "cpu_zero_usage",
+			resourceName: "cpu",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", nil, container("app", map[string]string{"cpu": "100m"})),
 			},
@@ -131,8 +183,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			},
 		},
 		{
-			name: "memory_single_container",
-			op:   OpMemoryUtilization,
+			name:         "memory_single_container",
+			resourceName: "memory",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", nil, container("app", map[string]string{"memory": "100Mi"})),
 			},
@@ -144,8 +196,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			},
 		},
 		{
-			name: "memory_multi_container",
-			op:   OpMemoryUtilization,
+			name:         "memory_multi_container",
+			resourceName: "memory",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", nil,
 					container("c1", map[string]string{"memory": "100Mi"}),
@@ -162,8 +214,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			},
 		},
 		{
-			name: "cpu_pod_level_request_without_container_requests",
-			op:   OpCPUUtilization,
+			name:         "cpu_pod_level_request_without_container_requests",
+			resourceName: "cpu",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", map[string]string{"cpu": "500m"},
 					container("c1", nil),
@@ -180,8 +232,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			},
 		},
 		{
-			name: "cpu_pod_level_request_with_partial_container_requests",
-			op:   OpCPUUtilization,
+			name:         "cpu_pod_level_request_with_partial_container_requests",
+			resourceName: "cpu",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", map[string]string{"cpu": "500m"},
 					container("c1", map[string]string{"cpu": "100m"}),
@@ -198,8 +250,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			},
 		},
 		{
-			name: "cpu_pod_level_request_takes_precedence_over_container_requests",
-			op:   OpCPUUtilization,
+			name:         "cpu_pod_level_request_takes_precedence_over_container_requests",
+			resourceName: "cpu",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", map[string]string{"cpu": "1"},
 					container("c1", map[string]string{"cpu": "100m"}),
@@ -216,8 +268,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			},
 		},
 		{
-			name: "memory_pod_level_request_without_container_requests",
-			op:   OpMemoryUtilization,
+			name:         "memory_pod_level_request_without_container_requests",
+			resourceName: "memory",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", map[string]string{"memory": "1Gi"},
 					container("c1", nil),
@@ -234,8 +286,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			},
 		},
 		{
-			name: "pod_level_cpu_request_does_not_apply_to_memory",
-			op:   OpMemoryUtilization,
+			name:         "pod_level_cpu_request_does_not_apply_to_memory",
+			resourceName: "memory",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", map[string]string{"cpu": "500m"},
 					container("app", map[string]string{"memory": "100Mi"}),
@@ -249,8 +301,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			},
 		},
 		{
-			name: "pod_level_memory_request_does_not_apply_to_cpu",
-			op:   OpCPUUtilization,
+			name:         "pod_level_memory_request_does_not_apply_to_cpu",
+			resourceName: "cpu",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", map[string]string{"memory": "512Mi"},
 					container("app", map[string]string{"cpu": "200m"}),
@@ -264,8 +316,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			},
 		},
 		{
-			name: "container_without_request_skipped",
-			op:   OpCPUUtilization,
+			name:         "container_without_request_skipped",
+			resourceName: "cpu",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", nil,
 					container("c1", map[string]string{"cpu": "200m"}),
@@ -282,8 +334,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			},
 		},
 		{
-			name: "no_requests_drops_pod",
-			op:   OpCPUUtilization,
+			name:         "no_requests_drops_pod",
+			resourceName: "cpu",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", nil, container("c1", nil), container("c2", nil)),
 			},
@@ -294,8 +346,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			want: nil,
 		},
 		{
-			name: "zero_and_invalid_requests_ignored",
-			op:   OpCPUUtilization,
+			name:         "zero_and_invalid_requests_ignored",
+			resourceName: "cpu",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", map[string]string{"cpu": "0"},
 					container("c1", map[string]string{"cpu": "0"}),
@@ -317,8 +369,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			},
 		},
 		{
-			name: "unknown_container_skipped_without_pod_request",
-			op:   OpCPUUtilization,
+			name:         "unknown_container_skipped_without_pod_request",
+			resourceName: "cpu",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", nil, container("c1", map[string]string{"cpu": "100m"})),
 			},
@@ -331,8 +383,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			},
 		},
 		{
-			name: "missing_pod_or_container_label_dropped",
-			op:   OpCPUUtilization,
+			name:         "missing_pod_or_container_label_dropped",
+			resourceName: "cpu",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", nil, container("app", map[string]string{"cpu": "100m"})),
 			},
@@ -344,8 +396,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 			want: nil,
 		},
 		{
-			name: "unknown_pod_dropped",
-			op:   OpCPUUtilization,
+			name:         "unknown_pod_dropped",
+			resourceName: "cpu",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", nil, container("app", map[string]string{"cpu": "100m"})),
 			},
@@ -355,8 +407,48 @@ func TestResourceUtilizationStep(t *testing.T) {
 			want: nil,
 		},
 		{
-			name: "preserves_extra_labels",
-			op:   OpCPUUtilization,
+			name:         "missing_or_unsupported_resource_name_dropped",
+			resourceName: "",
+			workload: map[string]*pb.PodState{
+				"p1": pod("p1", nil, container("app", map[string]string{"cpu": "100m", "memory": "100Mi"})),
+			},
+			inputs: []inputSeries{
+				{labels: map[string]string{label.Pod: "p1", label.Container: "app"}, resourceName: "", value: 0.05},
+				{labels: map[string]string{label.Pod: "p1", label.Container: "app"}, resourceName: "ephemeral-storage", value: 0.05},
+			},
+			want: nil,
+		},
+		{
+			name: "conflicting_resource_names_in_same_group_dropped",
+			workload: map[string]*pb.PodState{
+				"p1": pod("p1", nil,
+					container("c1", map[string]string{"cpu": "100m", "memory": "100Mi"}),
+					container("c2", map[string]string{"cpu": "100m", "memory": "100Mi"}),
+				),
+			},
+			inputs: []inputSeries{
+				{labels: map[string]string{label.Pod: "p1", label.Container: "c1"}, resourceName: "cpu", value: 0.05},
+				{labels: map[string]string{label.Pod: "p1", label.Container: "c2"}, resourceName: "memory", value: 50 * mib},
+			},
+			want: nil,
+		},
+		{
+			name: "distinct_labels_compute_cpu_and_memory_independently",
+			workload: map[string]*pb.PodState{
+				"p1": pod("p1", nil, container("app", map[string]string{"cpu": "100m", "memory": "100Mi"})),
+			},
+			inputs: []inputSeries{
+				{labels: map[string]string{label.Pod: "p1", label.Container: "app", "resource": "cpu"}, resourceName: "cpu", value: 0.04},
+				{labels: map[string]string{label.Pod: "p1", label.Container: "app", "resource": "memory"}, resourceName: "memory", value: 75 * mib},
+			},
+			want: []wantAggregate{
+				{labels: map[string]string{label.Pod: "p1", "resource": "cpu"}, value: 0.4},
+				{labels: map[string]string{label.Pod: "p1", "resource": "memory"}, value: 0.75},
+			},
+		},
+		{
+			name:         "preserves_extra_labels",
+			resourceName: "cpu",
 			workload: map[string]*pb.PodState{
 				"p1": pod("p1", nil,
 					container("c1", map[string]string{"cpu": "100m"}),
@@ -376,15 +468,20 @@ func TestResourceUtilizationStep(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			step := NewSeriesAggregationStep(pb.SeriesAggregation_builder{
-				Op:    new(tc.op),
+				Op:    new(OpUtilization),
 				Label: new(label.Container),
 			}.Build())
 
 			in := make([]*SeriesAggregate, 0, len(tc.inputs))
 			for _, s := range tc.inputs {
+				resName := s.resourceName
+				if resName == "" {
+					resName = tc.resourceName
+				}
 				in = append(in, &SeriesAggregate{
-					labels: maps.Clone(s.labels),
-					sample: model.Sample{Value: s.value},
+					labels:       maps.Clone(s.labels),
+					resourceName: resName,
+					sample:       model.Sample{Value: s.value},
 				})
 			}
 
@@ -416,12 +513,12 @@ func TestResourceUtilizationStep(t *testing.T) {
 }
 
 func TestResourceUtilizationPipeline(t *testing.T) {
-	newSeries := func(agg SeriesAggregation, def *pb.MetricDefinition, labels map[string]string, samples ...model.Sample) *model.Series {
+	newSeries := func(agg SeriesAggregation, def *pb.MetricDefinition, resourceName string, labels map[string]string, samples ...model.Sample) *model.Series {
 		w, err := agg.NewTimeWindow(def, model.SampleTypeGauge)
 		if err != nil {
 			t.Fatalf("NewTimeWindow failed: %v", err)
 		}
-		s := model.NewSeries("", labels, model.SampleTypeGauge, w)
+		s := model.NewSeries(resourceName, labels, model.SampleTypeGauge, w)
 		for _, sample := range samples {
 			s.AddSample(sample, sample.Timestamp)
 		}
@@ -460,7 +557,7 @@ func TestResourceUtilizationPipeline(t *testing.T) {
 			Name: new("cpu_utilization"),
 			Aggregation: pb.Aggregation_builder{
 				Series: []*pb.SeriesAggregation{
-					pb.SeriesAggregation_builder{Op: new(OpCPUUtilization), Label: new(label.Container)}.Build(),
+					pb.SeriesAggregation_builder{Op: new(OpUtilization), Label: new(label.Container)}.Build(),
 					pb.SeriesAggregation_builder{Op: new("Avg"), Label: new(label.Pod)}.Build(),
 				},
 			}.Build(),
@@ -468,13 +565,13 @@ func TestResourceUtilizationPipeline(t *testing.T) {
 
 		agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "cpu", nil)
 		// p1: (0.08 + 0.04) / (0.1 + 0.1) = 0.6
-		s1 := newSeries(agg, def, map[string]string{label.Pod: "p1", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.08})
-		s2 := newSeries(agg, def, map[string]string{label.Pod: "p1", label.Container: "sidecar"}, model.Sample{Timestamp: t0, Value: 0.04})
+		s1 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.08})
+		s2 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p1", label.Container: "sidecar"}, model.Sample{Timestamp: t0, Value: 0.04})
 		// p2 (pod-level 500m): (0.15 + 0.05) / 0.5 = 0.4
-		s3 := newSeries(agg, def, map[string]string{label.Pod: "p2", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.15})
-		s4 := newSeries(agg, def, map[string]string{label.Pod: "p2", label.Container: "sidecar"}, model.Sample{Timestamp: t0, Value: 0.05})
+		s3 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p2", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.15})
+		s4 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p2", label.Container: "sidecar"}, model.Sample{Timestamp: t0, Value: 0.05})
 		// p3: no requests -> dropped before Avg.
-		s5 := newSeries(agg, def, map[string]string{label.Pod: "p3", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.9})
+		s5 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p3", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.9})
 
 		res := agg.Reduce(slices.Values([]*model.Series{s1, s2, s3, s4, s5}), workload, t0)
 		// Avg(0.6, 0.4) = 0.5
@@ -495,7 +592,7 @@ func TestResourceUtilizationPipeline(t *testing.T) {
 					Window: durationpb.New(time.Minute),
 				}.Build(),
 				Series: []*pb.SeriesAggregation{
-					pb.SeriesAggregation_builder{Op: new(OpMemoryUtilization), Label: new(label.Container)}.Build(),
+					pb.SeriesAggregation_builder{Op: new(OpUtilization), Label: new(label.Container)}.Build(),
 					pb.SeriesAggregation_builder{Op: new("Avg"), Label: new(label.Pod)}.Build(),
 				},
 			}.Build(),
@@ -503,12 +600,12 @@ func TestResourceUtilizationPipeline(t *testing.T) {
 
 		agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "memory", nil)
 		// p1 on node1: max(40Mi, 80Mi) + max(20Mi, 10Mi) = 100Mi / 200Mi = 0.5
-		s1 := newSeries(agg, def, map[string]string{label.Pod: "p1", label.Container: "app", label.Hostname: "node1"},
+		s1 := newSeries(agg, def, "memory", map[string]string{label.Pod: "p1", label.Container: "app", label.Hostname: "node1"},
 			model.Sample{Timestamp: t0, Value: 40 * mib}, model.Sample{Timestamp: at(10 * time.Second), Value: 80 * mib})
-		s2 := newSeries(agg, def, map[string]string{label.Pod: "p1", label.Container: "sidecar", label.Hostname: "node1"},
+		s2 := newSeries(agg, def, "memory", map[string]string{label.Pod: "p1", label.Container: "sidecar", label.Hostname: "node1"},
 			model.Sample{Timestamp: t0, Value: 20 * mib}, model.Sample{Timestamp: at(10 * time.Second), Value: 10 * mib})
 		// p2 on node2 (pod-level 500Mi): max(200Mi, 300Mi) / 500Mi = 0.6
-		s3 := newSeries(agg, def, map[string]string{label.Pod: "p2", label.Container: "app", label.Hostname: "node2"},
+		s3 := newSeries(agg, def, "memory", map[string]string{label.Pod: "p2", label.Container: "app", label.Hostname: "node2"},
 			model.Sample{Timestamp: t0, Value: 200 * mib}, model.Sample{Timestamp: at(10 * time.Second), Value: 300 * mib})
 
 		res := agg.Reduce(slices.Values([]*model.Series{s1, s2, s3}), workload, at(10*time.Second))
@@ -530,14 +627,14 @@ func TestResourceUtilizationPipeline(t *testing.T) {
 			Name: new("cpu_utilization"),
 			Aggregation: pb.Aggregation_builder{
 				Series: []*pb.SeriesAggregation{
-					pb.SeriesAggregation_builder{Op: new(OpCPUUtilization), Label: new(label.Container)}.Build(),
+					pb.SeriesAggregation_builder{Op: new(OpUtilization), Label: new(label.Container)}.Build(),
 				},
 			}.Build(),
 		}.Build()
 
 		agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "cpu", nil)
-		s1 := newSeries(agg, def, map[string]string{label.Pod: "p1", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.05})
-		s2 := newSeries(agg, def, map[string]string{label.Pod: "p2", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.25})
+		s1 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.05})
+		s2 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p2", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.25})
 
 		res := agg.Reduce(slices.Values([]*model.Series{s1, s2}), workload, t0)
 		got := make(map[string]float64, len(res))
@@ -551,6 +648,28 @@ func TestResourceUtilizationPipeline(t *testing.T) {
 		want := map[string]float64{"p1": 0.5, "p2": 0.5}
 		if diff := cmp.Diff(want, got, cmpopts.EquateApprox(0, 1e-9)); diff != "" {
 			t.Errorf("Per-pod CPU utilization mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("reducer_step_before_utilization_preserves_resource_name", func(t *testing.T) {
+		def := pb.MetricDefinition_builder{
+			Name: new("cpu_utilization"),
+			Aggregation: pb.Aggregation_builder{
+				Series: []*pb.SeriesAggregation{
+					pb.SeriesAggregation_builder{Op: new("Sum"), Label: new("mode")}.Build(),
+					pb.SeriesAggregation_builder{Op: new(OpUtilization), Label: new(label.Container)}.Build(),
+				},
+			}.Build(),
+		}.Build()
+
+		agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "cpu", nil)
+		s1 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app", "mode": "user"}, model.Sample{Timestamp: t0, Value: 0.03})
+		s2 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app", "mode": "system"}, model.Sample{Timestamp: t0, Value: 0.02})
+
+		res := agg.Reduce(slices.Values([]*model.Series{s1, s2}), workload, t0)
+		// (0.03 + 0.02) / 0.1 = 0.5
+		if len(res) != 1 || res[0].labels[label.Pod] != "p1" || !cmp.Equal(res[0].sample.Value, 0.5, cmpopts.EquateApprox(0, 1e-9)) {
+			t.Fatalf("Got %+v, want single aggregate for p1 with value 0.5", res)
 		}
 	})
 }

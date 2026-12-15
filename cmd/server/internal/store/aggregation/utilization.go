@@ -11,23 +11,25 @@ import (
 )
 
 const (
-	// OpCPUUtilization is the CPU utilization temporal aggregation operator.
-	OpCPUUtilization = "CPUUtilization"
-	// OpMemoryUtilization is the memory utilization temporal aggregation operator.
-	OpMemoryUtilization = "MemoryUtilization"
+	// OpUtilization is the resource utilization cross-series aggregation operator.
+	OpUtilization = "Utilization"
 )
 
-// UtilizationResource returns the Kubernetes resource name ("cpu" or "memory")
-// corresponding to a utilization cross-series operator, or false otherwise.
-func UtilizationResource(op string) (string, bool) {
-	res := map[string]string{
-		OpCPUUtilization:    "cpu",
-		OpMemoryUtilization: "memory",
+// IsUtilizationResource reports whether resourceName is a Kubernetes resource
+// supported by the Utilization operator ("cpu" or "memory").
+func IsUtilizationResource(resourceName string) bool {
+	return resourceName == "cpu" || resourceName == "memory"
+}
+
+// UsesUtilization reports whether def uses the Utilization cross-series
+// aggregation operator.
+func UsesUtilization(def *pb.MetricDefinition) bool {
+	for _, s := range def.GetAggregation().GetSeries() {
+		if s.GetOp() == OpUtilization {
+			return true
+		}
 	}
-	if r, ok := res[op]; ok {
-		return r, true
-	}
-	return "", false
+	return false
 }
 
 type containerUsage struct {
@@ -36,22 +38,27 @@ type containerUsage struct {
 }
 
 type utilizationGroup struct {
-	pod     *pb.PodState
-	labels  map[string]string
-	entries []containerUsage
+	pod          *pb.PodState
+	labels       map[string]string
+	resourceName string
+	entries      []containerUsage
+	conflict     bool
 }
 
 // NewResourceUtilizationStep returns a pipeline step that aggregates the
-// container dimension of usage series for resourceName ("cpu" or "memory")
-// into pod utilization (usage / request).
+// container dimension of usage series into pod utilization (usage / request),
+// using each series' resource name ("cpu" or "memory").
 //
-// Series missing either xas.dev/pod or xas.dev/container, or belonging to a
-// pod absent from workload or lacking positive requests for resourceName, are
-// dropped.
-func NewResourceUtilizationStep(resourceName string) SeriesAggregationStep {
+// Series without a supported resource name ("cpu" or "memory"), missing either
+// xas.dev/pod or xas.dev/container, or belonging to a pod absent from workload
+// or lacking positive requests for the resource, are dropped.
+func NewResourceUtilizationStep() SeriesAggregationStep {
 	return func(aggregates []*SeriesAggregate, workload map[string]*pb.PodState) []*SeriesAggregate {
 		groups := make(map[model.SeriesID]*utilizationGroup)
 		for _, agg := range aggregates {
+			if !IsUtilizationResource(agg.resourceName) {
+				continue
+			}
 			podName := agg.labels[label.Pod]
 			containerName := agg.labels[label.Container]
 			if podName == "" || containerName == "" {
@@ -66,10 +73,14 @@ func NewResourceUtilizationStep(resourceName string) SeriesAggregationStep {
 			g, ok := groups[id]
 			if !ok {
 				g = &utilizationGroup{
-					pod:    pod,
-					labels: agg.labels,
+					pod:          pod,
+					labels:       agg.labels,
+					resourceName: agg.resourceName,
 				}
 				groups[id] = g
+			} else if g.resourceName != agg.resourceName {
+				g.conflict = true
+				continue
 			}
 			g.entries = append(g.entries, containerUsage{
 				container: containerName,
@@ -79,13 +90,17 @@ func NewResourceUtilizationStep(resourceName string) SeriesAggregationStep {
 
 		result := make([]*SeriesAggregate, 0, len(groups))
 		for _, g := range groups {
-			util, ok := podUtilization(g.pod, g.entries, resourceName)
+			if g.conflict {
+				continue
+			}
+			util, ok := podUtilization(g.pod, g.entries, g.resourceName)
 			if !ok {
 				continue
 			}
 			result = append(result, &SeriesAggregate{
-				labels: g.labels,
-				sample: model.Sample{Value: util},
+				labels:       g.labels,
+				resourceName: g.resourceName,
+				sample:       model.Sample{Value: util},
 			})
 		}
 		return result

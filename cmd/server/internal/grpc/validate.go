@@ -154,7 +154,7 @@ func validateMetricDefinition(m *pb.MetricDefinition) error {
 			op := s.GetOp()
 			switch op {
 			case "Min", "Max", "Sum", "Avg":
-			case aggregation.OpCPUUtilization, aggregation.OpMemoryUtilization:
+			case aggregation.OpUtilization:
 				if s.GetLabel() != label.Container {
 					return status.Errorf(codes.InvalidArgument, "metric %s: series aggregation[%d]: %s requires label %q, got %q", m.GetName(), i, op, label.Container, s.GetLabel())
 				}
@@ -162,7 +162,7 @@ func validateMetricDefinition(m *pb.MetricDefinition) error {
 					return status.Errorf(codes.InvalidArgument, "metric %s: series aggregation[%d]: %s requires both %q and %q labels", m.GetName(), i, op, label.Pod, label.Container)
 				}
 			default:
-				return status.Errorf(codes.InvalidArgument, "metric %s: series aggregation[%d]: unsupported op %q (supported: Min, Max, Sum, Avg, CPUUtilization, MemoryUtilization)", m.GetName(), i, op)
+				return status.Errorf(codes.InvalidArgument, "metric %s: series aggregation[%d]: unsupported op %q (supported: Min, Max, Sum, Avg, Utilization)", m.GetName(), i, op)
 			}
 			if s.GetLabel() == "" {
 				removedAll = true

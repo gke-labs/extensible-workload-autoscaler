@@ -195,12 +195,8 @@ func TestScalingPolicyValidationValidCases(t *testing.T) {
 			obj:  policyWithSeriesAggregationOp("Max"),
 		},
 		{
-			name: "series_aggregation_op_cpu_utilization",
-			obj:  policyWithSeriesAggregation("CPUUtilization", "xas.dev/container"),
-		},
-		{
-			name: "series_aggregation_op_memory_utilization",
-			obj:  policyWithSeriesAggregation("MemoryUtilization", "xas.dev/container"),
+			name: "series_aggregation_op_utilization",
+			obj:  policyWithSeriesAggregation("Utilization", "xas.dev/container"),
 		},
 		{
 			name: "series_aggregation_op_omitted",
@@ -290,12 +286,22 @@ func TestScalingPolicyValidationInvalidCases(t *testing.T) {
 		{
 			name:          "series_aggregation_op_unsupported",
 			obj:           policyWithSeriesAggregationOp("Median"),
-			errorContains: `spec.metrics[0].aggregation.series[0].op: Unsupported value: "Median": supported values: "Sum", "Avg", "Min", "Max", "CPUUtilization", "MemoryUtilization"`,
+			errorContains: `spec.metrics[0].aggregation.series[0].op: Unsupported value: "Median": supported values: "Sum", "Avg", "Min", "Max", "Utilization"`,
 		},
 		{
 			name:          "series_aggregation_op_wrong_case",
 			obj:           policyWithSeriesAggregationOp("sum"),
-			errorContains: `spec.metrics[0].aggregation.series[0].op: Unsupported value: "sum": supported values: "Sum", "Avg", "Min", "Max", "CPUUtilization", "MemoryUtilization"`,
+			errorContains: `spec.metrics[0].aggregation.series[0].op: Unsupported value: "sum": supported values: "Sum", "Avg", "Min", "Max", "Utilization"`,
+		},
+		{
+			name:          "series_aggregation_op_cpu_utilization_unsupported",
+			obj:           policyWithSeriesAggregation("CPUUtilization", "xas.dev/container"),
+			errorContains: `spec.metrics[0].aggregation.series[0].op: Unsupported value: "CPUUtilization": supported values: "Sum", "Avg", "Min", "Max", "Utilization"`,
+		},
+		{
+			name:          "series_aggregation_op_memory_utilization_unsupported",
+			obj:           policyWithSeriesAggregation("MemoryUtilization", "xas.dev/container"),
+			errorContains: `spec.metrics[0].aggregation.series[0].op: Unsupported value: "MemoryUtilization": supported values: "Sum", "Avg", "Min", "Max", "Utilization"`,
 		},
 	}
 
