@@ -1,4 +1,5 @@
 REPO_ROOT ?= $(shell git rev-parse --show-toplevel 2>/dev/null || realpath ../..)
+KIND := $(REPO_ROOT)/hack/run-tool.sh kind
 
 CLUSTER_NAME ?= xas-e2e
 KUBE_CONTEXT := kind-$(CLUSTER_NAME)
@@ -20,13 +21,14 @@ docker-build:
 
 .PHONY: kind-load
 kind-load: ensure-kind-cluster docker-build
-	kind load docker-image $(FIBONACCI_IMAGE_NAME):$(FIBONACCI_IMAGE_TAG) --name $(CLUSTER_NAME)
-	kind load docker-image $(LOADGEN_IMAGE_NAME):$(LOADGEN_IMAGE_TAG) --name $(CLUSTER_NAME)
+	$(KIND) load docker-image $(FIBONACCI_IMAGE_NAME):$(FIBONACCI_IMAGE_TAG) --name $(CLUSTER_NAME)
+	$(KIND) load docker-image $(LOADGEN_IMAGE_NAME):$(LOADGEN_IMAGE_TAG) --name $(CLUSTER_NAME)
 
 # Prerequisites
 .PHONY: ensure-kind-cluster
 ensure-kind-cluster:
-	@if ! kind get clusters 2>/dev/null | grep -qxF "$(CLUSTER_NAME)"; then \
+	@KIND_BIN="$$($(REPO_ROOT)/hack/run-tool.sh --print-bin-path kind)" && \
+	if ! "$$KIND_BIN" get clusters 2>/dev/null | grep -qxF "$(CLUSTER_NAME)"; then \
 		CLUSTER_NAME=$(CLUSTER_NAME) $(REPO_ROOT)/hack/create-kind-cluster.sh; \
 	fi
 

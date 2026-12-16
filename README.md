@@ -50,12 +50,11 @@ For more details, see our
 
 ### Prerequisites
 
-The only prerequisite is to install the *KinD* tool for running local clusters.
+You need Go, Docker (or another container runtime supported by KinD), `kubectl`,
+and `openssl`. `kind` and `ko` are run automatically via Go tools
+(`hack/run-tool.sh`), so no separate installation is required.
 
-xAS is in an early stage of development and only supports KinD clusters.
-Refer to the
-[KinD website](https://kind.sigs.k8s.io/#installation-and-usage) for
-installation instructions.
+xAS is in an early stage of development and currently targets KinD clusters.
 
 ### Getting Started
 

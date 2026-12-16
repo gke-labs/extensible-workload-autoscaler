@@ -4,16 +4,18 @@ set -o errexit
 set -o nounset
 set -o pipefail
 
+ROOT="$(git rev-parse --show-toplevel)"
+KIND="$("${ROOT}/hack/run-tool.sh" --print-bin-path kind)"
 CLUSTER_NAME="${CLUSTER_NAME:-xas-e2e}"
 
 echo "Checking for existing kind cluster '$CLUSTER_NAME'..."
-if kind get clusters | grep -qxF "${CLUSTER_NAME}"; then
+if "${KIND}" get clusters | grep -qxF "${CLUSTER_NAME}"; then
   echo "Deleting existing cluster '$CLUSTER_NAME'..."
-  kind delete cluster --name "${CLUSTER_NAME}"
+  "${KIND}" delete cluster --name "${CLUSTER_NAME}"
 fi
 
 echo "Creating new kind cluster '$CLUSTER_NAME'..."
-kind create cluster --name "${CLUSTER_NAME}" --config - <<'EOF'
+"${KIND}" create cluster --name "${CLUSTER_NAME}" --config - <<'EOF'
 kind: Cluster
 apiVersion: kind.x-k8s.io/v1alpha4
 featureGates:
