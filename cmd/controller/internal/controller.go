@@ -569,16 +569,6 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 				Aggregation: new(m.Distribution.Aggregation),
 			}.Build())
 		}
-		if m.DeprecatedDecayingDistribution != nil {
-			pm.SetDeprecatedDecayingDistribution(pb.DeprecatedDecayingDistribution_builder{
-				HalfLife:   durationpb.New(m.DeprecatedDecayingDistribution.HalfLife.Duration),
-				BucketSize: new(m.DeprecatedDecayingDistribution.BucketSize),
-				Percentile: new(m.DeprecatedDecayingDistribution.Percentile),
-			}.Build())
-			if m.DeprecatedDecayingDistribution.Rate != nil {
-				pm.GetDeprecatedDecayingDistribution().SetRate(durationpb.New(m.DeprecatedDecayingDistribution.Rate.Duration))
-			}
-		}
 		if m.Aggregation != nil {
 			agg := pb.Aggregation_builder{}.Build()
 			if m.Aggregation.Temporal != nil {

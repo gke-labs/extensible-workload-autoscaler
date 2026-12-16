@@ -468,8 +468,7 @@ func TestDump(t *testing.T) {
               "LastRaw": {
                 "Timestamp": "1970-01-01T00:16:40Z",
                 "Value": 1,
-                "Distribution": null,
-                "DecayingHistogram": null
+                "Distribution": null
               },
               "LastRawWindow": 0,
               "LastIngested": "1970-01-01T00:16:40Z"
@@ -531,10 +530,15 @@ func TestWindowedMetrics(t *testing.T) {
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(pol)}.Build(),
 		Metrics: []*pb.MetricDefinition{
 			pb.MetricDefinition_builder{
-				Name: new("cpu_hist"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
-					HalfLife:   durationpb.New(24 * time.Hour),
-					BucketSize: new("0.1"),
-					Percentile: new("p100"),
+				Name: new("cpu_hist"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new("DecayingDistribution(0.1,p100)"),
+						Window: durationpb.New(24 * time.Hour),
+					}.Build(),
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("Max")}.Build(),
+					},
 				}.Build(),
 			}.Build(),
 			pb.MetricDefinition_builder{
@@ -598,58 +602,6 @@ func TestWindowedMetrics(t *testing.T) {
 	// Gauge should see 0.2.
 	if cm.GetValues()["cpu_slide"] != 0.2 {
 		t.Errorf("Gauge: Want 0.2, Got %f", cm.GetValues()["cpu_slide"])
-	}
-}
-
-func TestAggregatedDecayingHistogram(t *testing.T) {
-	start := time.Unix(1000, 0)
-	clk := &clock.FakeClock{CurrentTime: start}
-	s := NewMemoryStoreWithClock(clk)
-	ns, pol := "default", "agg-hist-pol"
-
-	// Policy with DecayingHistogram
-	policy := pb.Policy_builder{
-		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(pol)}.Build(),
-		Metrics: []*pb.MetricDefinition{
-			pb.MetricDefinition_builder{
-				Name: new("cpu"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
-					HalfLife:   durationpb.New(24 * time.Hour),
-					BucketSize: new("0.1"),
-					Percentile: new("p95"),
-				}.Build(),
-			}.Build(),
-		},
-		Workload: pb.WorkloadRef_builder{Name: new("app")}.Build(),
-	}.Build()
-	s.UpdatePolicy("default", true, policy)
-
-	s.UpdateWorkload(pb.UpdateWorkloadRequest_builder{
-		Id:       pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(pol)}.Build(),
-		Workload: pb.Workload_builder{Pods: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build(), pb.PodState_builder{Name: new("p2"), IsReady: new(true)}.Build()}}.Build(),
-	}.Build())
-
-	// Ingest Data:
-	// Pod 1 always sees 0.5
-	// Pod 2 always sees 1.5
-	// Current behavior (per-pod p95s):
-	// p95(p1) = 0.6 (approx), p95(p2) = 1.6 (approx)
-	// Avg(0.6, 1.6) = 1.1
-	//
-	// Desired behavior (workload-level p95):
-	// All samples: [0.5, 1.5, 0.5, 1.5, ...]
-	// p95 of these samples should be 1.6 (approx) because 50% are 1.5.
-
-	ingest(s, clk.Now().Unix(), ns, pol, "p1", "cpu", 0.5)
-	ingest(s, clk.Now().Unix(), ns, pol, "p2", "cpu", 1.5)
-
-	s.CalculateAll()
-	cm := policyControlMetrics(s, pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(pol)}.Build())
-	val := cm.GetValues()["cpu"]
-
-	// If it's 1.1, it's per-pod aggregation (Avg of p95s).
-	// If it's >= 1.5, it's workload-level aggregation.
-	if val < 1.5 {
-		t.Errorf("Aggregated Histogram: Want >= 1.5, Got %f", val)
 	}
 }
 
@@ -864,12 +816,12 @@ func TestPodScopedDecayingHistogram(t *testing.T) {
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(pol)}.Build(),
 		Metrics: []*pb.MetricDefinition{
 			pb.MetricDefinition_builder{
-				Name:  new("cpu"),
-				Scope: new("Pod"),
-				DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
-					HalfLife:   durationpb.New(24 * time.Hour),
-					BucketSize: new("0.1"),
-					Percentile: new("p95"),
+				Name: new("cpu"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new("DecayingDistribution(0.1,p95)"),
+						Window: durationpb.New(24 * time.Hour),
+					}.Build(),
 				}.Build(),
 			}.Build(),
 		},

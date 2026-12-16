@@ -47,8 +47,6 @@ type Sample struct {
 	// If the sample is a distribution, its cumulative buckets: the counts
 	// reported by the source, or values derived from them (e.g. their rates).
 	Distribution *Distribution
-	// If the sample is a decaying distribution, its time-decaying histogram.
-	DecayingHistogram *DecayingHistogram
 }
 
 // TimeWindow aggregates the samples of a single series over time.

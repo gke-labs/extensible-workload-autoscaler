@@ -83,13 +83,8 @@ func containerWeight(pod *pb.PodState, containerName, resourceName string) float
 // [0, 1] range. Aggregates without a distribution are left untouched.
 func CreatePercentileTransform(p float64) SeriesTransform {
 	return func(_ map[string]*pb.PodState, agg *SeriesAggregate, _ string) {
-		switch s := agg.sample; {
-		case s.Distribution != nil:
-			agg.sample = model.Sample{Value: s.Distribution.Percentile(p)}
-		case s.DecayingHistogram != nil:
-			// A percentile is not affected by the decay, so the histogram does
-			// not need to be decayed to the current time first.
-			agg.sample = model.Sample{Value: s.DecayingHistogram.Percentile(p, s.DecayingHistogram.ReferenceTime)}
+		if agg.sample.Distribution != nil {
+			agg.sample = model.Sample{Value: agg.sample.Distribution.Percentile(p)}
 		}
 	}
 }

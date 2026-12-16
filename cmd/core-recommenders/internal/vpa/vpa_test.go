@@ -69,7 +69,7 @@ func TestRecommend(t *testing.T) {
 			wantMsgContains: "No Recommendations generated",
 		},
 		{
-			name: "Missed scope: Container (metrics in Global Values instead of PodMetrics) should return PodMetrics is empty",
+			name: "Metrics in Global Values instead of PodMetrics should return error message",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
 					"container":  "app",
@@ -84,7 +84,7 @@ func TestRecommend(t *testing.T) {
 				},
 			}.Build(),
 			want:            pb.Recommendation_builder{}.Build(),
-			wantMsgContains: "PodMetrics is empty",
+			wantMsgContains: "Metrics must be broken by Pod and container",
 		},
 		{
 			name: "Missing state should return with error message in Message",
@@ -110,7 +110,7 @@ func TestRecommend(t *testing.T) {
 			}.Build(),
 			state:           &pb.ControlMetrics{},
 			want:            pb.Recommendation_builder{}.Build(),
-			wantMsgContains: "PodMetrics is empty",
+			wantMsgContains: "Metrics must be broken by Pod and container",
 		},
 		{
 			name: "Missing cpu metric definition, present mem metric definition should result in message with warnings, request limit with no cpu values",

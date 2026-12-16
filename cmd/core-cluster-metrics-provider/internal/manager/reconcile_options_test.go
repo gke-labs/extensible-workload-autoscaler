@@ -224,35 +224,6 @@ func TestBuildScrapingOptions(t *testing.T) {
 			},
 		},
 		{
-			name:  "allows_deprecated_decaying_distribution_without_rate",
-			class: promqlClass(map[string]string{"url": "http://prom:9090"}),
-			metric: pb.MetricDefinition_builder{
-				Name:     new("usage"),
-				Provider: new("promql"),
-				Params:   map[string]string{"query": "sum(usage)"},
-				DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
-					HalfLife:   durationpb.New(time.Hour),
-					BucketSize: new("0.1"),
-					Percentile: new("p95"),
-				}.Build(),
-			}.Build(),
-			want: &scrapingOptions{
-				Policy:  policyRef,
-				Metric:  "usage",
-				Scraper: &scraper.Options{Period: 15 * time.Second, Timeout: 10 * time.Second},
-				Fetcher: &promqlfetcher.Options{
-					ClusterName: "cluster-a",
-					Query:       "sum(usage)",
-					Backend:     "http://prom:9090",
-				},
-				Exporter: &externalexporter.Options{
-					Type:       externalexporter.ExporterType,
-					Policy:     policyRef,
-					MetricName: "usage",
-				},
-			},
-		},
-		{
 			name:  "allows_aggregation_over_pod_label",
 			class: promqlClass(map[string]string{"url": "http://prom:9090"}),
 			metric: pb.MetricDefinition_builder{
@@ -380,22 +351,6 @@ func TestBuildScrapingOptions(t *testing.T) {
 				Provider: new("promql"),
 				Params:   map[string]string{"query": "sum(http_requests_total)"},
 				Rate:     pb.Rate_builder{Window: durationpb.New(time.Minute)}.Build(),
-			}.Build(),
-			wantErr: true,
-		},
-		{
-			name:  "errors_when_deprecated_decaying_distribution_rate_is_configured",
-			class: promqlClass(map[string]string{"url": "http://prom:9090"}),
-			metric: pb.MetricDefinition_builder{
-				Name:     new("cpu"),
-				Provider: new("promql"),
-				Params:   map[string]string{"query": "sum(cpu_seconds_total)"},
-				DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
-					HalfLife:   durationpb.New(time.Hour),
-					BucketSize: new("0.1"),
-					Percentile: new("p95"),
-					Rate:       durationpb.New(time.Minute),
-				}.Build(),
 			}.Build(),
 			wantErr: true,
 		},

@@ -29,11 +29,11 @@ type MetricSeries struct {
 }
 
 // newMetricSeries creates an initialized MetricSeries for a metric whose first
-// sample is sample, of type typ.
-func newMetricSeries(def *pb.MetricDefinition, typ model.SampleType, labels map[string]string, sample *pb.MetricSample) *MetricSeries {
+// sample is sample.
+func newMetricSeries(def *pb.MetricDefinition, labels map[string]string, sample *pb.MetricSample) *MetricSeries {
 	return &MetricSeries{
 		Series:       make(map[model.SeriesID]*model.Series),
-		Aggregation:  aggregation.CreateSeriesAggregation(def, typ, sample.GetResourceName(), labels),
+		Aggregation:  aggregation.CreateSeriesAggregation(def, sample.GetResourceName(), labels),
 		Definition:   def,
 		ResourceName: sample.GetResourceName(),
 	}
@@ -154,12 +154,12 @@ func (ms *MetricStore) ingestSample(policy *pb.Policy, workload map[string]*pb.P
 	id := newMetricID(def)
 	metricSeries, exists := ms.Series[id]
 	if !exists {
-		metricSeries = newMetricSeries(def, typ, labels, sample)
+		metricSeries = newMetricSeries(def, labels, sample)
 	}
 	sid := model.NewSeriesID(labels)
 	series, ok := metricSeries.getSeries(sid)
 	if !ok {
-		tw, err := metricSeries.Aggregation.NewTimeWindow(def, typ)
+		tw, err := aggregation.NewTimeWindow(def, typ)
 		if err != nil {
 			return fmt.Errorf("metric %s: %w", def.GetName(), err)
 		}

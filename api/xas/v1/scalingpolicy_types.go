@@ -124,9 +124,6 @@ type MetricDefinition struct {
 	// Distribution consumes native buckets and extracts a specific rank.
 	Distribution *Distribution `json:"distribution,omitempty"`
 
-	// DeprecatedDecayingDistribution builds a temporal distribution of scalar samples.
-	DeprecatedDecayingDistribution *DeprecatedDecayingDistribution `json:"deprecatedDecayingDistribution,omitempty"`
-
 	// Aggregation defines custom temporal and cross-series aggregation.
 	Aggregation *Aggregation `json:"aggregation,omitempty"`
 
@@ -190,24 +187,6 @@ type Distribution struct {
 	// Aggregation defines how to combine percentiles from multiple pods.
 	// Supported: "Avg", "Sum", "Max", "Min". Default: "Max".
 	Aggregation string `json:"aggregation,omitempty"`
-}
-
-type DeprecatedDecayingDistribution struct {
-	// HalfLife is the duration after which a sample's weight is halved.
-	// Example: "24h".
-	HalfLife metav1.Duration `json:"halfLife"`
-
-	// BucketSize defines the resolution of the histogram.
-	// Example: "0.1" (for CPU cores) or "100Mi" (for Memory).
-	BucketSize string `json:"bucketSize"`
-
-	// Percentile is the percentile to calculate (e.g. "p100", "p99").
-	Percentile string `json:"percentile"`
-
-	// Rate calculates a rate over the specified window before sampling.
-	// If set, the input metric is treated as a Counter. "0s" calculates the
-	// instantaneous rate, between the last two samples.
-	Rate *metav1.Duration `json:"rate,omitempty"`
 }
 
 // Aggregation defines the temporal and cross-series aggregation. Aggregation

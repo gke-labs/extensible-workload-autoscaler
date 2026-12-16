@@ -1,6 +1,7 @@
 package vpa
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -17,11 +18,11 @@ func decaying(name, typ, percentile string, halfLife time.Duration, bucketSize s
 		Name:     new(name),
 		Provider: new("kubelet"),
 		Params:   map[string]string{"type": typ},
-		Scope:    new("PodContainer"),
-		DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
-			Percentile: new(percentile),
-			HalfLife:   durationpb.New(halfLife),
-			BucketSize: new(bucketSize),
+		Aggregation: pb.Aggregation_builder{
+			Temporal: pb.TemporalAggregation_builder{
+				Op:     new(fmt.Sprintf("DecayingDistribution(%s,%s)", bucketSize, percentile)),
+				Window: durationpb.New(halfLife),
+			}.Build(),
 		}.Build(),
 	}.Build()
 }
@@ -52,13 +53,13 @@ func TestOwnedMetrics(t *testing.T) {
 		Provider: new("prometheus"),
 		Params:   map[string]string{"query": "container_cpu"},
 		Label:    pb.LabelFiltering_builder{Filter: map[string]string{"env": "prod"}}.Build(),
-		Scope:    new("PodContainer"),
 		// Explicitly without the startup samples, unlike the defaults.
 		Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(false)}.Build(),
-		DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
-			Percentile: new("p95"),
-			HalfLife:   durationpb.New(12 * time.Hour),
-			BucketSize: new("0.01"),
+		Aggregation: pb.Aggregation_builder{
+			Temporal: pb.TemporalAggregation_builder{
+				Op:     new("DecayingDistribution(0.01,p95)"),
+				Window: durationpb.New(12 * time.Hour),
+			}.Build(),
 		}.Build(),
 	}.Build()
 	// The owned metrics copied from the user's metric follow its
@@ -69,12 +70,12 @@ func TestOwnedMetrics(t *testing.T) {
 			Provider:    new("prometheus"),
 			Params:      map[string]string{"query": "container_cpu"},
 			Label:       pb.LabelFiltering_builder{Filter: map[string]string{"env": "prod"}}.Build(),
-			Scope:       new("PodContainer"),
 			Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(false)}.Build(),
-			DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
-				Percentile: new(percentile),
-				HalfLife:   durationpb.New(12 * time.Hour),
-				BucketSize: new("0.01"),
+			Aggregation: pb.Aggregation_builder{
+				Temporal: pb.TemporalAggregation_builder{
+					Op:     new(fmt.Sprintf("DecayingDistribution(0.01,%s)", percentile)),
+					Window: durationpb.New(12 * time.Hour),
+				}.Build(),
 			}.Build(),
 		}.Build()
 	}
@@ -142,7 +143,7 @@ func TestOwnedMetrics(t *testing.T) {
 				Name: new("cpu_gauge"), Provider: new("kubelet"), Scope: new("PodContainer"),
 				Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build(),
 			}.Build()},
-			wantErr: `cpu-metric "cpu_gauge" must be a deprecatedDecayingDistribution metric`,
+			wantErr: `cpu-metric "cpu_gauge" must use a DecayingDistribution temporal aggregation`,
 		},
 		{
 			name:   "user metrics of one resource with different half-lives",
@@ -313,7 +314,7 @@ func TestRecommendNoOwnedData(t *testing.T) {
 	if len(got.GetWorkloadResources()) != 0 {
 		t.Fatalf("Recommend() returned workload resources %v, want none without data", got.GetWorkloadResources())
 	}
-	if !strings.Contains(got.GetMessage(), "PodMetrics is empty") {
-		t.Errorf("Recommend() Message = %q, want it to contain %q", got.GetMessage(), "PodMetrics is empty")
+	if !strings.Contains(got.GetMessage(), "Metrics must be broken by Pod and container") {
+		t.Errorf("Recommend() Message = %q, want it to contain %q", got.GetMessage(), "Metrics must be broken by Pod and container")
 	}
 }
