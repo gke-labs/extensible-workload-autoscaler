@@ -1,0 +1,75 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sample-promql
+  labels:
+    sample: promql
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: promql-app
+  namespace: sample-promql
+  labels:
+    sample: promql
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: promql-app
+  template:
+    metadata:
+      labels:
+        app: promql-app
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+    spec:
+      containers:
+        - name: sample-app
+          image: xas-sample:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8080
+---
+apiVersion: xas.io/v1
+kind: ScalingPolicy
+metadata:
+  name: promql-scaler
+  namespace: sample-promql
+  labels:
+    sample: promql
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: promql-app
+  horizontal:
+    minReplicas: 1
+    maxReplicas: 10
+
+  metrics:
+    # Global (External) PromQL metric: query must return a scalar or 1-element vector.
+    - name: "avg_sawtooth"
+      provider: "promql"
+      params:
+        type: "External"
+        query: 'avg(sawtooth{namespace="sample-promql", app="promql-app"})'
+      gauge:
+        aggregation: "Avg"
+
+    # Per-pod (Pods) PromQL metric: query returns a vector with a pod label (default "pod").
+    - name: "pod_sawtooth"
+      provider: "promql"
+      params:
+        type: "Pods"
+        query: 'sum by (pod, namespace, cluster) (sawtooth{namespace="sample-promql", app="promql-app"})'
+      gauge:
+        aggregation: "Avg"
+
+  scaling:
+    - recommender: "linear"
+      name: "sawtooth_target"
+      params:
+        metric: "pod_sawtooth"
+        target: "25.0"

@@ -89,6 +89,8 @@ github.com/munnerz/goautoneg
 github.com/pmezard/go-difflib/difflib
 # github.com/prometheus/client_golang v1.23.2
 ## explicit; go 1.23.0
+github.com/prometheus/client_golang/api
+github.com/prometheus/client_golang/api/prometheus/v1
 github.com/prometheus/client_golang/internal/github.com/golang/gddo/httputil
 github.com/prometheus/client_golang/internal/github.com/golang/gddo/httputil/header
 github.com/prometheus/client_golang/prometheus
@@ -856,16 +858,6 @@ k8s.io/kube-openapi/pkg/spec3
 k8s.io/kube-openapi/pkg/util
 k8s.io/kube-openapi/pkg/util/proto
 k8s.io/kube-openapi/pkg/validation/spec
-# k8s.io/metrics v0.36.1
-## explicit; go 1.26.0
-k8s.io/metrics/pkg/apis/custom_metrics
-k8s.io/metrics/pkg/apis/custom_metrics/v1beta1
-k8s.io/metrics/pkg/apis/custom_metrics/v1beta2
-k8s.io/metrics/pkg/apis/external_metrics
-k8s.io/metrics/pkg/apis/external_metrics/v1beta1
-k8s.io/metrics/pkg/client/custom_metrics
-k8s.io/metrics/pkg/client/custom_metrics/scheme
-k8s.io/metrics/pkg/client/external_metrics
 # k8s.io/utils v0.0.0-20260210185600-b8788abfbbc2
 ## explicit; go 1.23
 k8s.io/utils/buffer

@@ -1,10 +1,11 @@
 // Package config holds the configuration of the core cluster metrics provider: its validation
 // and the getters of the reloadable fields.
 //
-// Every field is required: the config file is the whole configuration, with
-// no defaults in the code. Consumers depend on small interfaces they define
-// themselves that Provider satisfies: a value read through a getter on each
-// use picks up reloads. The values read once at startup, from Current, don't.
+// Every field except the explicitly optional ones (kubeconfig, metrics_port)
+// is required: the config file is the whole configuration, with no defaults in
+// the code. Consumers depend on small interfaces they define themselves that
+// Provider satisfies: a value read through a getter on each use picks up
+// reloads. The values read once at startup, from Current, don't.
 package config
 
 import (
@@ -51,10 +52,30 @@ func validate(cfg *configpb.Config) error {
 	if cfg.HasKubeconfig() && cfg.GetKubeconfig() == "" {
 		errs = append(errs, errors.New("kubeconfig: must not be empty if set"))
 	}
-	if !cfg.HasScrapeInterval() {
-		errs = append(errs, errors.New("scrape_interval: required"))
-	} else if err := configfile.CheckPositiveDuration(cfg.GetScrapeInterval()); err != nil {
-		errs = append(errs, fmt.Errorf("scrape_interval: %w", err))
+	if !cfg.HasPolicySyncInterval() {
+		errs = append(errs, errors.New("policy_sync_interval: required"))
+	} else if err := configfile.CheckPositiveDuration(cfg.GetPolicySyncInterval()); err != nil {
+		errs = append(errs, fmt.Errorf("policy_sync_interval: %w", err))
+	}
+	if !cfg.HasReconciliationDelay() {
+		errs = append(errs, errors.New("reconciliation_delay: required"))
+	} else {
+		d := cfg.GetReconciliationDelay()
+		if err := d.CheckValid(); err != nil {
+			errs = append(errs, fmt.Errorf("reconciliation_delay: %w", err))
+		} else if d.AsDuration() < 0 {
+			errs = append(errs, errors.New("reconciliation_delay: must not be negative"))
+		}
+	}
+	if !cfg.HasMaxHttpResponseSize() {
+		errs = append(errs, errors.New("max_http_response_size: required"))
+	} else if cfg.GetMaxHttpResponseSize() <= 0 {
+		errs = append(errs, errors.New("max_http_response_size: must be positive"))
+	}
+	if cfg.HasMetricsPort() {
+		if p := cfg.GetMetricsPort(); p < 1 || p > 65535 {
+			errs = append(errs, fmt.Errorf("metrics_port: %d is not a valid port", p))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -79,6 +100,10 @@ func (p *Provider) Level() slog.Level {
 	}
 }
 
-func (p *Provider) ScrapeInterval() time.Duration {
-	return p.Current().GetScrapeInterval().AsDuration()
+func (p *Provider) PolicySyncInterval() time.Duration {
+	return p.Current().GetPolicySyncInterval().AsDuration()
+}
+
+func (p *Provider) ReconciliationDelay() time.Duration {
+	return p.Current().GetReconciliationDelay().AsDuration()
 }

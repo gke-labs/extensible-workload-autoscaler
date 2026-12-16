@@ -9,9 +9,6 @@ kind: ClusterRole
 metadata:
   name: xas-core-cluster-metrics-provider
 rules:
-  - apiGroups: ["external.metrics.k8s.io", "custom.metrics.k8s.io"]
-    resources: ["*"]
-    verbs: ["get", "list"]
   - apiGroups: ["xas.io"]
     resources: ["metricproviderclasses"]
     verbs: ["get", "list", "watch"]
@@ -32,20 +29,18 @@ roleRef:
 apiVersion: xas.io/v1
 kind: MetricProviderClass
 metadata:
-  name: k8s-external-metrics
+  name: promql
 spec:
-  type: ExternalMetrics
+  type: PromQL
   config:
-    group: "external.metrics.k8s.io"
----
-apiVersion: xas.io/v1
-kind: MetricProviderClass
-metadata:
-  name: k8s-custom-metrics
-spec:
-  type: CustomMetrics
-  config:
-    group: "custom.metrics.k8s.io"
+    # Base URL of the Prometheus-compatible HTTP API (without /api/v1/query).
+    url: "http://prometheus.monitoring.svc.cluster.local:9090"
+    # Optional class-wide defaults:
+    # scrapeInterval: "15s"
+    # scrapeTimeout: "15s"
+    # podLabel: "pod"
+    # namespaceLabel: "namespace"
+    # clusterLabel: "cluster"
 ---
 apiVersion: v1
 kind: ConfigMap
@@ -53,13 +48,17 @@ metadata:
   name: xas-core-cluster-metrics-provider
   namespace: xas-system
 data:
-  # Re-read every 30s. Changes to serverAddress and clusterName take effect only after a restart.
+  # Re-read every 30s. Changes to serverAddress, clusterName, maxHttpResponseSize
+  # and metricsPort take effect only after a restart.
   # See cmd/core-cluster-metrics-provider/internal/config/configpb/config.proto for all the fields.
   config.yaml: |
     serverAddress: xas-server.xas-system.svc.cluster.local:80
     clusterName: default
     logLevel: DEBUG
-    scrapeInterval: 5s
+    policySyncInterval: 5s
+    reconciliationDelay: 5s
+    maxHttpResponseSize: 5242880
+    metricsPort: 8200
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -75,6 +74,9 @@ spec:
     metadata:
       labels:
         app: xas-core-cluster-metrics-provider
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8200"
     spec:
       serviceAccountName: xas-core-cluster-metrics-provider
       containers:
@@ -82,6 +84,9 @@ spec:
           image: ko://github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider
           args:
             - "--config=/etc/xas/config.yaml"
+          ports:
+            - name: metrics
+              containerPort: 8200
           volumeMounts:
             # Mount the directory, not the file with subPath: subPath mounts
             # are not updated when the ConfigMap changes.
