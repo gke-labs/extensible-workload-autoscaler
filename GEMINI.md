@@ -11,13 +11,18 @@ In particular, abide to the
 match the [directory structure](docs/developer-guide/directory-structure.md).
 Ignore the ['contributing' guide](docs/developer-guide/contributing.md).
 
+### Testing and debugging
+
 Before considering a non-trivial code update done, run tests. Only run unit
 tests (`make test`) for simpler changes that only touch a limited, related set
 of Go files, and a more complete test suite (`make verify`) for complex updates
 (e.g. non-trivially touching API files).
 
-### Reading designs
+If needed, hit the xAS Server `/storez` endpoint to dump the xAS Server state.
+
+### Alignement with design
 
 The `docs/design` folder contains design documents. Ensure any code update
 follows the related designs. Each file is related to a particular subject: only
 consider the files related to the code being updated.
+
