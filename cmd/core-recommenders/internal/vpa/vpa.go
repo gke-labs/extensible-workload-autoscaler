@@ -27,7 +27,6 @@ const (
 	// Defaults of the owned metrics of a resource for which the user declares
 	// no metric.
 	defaultProvider  = "kubelet"
-	defaultScope     = "PodContainer"
 	defaultHalfLife  = 24 * time.Hour
 	defaultCPUBucket = "0.05"     // 50m
 	defaultMemBucket = "10485760" // 10Mi
@@ -112,15 +111,16 @@ type config struct {
 
 // OwnedMetrics returns the metrics VPA owns: one per slot the user didn't
 // configure, for each controlled resource. Owned metrics copy the source
-// (provider, params, label filtering, scope, eligibility) and the half-life and bucket
-// size of the user's metrics for the same resource, if any, so all the metrics
-// of a resource share them; otherwise they use the defaults, which consider
-// the samples of the pods that start up or shut down, as the VPA does.
+// (provider, params, label filtering, eligibility, cross-series aggregation)
+// and the half-life and bucket size of the user's metrics for the same
+// resource, if any, so all the metrics of a resource share them; otherwise
+// they use the defaults, which consider the samples of the pods that start up
+// or shut down, as the VPA does.
 //
 // It returns an error if the configuration is invalid, including when a
-// configured metric isn't defined in the policy, isn't a decaying
-// distribution, or differs from the other metrics of its resource in half-life
-// or bucket size.
+// configured metric isn't defined in the policy, doesn't use a
+// DecayingDistribution temporal aggregation, or differs from the other metrics
+// of its resource in half-life or bucket size.
 func (r *VPARecommender) OwnedMetrics(def *pb.RecommenderDefinition, policyMetrics []*pb.MetricDefinition, _ *pb.WorkloadRef) ([]*pb.MetricDefinition, error) {
 	cfg, err := parseConfig(def)
 	if err != nil {
@@ -141,7 +141,8 @@ func (r *VPARecommender) OwnedMetrics(def *pb.RecommenderDefinition, policyMetri
 		// The user's metrics for this resource. The first one is the
 		// template of the owned metrics.
 		var template *pb.MetricDefinition
-		var templateParam string
+		var templateParam, templateBucket string
+		var templateHalfLife time.Duration
 		for sl := range numSlots {
 			ref := rc.metrics[sl]
 			if ref.owned {
@@ -151,30 +152,31 @@ func (r *VPARecommender) OwnedMetrics(def *pb.RecommenderDefinition, policyMetri
 			if !ok {
 				return nil, fmt.Errorf("%s %q is not defined in the policy metrics", res.param(sl), ref.name)
 			}
-			dd := m.GetDeprecatedDecayingDistribution()
-			if dd == nil {
-				return nil, fmt.Errorf("%s %q must be a deprecatedDecayingDistribution metric", res.param(sl), ref.name)
+			bucketSize, halfLife, ok := parseDecayingDistribution(m)
+			if !ok {
+				return nil, fmt.Errorf("%s %q must use a DecayingDistribution temporal aggregation", res.param(sl), ref.name)
 			}
 			if template == nil {
-				template, templateParam = m, res.param(sl)
+				template, templateParam, templateBucket, templateHalfLife = m, res.param(sl), bucketSize, halfLife
 				continue
 			}
-			tdd := template.GetDeprecatedDecayingDistribution()
-			if dd.GetHalfLife().AsDuration() != tdd.GetHalfLife().AsDuration() || dd.GetBucketSize() != tdd.GetBucketSize() {
+			if halfLife != templateHalfLife || bucketSize != templateBucket {
 				return nil, fmt.Errorf("the %s metrics must have the same halfLife and bucketSize: %s %q has %v and %q, %s %q has %v and %q",
-					res.name, templateParam, template.GetName(), tdd.GetHalfLife().AsDuration(), tdd.GetBucketSize(), res.param(sl), ref.name, dd.GetHalfLife().AsDuration(), dd.GetBucketSize())
+					res.name, templateParam, template.GetName(), templateHalfLife, templateBucket, res.param(sl), ref.name, halfLife, bucketSize)
 			}
 		}
 		if template == nil {
+			templateBucket = res.defaultBucketSize
+			templateHalfLife = defaultHalfLife
 			template = pb.MetricDefinition_builder{
 				Provider: new(defaultProvider),
 				Params:   map[string]string{"type": res.name},
-				Scope:    new(defaultScope),
 				// Size the pods for their whole life, startup included.
 				Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(true)}.Build(),
-				DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
-					HalfLife:   durationpb.New(defaultHalfLife),
-					BucketSize: new(res.defaultBucketSize),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Window: durationpb.New(defaultHalfLife),
+					}.Build(),
 				}.Build(),
 			}.Build()
 		}
@@ -184,24 +186,42 @@ func (r *VPARecommender) OwnedMetrics(def *pb.RecommenderDefinition, policyMetri
 			if !ref.owned {
 				continue
 			}
-			tdd := template.GetDeprecatedDecayingDistribution()
+			agg := proto.CloneOf(template.GetAggregation())
+			agg.GetTemporal().SetOp(fmt.Sprintf("DecayingDistribution(%s,%s)", templateBucket, slots[sl].percentile))
 			owned = append(owned, pb.MetricDefinition_builder{
 				Name:        new(ref.name),
 				Provider:    new(template.GetProvider()),
 				Params:      maps.Clone(template.GetParams()),
 				Label:       proto.CloneOf(template.GetLabel()),
-				Scope:       new(template.GetScope()),
 				Eligibility: proto.CloneOf(template.GetEligibility()),
-				DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
-					HalfLife:   proto.CloneOf(tdd.GetHalfLife()),
-					BucketSize: new(tdd.GetBucketSize()),
-					Rate:       proto.CloneOf(tdd.GetRate()),
-					Percentile: new(slots[sl].percentile),
-				}.Build(),
+				Aggregation: agg,
 			}.Build())
 		}
 	}
 	return owned, nil
+}
+
+// parseDecayingDistribution extracts the bucket size and half-life from a
+// metric definition whose temporal aggregation is
+// "DecayingDistribution(<bucketSize>,<percentile>)".
+func parseDecayingDistribution(m *pb.MetricDefinition) (bucketSize string, halfLife time.Duration, ok bool) {
+	t := m.GetAggregation().GetTemporal()
+	if t == nil {
+		return "", 0, false
+	}
+	inner, found := strings.CutPrefix(t.GetOp(), "DecayingDistribution(")
+	if !found || !strings.HasSuffix(inner, ")") {
+		return "", 0, false
+	}
+	parts := strings.Split(strings.TrimSuffix(inner, ")"), ",")
+	if len(parts) != 2 {
+		return "", 0, false
+	}
+	bucketSize = strings.TrimSpace(parts[0])
+	if bucketSize == "" || strings.TrimSpace(parts[1]) == "" {
+		return "", 0, false
+	}
+	return bucketSize, t.GetWindow().AsDuration(), true
 }
 
 // Recommend calculates the resource recommendations based on control metrics.
@@ -234,7 +254,7 @@ func (r *VPARecommender) Recommend(def *pb.RecommenderDefinition, state, ownedMe
 	}
 	if len(state.GetPodContainerMetrics()) == 0 && len(ownedMetrics.GetPodContainerMetrics()) == 0 {
 		return pb.Recommendation_builder{
-			Message: new("PodMetrics is empty (ensure metrics are configured with scope: PodContainer)"),
+			Message: new("Metrics must be broken by Pod and container"),
 		}.Build()
 	}
 

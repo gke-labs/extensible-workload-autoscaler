@@ -128,35 +128,6 @@ spec:
                               type: string
                           type: object
                       type: object
-                    deprecatedDecayingDistribution:
-                      description: DeprecatedDecayingDistribution builds a temporal
-                        distribution of scalar samples.
-                      properties:
-                        bucketSize:
-                          description: |-
-                            BucketSize defines the resolution of the histogram.
-                            Example: "0.1" (for CPU cores) or "100Mi" (for Memory).
-                          type: string
-                        halfLife:
-                          description: |-
-                            HalfLife is the duration after which a sample's weight is halved.
-                            Example: "24h".
-                          type: string
-                        percentile:
-                          description: Percentile is the percentile to calculate (e.g.
-                            "p100", "p99").
-                          type: string
-                        rate:
-                          description: |-
-                            Rate calculates a rate over the specified window before sampling.
-                            If set, the input metric is treated as a Counter. "0s" calculates the
-                            instantaneous rate, between the last two samples.
-                          type: string
-                      required:
-                      - bucketSize
-                      - halfLife
-                      - percentile
-                      type: object
                     distribution:
                       description: Distribution consumes native buckets and extracts
                         a specific rank.

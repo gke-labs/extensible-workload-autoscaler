@@ -103,16 +103,6 @@ func newGaugePolicy(name string) *pb.Policy {
 	}}.Build()
 }
 
-func newDeprecatedDecayingDistributionPolicy(name string) *pb.Policy {
-	return pb.Policy_builder{Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{
-		Name: new(name),
-		DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
-			HalfLife:   durationpb.New(time.Hour),
-			BucketSize: new("0.1"),
-		}.Build(),
-	}.Build()}}.Build()
-}
-
 func TestSampleTimestamp(t *testing.T) {
 	tests := []struct {
 		name   string
@@ -230,37 +220,6 @@ func TestIngest_CounterAsGauge(t *testing.T) {
 	ser := onlySeries(t, ms, "total")
 	if got, want := apply(t, ser).Value, 150.0; got != want {
 		t.Errorf("value = %v, want %v", got, want)
-	}
-}
-
-func TestIngest_CounterDeprecatedDecayingDistributionReset(t *testing.T) {
-	// A decaying distribution of the rate of a counter accounts for its
-	// resets too.
-	policy := pb.Policy_builder{Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{
-		Name: new("reqs"),
-		DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
-			HalfLife:   durationpb.New(time.Hour),
-			BucketSize: new("1"),
-			Percentile: new("p50"),
-			Rate:       durationpb.New(time.Minute),
-		}.Build(),
-	}.Build()}}.Build()
-	ms := NewMetricStore()
-
-	ingestSample(t, ms, policy, newCounterSample("reqs", t0, 0), t0)
-	// +100 in 10s: a rate of 10/s is observed.
-	ingestSample(t, ms, policy, newCounterSample("reqs", at(10*time.Second), 100), at(10*time.Second))
-	// Reset, then +20: (100 + 20) in 20s, a rate of 6/s is observed, rather
-	// than (20 - 0) / 20s = 1/s.
-	ingestSample(t, ms, policy, newCounterSample("reqs", at(20*time.Second), 20), at(20*time.Second))
-
-	hist := apply(t, onlySeries(t, ms, "reqs")).DecayingHistogram
-	if got, want := hist.TotalWeight, 2.0; !cmp.Equal(got, want, cmpopts.EquateApprox(0, 0.01)) {
-		t.Errorf("TotalWeight = %v, want ~%v", got, want)
-	}
-	// The p50 falls in the bucket of the lowest observation, [6, 7).
-	if got, want := hist.Percentile(0.5, hist.ReferenceTime), 7.0; got != want {
-		t.Errorf("p50 = %v, want %v", got, want)
 	}
 }
 
@@ -461,90 +420,6 @@ func TestIngestSameTimestampRecorded(t *testing.T) {
 	}
 	if got, want := ser.LastIngested, at(20*time.Second); !got.Equal(want) {
 		t.Errorf("after out of order: LastIngested = %v, want %v", got, want)
-	}
-}
-
-func TestIngestDeprecatedDecayingDistributionSameTimestampAndOutOfOrder(t *testing.T) {
-	policy := newDeprecatedDecayingDistributionPolicy("cpu")
-	ms := NewMetricStore()
-	totalWeight := func(ser *model.Series) float64 {
-		return apply(t, ser).DecayingHistogram.TotalWeight
-	}
-
-	ingestSample(t, ms, policy, newSample("cpu", at(-10*time.Second), 1), t0)
-	ser := onlySeries(t, ms, "cpu")
-	if got, want := totalWeight(ser), 1.0; got != want {
-		t.Errorf("TotalWeight = %v, want %v", got, want)
-	}
-
-	// Same timestamp: recorded in the histogram and updates LastRaw.
-	ingestSample(t, ms, policy, newSample("cpu", at(-10*time.Second), 3), at(10*time.Second))
-	if got, want := totalWeight(ser), 2.0; got != want {
-		t.Errorf("after same timestamp: TotalWeight = %v, want %v", got, want)
-	}
-	if got, want := ser.LastRaw.Value, 3.0; got != want {
-		t.Errorf("after same timestamp: LastRaw.Value = %v, want %v", got, want)
-	}
-	if got, want := ser.LastIngested, at(10*time.Second); !got.Equal(want) {
-		t.Errorf("after same timestamp: LastIngested = %v, want %v", got, want)
-	}
-
-	// Out of order: dropped entirely.
-	ingestSample(t, ms, policy, newSample("cpu", at(-15*time.Second), 5), at(20*time.Second))
-	if got, want := totalWeight(ser), 2.0; got != want {
-		t.Errorf("after out of order: TotalWeight = %v, want %v", got, want)
-	}
-	if got, want := ser.LastIngested, at(10*time.Second); !got.Equal(want) {
-		t.Errorf("after out of order: LastIngested = %v, want %v", got, want)
-	}
-
-	// New sample: added at its measurement time.
-	ingestSample(t, ms, policy, newSample("cpu", t0, 2), at(30*time.Second))
-	if got, want := totalWeight(ser), 3.0; !cmp.Equal(got, want, cmpopts.EquateApprox(0, 0.01)) {
-		t.Errorf("after new sample: TotalWeight = %v, want ~%v", got, want)
-	}
-	if got, want := apply(t, ser).DecayingHistogram.ReferenceTime, t0; !got.Equal(want) {
-		t.Errorf("after new sample: ReferenceTime = %v, want %v", got, want)
-	}
-}
-
-func TestIngestSharedDeprecatedDecayingDistributionSameTimestamp(t *testing.T) {
-	// Global decaying distributions share a single workload-wide histogram
-	// between all the series.
-	policy := newDeprecatedDecayingDistributionPolicy("cpu")
-	ms := NewMetricStore()
-	ingestPods := func(ingestTime time.Time) {
-		t.Helper()
-		batches := []*pb.MetricBatch{
-			pb.MetricBatch_builder{PodName: new("pod-a"), Samples: []*pb.MetricSample{newSample("cpu", t0, 1)}}.Build(),
-			pb.MetricBatch_builder{PodName: new("pod-b"), Samples: []*pb.MetricSample{newSample("cpu", t0, 2)}}.Build(),
-		}
-		if err := ms.IngestMetrics(policy, readyPods("pod-a", "pod-b"), batches, ingestTime); err != nil {
-			t.Fatalf("IngestMetrics() = %v", err)
-		}
-	}
-	totalWeight := func() float64 {
-		t.Helper()
-		tw, err := ms.Series[metricID{name: "cpu"}].Aggregation.NewTimeWindow(policy.GetMetrics()[0], model.SampleTypeGauge)
-		if err != nil {
-			t.Fatalf("NewTimeWindow() = %v", err)
-		}
-		s, ok := tw.Apply()
-		if !ok {
-			t.Fatalf("TimeWindow.Apply() reported no value")
-		}
-		return s.DecayingHistogram.TotalWeight
-	}
-
-	// Samples from different pods measured at the same time all count.
-	ingestPods(t0)
-	if got, want := totalWeight(), 2.0; got != want {
-		t.Errorf("TotalWeight = %v, want %v", got, want)
-	}
-	// Subsequent samples at the same timestamp are also recorded.
-	ingestPods(at(10 * time.Second))
-	if got, want := totalWeight(), 4.0; got != want {
-		t.Errorf("after second ingest: TotalWeight = %v, want %v", got, want)
 	}
 }
 

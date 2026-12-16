@@ -167,9 +167,6 @@ func validatePromQLMetricIntent(m *pb.MetricDefinition, metricType string) error
 	if m.HasRate() {
 		return promqlSpecError("promql provider does not support rate intent for metric %q (compute rate in PromQL and use gauge)", m.GetName())
 	}
-	if m.GetDeprecatedDecayingDistribution().HasRate() {
-		return promqlSpecError("promql provider does not support decaying distribution rate for metric %q (compute rate in PromQL instead)", m.GetName())
-	}
 	if len(m.GetLabel().GetFilter()) > 0 || len(m.GetLabel().GetDrop()) > 0 {
 		return promqlSpecError("promql provider does not support metric label filtering for metric %q (filter labels within the PromQL query instead)", m.GetName())
 	}

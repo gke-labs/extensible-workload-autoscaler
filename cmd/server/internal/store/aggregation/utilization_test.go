@@ -513,8 +513,8 @@ func TestResourceUtilizationStep(t *testing.T) {
 }
 
 func TestResourceUtilizationPipeline(t *testing.T) {
-	newSeries := func(agg SeriesAggregation, def *pb.MetricDefinition, resourceName string, labels map[string]string, samples ...model.Sample) *model.Series {
-		w, err := agg.NewTimeWindow(def, model.SampleTypeGauge)
+	newSeries := func(def *pb.MetricDefinition, resourceName string, labels map[string]string, samples ...model.Sample) *model.Series {
+		w, err := NewTimeWindow(def, model.SampleTypeGauge)
 		if err != nil {
 			t.Fatalf("NewTimeWindow failed: %v", err)
 		}
@@ -563,15 +563,15 @@ func TestResourceUtilizationPipeline(t *testing.T) {
 			}.Build(),
 		}.Build()
 
-		agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "cpu", nil)
+		agg := CreateSeriesAggregation(def, "cpu", nil)
 		// p1: (0.08 + 0.04) / (0.1 + 0.1) = 0.6
-		s1 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.08})
-		s2 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p1", label.Container: "sidecar"}, model.Sample{Timestamp: t0, Value: 0.04})
+		s1 := newSeries(def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.08})
+		s2 := newSeries(def, "cpu", map[string]string{label.Pod: "p1", label.Container: "sidecar"}, model.Sample{Timestamp: t0, Value: 0.04})
 		// p2 (pod-level 500m): (0.15 + 0.05) / 0.5 = 0.4
-		s3 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p2", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.15})
-		s4 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p2", label.Container: "sidecar"}, model.Sample{Timestamp: t0, Value: 0.05})
+		s3 := newSeries(def, "cpu", map[string]string{label.Pod: "p2", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.15})
+		s4 := newSeries(def, "cpu", map[string]string{label.Pod: "p2", label.Container: "sidecar"}, model.Sample{Timestamp: t0, Value: 0.05})
 		// p3: no requests -> dropped before Avg.
-		s5 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p3", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.9})
+		s5 := newSeries(def, "cpu", map[string]string{label.Pod: "p3", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.9})
 
 		res := agg.Reduce(slices.Values([]*model.Series{s1, s2, s3, s4, s5}), workload, t0)
 		// Avg(0.6, 0.4) = 0.5
@@ -598,14 +598,14 @@ func TestResourceUtilizationPipeline(t *testing.T) {
 			}.Build(),
 		}.Build()
 
-		agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "memory", nil)
+		agg := CreateSeriesAggregation(def, "memory", nil)
 		// p1 on node1: max(40Mi, 80Mi) + max(20Mi, 10Mi) = 100Mi / 200Mi = 0.5
-		s1 := newSeries(agg, def, "memory", map[string]string{label.Pod: "p1", label.Container: "app", label.Hostname: "node1"},
+		s1 := newSeries(def, "memory", map[string]string{label.Pod: "p1", label.Container: "app", label.Hostname: "node1"},
 			model.Sample{Timestamp: t0, Value: 40 * mib}, model.Sample{Timestamp: at(10 * time.Second), Value: 80 * mib})
-		s2 := newSeries(agg, def, "memory", map[string]string{label.Pod: "p1", label.Container: "sidecar", label.Hostname: "node1"},
+		s2 := newSeries(def, "memory", map[string]string{label.Pod: "p1", label.Container: "sidecar", label.Hostname: "node1"},
 			model.Sample{Timestamp: t0, Value: 20 * mib}, model.Sample{Timestamp: at(10 * time.Second), Value: 10 * mib})
 		// p2 on node2 (pod-level 500Mi): max(200Mi, 300Mi) / 500Mi = 0.6
-		s3 := newSeries(agg, def, "memory", map[string]string{label.Pod: "p2", label.Container: "app", label.Hostname: "node2"},
+		s3 := newSeries(def, "memory", map[string]string{label.Pod: "p2", label.Container: "app", label.Hostname: "node2"},
 			model.Sample{Timestamp: t0, Value: 200 * mib}, model.Sample{Timestamp: at(10 * time.Second), Value: 300 * mib})
 
 		res := agg.Reduce(slices.Values([]*model.Series{s1, s2, s3}), workload, at(10*time.Second))
@@ -632,9 +632,9 @@ func TestResourceUtilizationPipeline(t *testing.T) {
 			}.Build(),
 		}.Build()
 
-		agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "cpu", nil)
-		s1 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.05})
-		s2 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p2", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.25})
+		agg := CreateSeriesAggregation(def, "cpu", nil)
+		s1 := newSeries(def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.05})
+		s2 := newSeries(def, "cpu", map[string]string{label.Pod: "p2", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.25})
 
 		res := agg.Reduce(slices.Values([]*model.Series{s1, s2}), workload, t0)
 		got := make(map[string]float64, len(res))
@@ -662,9 +662,9 @@ func TestResourceUtilizationPipeline(t *testing.T) {
 			}.Build(),
 		}.Build()
 
-		agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "cpu", nil)
-		s1 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app", "mode": "user"}, model.Sample{Timestamp: t0, Value: 0.03})
-		s2 := newSeries(agg, def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app", "mode": "system"}, model.Sample{Timestamp: t0, Value: 0.02})
+		agg := CreateSeriesAggregation(def, "cpu", nil)
+		s1 := newSeries(def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app", "mode": "user"}, model.Sample{Timestamp: t0, Value: 0.03})
+		s2 := newSeries(def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app", "mode": "system"}, model.Sample{Timestamp: t0, Value: 0.02})
 
 		res := agg.Reduce(slices.Values([]*model.Series{s1, s2}), workload, t0)
 		// (0.03 + 0.02) / 0.1 = 0.5

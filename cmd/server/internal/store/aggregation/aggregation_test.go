@@ -130,51 +130,6 @@ func TestRateAggregation(t *testing.T) {
 	}
 }
 
-func TestDeprecatedDecayingDistributionAggregation_InstantaneousRate(t *testing.T) {
-	// A zero rate window feeds the histogram with the instantaneous rates.
-	def := pb.DeprecatedDecayingDistribution_builder{
-		HalfLife:   durationpb.New(time.Hour),
-		BucketSize: new("1"),
-		Rate:       durationpb.New(0),
-	}.Build()
-	d := NewDeprecatedDecayingDistributionAggregation(def, model.SampleTypeCounter)
-	if d.rate == nil {
-		t.Fatalf("no rate window for a zero rate")
-	}
-
-	add(d, t0, 0)
-	if _, ok := d.Apply(); ok {
-		t.Errorf("Apply() reported a value before any rate could be computed")
-	}
-	// +100 in 10s: a rate of 10/s is observed.
-	add(d, at(10*time.Second), 100)
-	// +500 in 20s: a rate of 25/s is observed, rather than 600 / 30s = 20/s.
-	add(d, at(30*time.Second), 600)
-
-	s, ok := d.Apply()
-	if !ok {
-		t.Fatalf("Apply() reported no value")
-	}
-	hist := s.DecayingHistogram
-	if got, want := hist.TotalWeight, 2.0; !cmp.Equal(got, want, cmpopts.EquateApprox(0, 0.01)) {
-		t.Errorf("TotalWeight = %v, want ~%v", got, want)
-	}
-	// The p100 falls in the bucket of the highest observation, [25, 26).
-	if got, want := hist.Percentile(1, hist.ReferenceTime), 26.0; got != want {
-		t.Errorf("p100 = %v, want %v", got, want)
-	}
-}
-
-func TestNewDeprecatedDecayingDistributionAggregation_NoRate(t *testing.T) {
-	def := pb.DeprecatedDecayingDistribution_builder{
-		HalfLife:   durationpb.New(time.Hour),
-		BucketSize: new("1"),
-	}.Build()
-	if d := NewDeprecatedDecayingDistributionAggregation(def, model.SampleTypeGauge); d.rate != nil {
-		t.Errorf("got a rate window without a rate configured")
-	}
-}
-
 func TestAddControlMetric(t *testing.T) {
 	cm := pb.ControlMetrics_builder{
 		Values:              make(map[string]float64),
@@ -299,8 +254,8 @@ func TestDimensionalSeriesAggregation_DoesNotMutateSeriesLabels(t *testing.T) {
 		label.Container: "app",
 		"extra":         "v",
 	}
-	agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "", labels)
-	w, err := agg.NewTimeWindow(def, model.SampleTypeGauge)
+	agg := CreateSeriesAggregation(def, "", labels)
+	w, err := NewTimeWindow(def, model.SampleTypeGauge)
 	if err != nil {
 		t.Fatalf("NewTimeWindow() = %v", err)
 	}
@@ -331,8 +286,8 @@ func TestPipelineSeriesAggregation(t *testing.T) {
 		"p2": pb.PodState_builder{Name: new("p2"), IsReady: new(true)}.Build(),
 	}
 
-	newSeries := func(agg SeriesAggregation, def *pb.MetricDefinition, labels map[string]string, samples ...model.Sample) *model.Series {
-		w, err := agg.NewTimeWindow(def, model.SampleTypeGauge)
+	newSeries := func(def *pb.MetricDefinition, labels map[string]string, samples ...model.Sample) *model.Series {
+		w, err := NewTimeWindow(def, model.SampleTypeGauge)
 		if err != nil {
 			t.Fatalf("NewTimeWindow() = %v", err)
 		}
@@ -358,12 +313,12 @@ func TestPipelineSeriesAggregation(t *testing.T) {
 			}.Build(),
 		}.Build()
 
-		agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "", nil)
-		s1 := newSeries(agg, def, map[string]string{label.Pod: "p1", label.Container: "app"},
+		agg := CreateSeriesAggregation(def, "", nil)
+		s1 := newSeries(def, map[string]string{label.Pod: "p1", label.Container: "app"},
 			model.Sample{Timestamp: t0, Value: 10}, model.Sample{Timestamp: at(10 * time.Second), Value: 20})
-		s2 := newSeries(agg, def, map[string]string{label.Pod: "p1", label.Container: "sidecar"},
+		s2 := newSeries(def, map[string]string{label.Pod: "p1", label.Container: "sidecar"},
 			model.Sample{Timestamp: t0, Value: 6}, model.Sample{Timestamp: at(10 * time.Second), Value: 4})
-		s3 := newSeries(agg, def, map[string]string{label.Pod: "p2", label.Container: "app"},
+		s3 := newSeries(def, map[string]string{label.Pod: "p2", label.Container: "app"},
 			model.Sample{Timestamp: t0, Value: 14})
 
 		res := agg.Reduce(slices.Values([]*model.Series{s1, s2, s3}), workload, at(10*time.Second))
@@ -392,12 +347,12 @@ func TestPipelineSeriesAggregation(t *testing.T) {
 			}.Build(),
 		}.Build()
 
-		agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "", nil)
-		s1 := newSeries(agg, def, map[string]string{label.Pod: "p1", label.Container: "app", "kubernetes.io/hostname": "node1"},
+		agg := CreateSeriesAggregation(def, "", nil)
+		s1 := newSeries(def, map[string]string{label.Pod: "p1", label.Container: "app", "kubernetes.io/hostname": "node1"},
 			model.Sample{Timestamp: t0, Value: 10}, model.Sample{Timestamp: at(10 * time.Second), Value: 20}) // avg 15
-		s2 := newSeries(agg, def, map[string]string{label.Pod: "p1", label.Container: "sidecar", "kubernetes.io/hostname": "node1"},
+		s2 := newSeries(def, map[string]string{label.Pod: "p1", label.Container: "sidecar", "kubernetes.io/hostname": "node1"},
 			model.Sample{Timestamp: t0, Value: 5}) // avg 5 -> p1 sum = 20
-		s3 := newSeries(agg, def, map[string]string{label.Pod: "p2", label.Container: "app", "kubernetes.io/hostname": "node2"},
+		s3 := newSeries(def, map[string]string{label.Pod: "p2", label.Container: "app", "kubernetes.io/hostname": "node2"},
 			model.Sample{Timestamp: t0, Value: 30}) // avg 30 -> p2 sum = 30
 
 		res := agg.Reduce(slices.Values([]*model.Series{s1, s2, s3}), workload, at(10*time.Second))
@@ -424,9 +379,9 @@ func TestPipelineSeriesAggregation(t *testing.T) {
 			}.Build(),
 		}.Build()
 
-		agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "", nil)
-		s1 := newSeries(agg, def, map[string]string{label.Pod: "p1", "method": "GET"}, model.Sample{Timestamp: t0, Value: 10})
-		s2 := newSeries(agg, def, map[string]string{label.Pod: "p2", "method": "POST"}, model.Sample{Timestamp: t0, Value: 25})
+		agg := CreateSeriesAggregation(def, "", nil)
+		s1 := newSeries(def, map[string]string{label.Pod: "p1", "method": "GET"}, model.Sample{Timestamp: t0, Value: 10})
+		s2 := newSeries(def, map[string]string{label.Pod: "p2", "method": "POST"}, model.Sample{Timestamp: t0, Value: 25})
 
 		res := agg.Reduce(slices.Values([]*model.Series{s1, s2}), workload, t0)
 		if len(res) != 1 || len(res[0].labels) != 0 || res[0].sample.Value != 35 {

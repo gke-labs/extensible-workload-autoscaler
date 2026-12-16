@@ -342,9 +342,9 @@ func TestDecayingDistributionPipeline(t *testing.T) {
 		}.Build(),
 	}.Build()
 
-	agg := CreateSeriesAggregation(def, model.SampleTypeGauge, "", nil)
+	agg := CreateSeriesAggregation(def, "", nil)
 	makeSeries := func(pod string, values ...float64) *model.Series {
-		w, err := agg.NewTimeWindow(def, model.SampleTypeGauge)
+		w, err := NewTimeWindow(def, model.SampleTypeGauge)
 		if err != nil {
 			t.Fatalf("NewTimeWindow() = %v", err)
 		}

@@ -744,7 +744,16 @@ func TestWindowedMetricsGRPC(t *testing.T) {
 			Workload: pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new(ns)}.Build(),
 			Metrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{
-					Name: new("cpu_hist"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{HalfLife: durationpb.New(24 * time.Hour), BucketSize: new("0.1"), Percentile: new("p100")}.Build(),
+					Name: new("cpu_hist"),
+					Aggregation: pb.Aggregation_builder{
+						Temporal: pb.TemporalAggregation_builder{
+							Op:     new("DecayingDistribution(0.1,p100)"),
+							Window: durationpb.New(24 * time.Hour),
+						}.Build(),
+						Series: []*pb.SeriesAggregation{
+							pb.SeriesAggregation_builder{Op: new("Max")}.Build(),
+						},
+					}.Build(),
 				}.Build(),
 			},
 			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("cpu"), Type: new("Linear"), Params: map[string]string{"metric": "cpu_hist", "target": "0.5"}}.Build()},
@@ -1196,7 +1205,16 @@ func TestDecayingHistogramLifecycleGRPC(t *testing.T) {
 			Workload: pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new(ns)}.Build(),
 			Metrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{
-					Name: new("load"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{HalfLife: durationpb.New(10 * time.Second), BucketSize: new("1.0"), Percentile: new("p100")}.Build(),
+					Name: new("load"),
+					Aggregation: pb.Aggregation_builder{
+						Temporal: pb.TemporalAggregation_builder{
+							Op:     new("DecayingDistribution(1.0,p100)"),
+							Window: durationpb.New(10 * time.Second),
+						}.Build(),
+						Series: []*pb.SeriesAggregation{
+							pb.SeriesAggregation_builder{Op: new("Max")}.Build(),
+						},
+					}.Build(),
 				}.Build(),
 			},
 			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),

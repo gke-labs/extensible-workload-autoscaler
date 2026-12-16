@@ -3,9 +3,7 @@ package aggregation
 import (
 	"iter"
 	"math"
-	"time"
 
-	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store/model"
 )
 
@@ -86,25 +84,4 @@ func MergeDistributionSeriesReducer(samples iter.Seq[model.Sample]) model.Sample
 		}
 	}
 	return model.Sample{Distribution: merged}
-}
-
-// CreateMergeDeprecatedDecayingDistributionSeriesReducer returns a reducer
-// merging the decaying histograms carried by the samples into a single one,
-// i.e. the resulting distribution holds the samples of every input
-// distribution. The input histograms are left untouched.
-func CreateMergeDeprecatedDecayingDistributionSeriesReducer(def *pb.DeprecatedDecayingDistribution) SeriesReducer {
-	halfLife := def.GetHalfLife().AsDuration()
-	return func(samples iter.Seq[model.Sample]) model.Sample {
-		// The reference time is set by the first merged histogram.
-		merged, err := model.NewDeprecatedDecayingHistogram(time.Time{}, halfLife, def.GetBucketSize())
-		if err != nil {
-			return model.Sample{}
-		}
-		for s := range samples {
-			if s.DecayingHistogram != nil {
-				merged.Merge(s.DecayingHistogram)
-			}
-		}
-		return model.Sample{DecayingHistogram: merged}
-	}
 }

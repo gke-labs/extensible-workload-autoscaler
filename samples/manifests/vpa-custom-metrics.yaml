@@ -60,15 +60,14 @@ spec:
   # and bounds (P90, P50 and P99) with the defaults.
   metrics:
     - name: "cpu_p95"
-      scope: PodContainer
       provider: "kubelet"
       params:
         type: "cpu"
         mode: "usage"
-      deprecatedDecayingDistribution:
-        percentile: "p95"
-        halfLife: "12h"
-        bucketSize: "0.05"
+      aggregation:
+        temporal:
+          op: "DecayingDistribution(0.05,p95)"
+          window: "12h"
 
   scaling:
     - recommender: "vpa"

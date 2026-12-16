@@ -372,10 +372,6 @@ const pageTemplate = `
                 d.intent = 'Distribution';
                 d.agg = def.distribution.percentile;
                 d.config = 'Agg: ' + (def.distribution.aggregation || 'Max');
-            } else if (def.deprecated_decaying_distribution) {
-                d.intent = 'DeprecatedDecayingDist';
-                d.agg = def.deprecated_decaying_distribution.percentile;
-                d.config = 'HL: ' + formatDuration(def.deprecated_decaying_distribution.half_life);
             } else if (def.aggregation) {
                 d.intent = 'Aggregation';
                 const t = def.aggregation.temporal;

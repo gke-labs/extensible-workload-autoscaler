@@ -1240,10 +1240,9 @@ func TestGetControlMetrics_TerminatingPod(t *testing.T) {
 }
 
 // The samples of the pods that aren't eligible are dropped when they are
-// ingested. This matters most for the global decaying distributions: all
-// their samples feed one workload-wide histogram, where they can't be told
-// apart afterwards.
-func TestIngestMetrics_GlobalDeprecatedDecayingDistributionIgnoresNonEligiblePods(t *testing.T) {
+// ingested. This matters most when the pod label is dropped so all samples
+// feed one merged histogram, where they can't be told apart afterwards.
+func TestIngestMetrics_MergedDecayingDistributionIgnoresNonEligiblePods(t *testing.T) {
 	clk := &clock.FakeClock{CurrentTime: time.Unix(10000, 0)}
 	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
 	defer cleanup()
@@ -1254,7 +1253,14 @@ func TestIngestMetrics_GlobalDeprecatedDecayingDistributionIgnoresNonEligiblePod
 		Policy: pb.Policy_builder{
 			Id: id,
 			Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{
-				Name: new("m_max"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{HalfLife: durationpb.New(time.Hour), BucketSize: new("1"), Percentile: new("p100")}.Build(),
+				Name:  new("m_max"),
+				Label: pb.LabelFiltering_builder{Drop: []string{label.Pod}}.Build(),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new("DecayingDistribution(1,p100)"),
+						Window: durationpb.New(time.Hour),
+					}.Build(),
+				}.Build(),
 			}.Build()},
 		}.Build(),
 	}.Build())
@@ -1363,9 +1369,19 @@ func TestGetControlMetrics_StartupSamples(t *testing.T) {
 			Metrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{Name: new("m_exclude"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
 				pb.MetricDefinition_builder{Name: new("m_include"), Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(true)}.Build(), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
-				// The global decaying distributions drop the samples when
+				// Merged decaying distributions drop ineligible samples when
 				// they are ingested, rather than filtering the series.
-				pb.MetricDefinition_builder{Name: new("m_include_max"), Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(true)}.Build(), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{HalfLife: durationpb.New(time.Hour), BucketSize: new("1"), Percentile: new("p100")}.Build()}.Build(),
+				pb.MetricDefinition_builder{
+					Name:        new("m_include_max"),
+					Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(true)}.Build(),
+					Label:       pb.LabelFiltering_builder{Drop: []string{label.Pod}}.Build(),
+					Aggregation: pb.Aggregation_builder{
+						Temporal: pb.TemporalAggregation_builder{
+							Op:     new("DecayingDistribution(1,p100)"),
+							Window: durationpb.New(time.Hour),
+						}.Build(),
+					}.Build(),
+				}.Build(),
 			},
 		}.Build(),
 	}.Build())
@@ -1755,10 +1771,16 @@ func TestGetControlMetrics_DecayingHistogramWindow(t *testing.T) {
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{
-					Name: new("m_max"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{HalfLife: durationpb.New(time.Minute), BucketSize: new("0.1"), Percentile: new("p100")}.Build(),
-				}.Build(),
-				pb.MetricDefinition_builder{
-					Name: new("c_max"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{HalfLife: durationpb.New(time.Minute), BucketSize: new("0.1"), Percentile: new("p100"), Rate: durationpb.New(time.Minute)}.Build(),
+					Name: new("m_max"),
+					Aggregation: pb.Aggregation_builder{
+						Temporal: pb.TemporalAggregation_builder{
+							Op:     new("DecayingDistribution(0.1,p100)"),
+							Window: durationpb.New(time.Minute),
+						}.Build(),
+						Series: []*pb.SeriesAggregation{
+							pb.SeriesAggregation_builder{Op: new("Max")}.Build(),
+						},
+					}.Build(),
 				}.Build(),
 			},
 		}.Build(),
@@ -1771,17 +1793,6 @@ func TestGetControlMetrics_DecayingHistogramWindow(t *testing.T) {
 		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
 		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new("ns"), Name: new("p1"), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{
 			pb.MetricSample_builder{Name: new("m_max"), Gauge: new(1.0)}.Build(),
-			pb.MetricSample_builder{Name: new("c_max"), Gauge: new(float64(0))}.Build(),
-		}}.Build()}}.Build()},
-	}.Build())
-
-	// T1 (30s later)
-	clk.Advance(30 * time.Second)
-	ts = clk.Now().Unix()
-	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new("ns"), Name: new("p1"), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{
-			pb.MetricSample_builder{Name: new("c_max"), Gauge: new(float64(30))}.Build(), // Rate = 1.0
 		}}.Build()}}.Build()},
 	}.Build())
 
@@ -1794,7 +1805,6 @@ func TestGetControlMetrics_DecayingHistogramWindow(t *testing.T) {
 		ControlMetrics: pb.ControlMetrics_builder{
 			Values: map[string]float64{
 				"m_max": 1.1,
-				"c_max": 1.1,
 			},
 		}.Build(),
 	}.Build()
@@ -2608,10 +2618,13 @@ func TestGetControlMetrics_AggregatedDecayingHistogram(t *testing.T) {
 		Id: id,
 		Metrics: []*pb.MetricDefinition{
 			pb.MetricDefinition_builder{
-				Name: new("m_hist"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
-					HalfLife:   durationpb.New(time.Hour),
-					BucketSize: new("1.0"),
-					Percentile: new("p50"),
+				Name:  new("m_hist"),
+				Label: pb.LabelFiltering_builder{Drop: []string{label.Pod}}.Build(),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new("DecayingDistribution(1.0,p50)"),
+						Window: durationpb.New(time.Hour),
+					}.Build(),
 				}.Build(),
 			}.Build(),
 		},
@@ -2655,10 +2668,13 @@ func TestGetControlMetrics_AggregatedDecayingHistogram(t *testing.T) {
 		Id: id,
 		Metrics: []*pb.MetricDefinition{
 			pb.MetricDefinition_builder{
-				Name: new("m_hist"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{
-					HalfLife:   durationpb.New(time.Hour),
-					BucketSize: new("1.0"),
-					Percentile: new("p95"),
+				Name:  new("m_hist"),
+				Label: pb.LabelFiltering_builder{Drop: []string{label.Pod}}.Build(),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new("DecayingDistribution(1.0,p95)"),
+						Window: durationpb.New(time.Hour),
+					}.Build(),
 				}.Build(),
 			}.Build(),
 		},
@@ -2731,7 +2747,14 @@ func TestGetControlMetrics_DecayingHistogramPodChurn(t *testing.T) {
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{
-					Name: new("cpu"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{HalfLife: durationpb.New(time.Minute), BucketSize: new("0.1"), Percentile: new("p100")}.Build(),
+					Name:  new("cpu"),
+					Label: pb.LabelFiltering_builder{Drop: []string{label.Pod}}.Build(),
+					Aggregation: pb.Aggregation_builder{
+						Temporal: pb.TemporalAggregation_builder{
+							Op:     new("DecayingDistribution(0.1,p100)"),
+							Window: durationpb.New(time.Minute),
+						}.Build(),
+					}.Build(),
 				}.Build(),
 			},
 		}.Build(),
@@ -3133,70 +3156,6 @@ func TestIntent_DistributionPercentile(t *testing.T) {
 	}
 }
 
-func TestIntent_DeprecatedDecayingDistributionPersistence(t *testing.T) {
-	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
-	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
-	defer cleanup()
-	ctx := context.Background()
-
-	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("p1")}.Build()
-	client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
-		Policy: pb.Policy_builder{
-			Id: id,
-			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("peak_cpu"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{HalfLife: durationpb.New(time.Minute), BucketSize: new("0.1"), Percentile: new("p100")}.Build()}.Build(),
-			},
-		}.Build(),
-	}.Build())
-
-	// Step 1: Add pod-1 and ingest high value
-	client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{
-		Id: id,
-		Workload: pb.Workload_builder{
-			Pods: []*pb.PodState{pb.PodState_builder{Name: new("pod-1"), IsReady: new(true)}.Build()},
-		}.Build(),
-	}.Build())
-
-	ts := clk.Now().Unix()
-	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
-			Namespace: new("ns"), Name: new("p1"),
-			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("pod-1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("peak_cpu"), Gauge: new(1.5)}.Build()}}.Build()},
-		}.Build()},
-	}.Build())
-
-	memStore.CalculateAll()
-	res1 := getControlMetrics(t, ctx, client, id)
-	if val := res1.GetControlMetrics().GetValues()["peak_cpu"]; val < 1.5 || val > 1.6 {
-		t.Errorf("Expected peak_cpu around 1.6 (upper bound), got %f", val)
-	}
-
-	// Step 2: Replace pod-1 with pod-2 (lower value)
-	// The high value should persist
-	clk.Advance(10 * time.Second)
-	ts = clk.Now().Unix()
-	client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{
-		Id: id,
-		Workload: pb.Workload_builder{
-			Pods: []*pb.PodState{pb.PodState_builder{Name: new("pod-2"), IsReady: new(true)}.Build()},
-		}.Build(),
-	}.Build())
-	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
-			Namespace: new("ns"), Name: new("p1"),
-			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("pod-2"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("peak_cpu"), Gauge: new(0.5)}.Build()}}.Build()},
-		}.Build()},
-	}.Build())
-
-	memStore.CalculateAll()
-	res2 := getControlMetrics(t, ctx, client, id)
-	if val := res2.GetControlMetrics().GetValues()["peak_cpu"]; val < 1.5 || val > 1.6 {
-		t.Errorf("Expected peak_cpu to persist around 1.6, got %f", val)
-	}
-}
-
 func TestIntent_Validation(t *testing.T) {
 	_, client, cleanup := setupFunctionalGRPCServer(t, clock.RealClock{})
 	defer cleanup()
@@ -3429,62 +3388,6 @@ func TestIntent_PodScope_Distribution(t *testing.T) {
 				pb.LabelledControlMetrics_builder{
 					Name:  new("h_p99"),
 					Value: new(1.0),
-					Labels: []*pb.MetricLabel{
-						pb.MetricLabel_builder{Key: new(label.Pod), Value: new("pod1")}.Build(),
-					},
-				}.Build(),
-			},
-		}.Build(),
-	}.Build()
-	if diff := cmp.Diff(wantRes, res, protocmp.Transform(), protocmp.IgnoreDefaultScalars(), cmpopts.EquateApprox(0, 0.01), sortLabelledMetrics); diff != "" {
-		t.Errorf("ControlMetrics mismatch (-want +got):\n%s", diff)
-	}
-}
-
-func TestIntent_PodScope_DeprecatedDecayingDistribution(t *testing.T) {
-	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
-	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
-	defer cleanup()
-	ctx := context.Background()
-
-	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("p1")}.Build()
-	client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
-		Policy: pb.Policy_builder{
-			Id: id,
-			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("decay_p100"), DeprecatedDecayingDistribution: pb.DeprecatedDecayingDistribution_builder{HalfLife: durationpb.New(time.Minute), BucketSize: new("0.1"), Percentile: new("p100")}.Build(), Scope: new("Pod")}.Build(),
-			},
-		}.Build(),
-	}.Build())
-	client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{
-		Id:       id,
-		Workload: pb.Workload_builder{Pods: []*pb.PodState{pb.PodState_builder{Name: new("pod1"), IsReady: new(true)}.Build()}}.Build(),
-	}.Build())
-
-	ts := clk.Now().Unix()
-	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
-			Namespace: new("ns"), Name: new("p1"),
-			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("pod1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("decay_p100"), Gauge: new(1.0)}.Build()}}.Build()},
-		}.Build()},
-	}.Build())
-
-	memStore.CalculateAll()
-	res := getControlMetrics(t, ctx, client, id)
-
-	wantRes := pb.GetControlMetricsResponse_builder{
-		Timestamp:     timestamppb.New(time.Unix(ts, 0)),
-		ReadyReplicas: new(int32(1)),
-		ControlMetrics: pb.ControlMetrics_builder{
-			Values: map[string]float64{},
-			PodMetrics: map[string]*pb.MetricValues{
-				"pod1": pb.MetricValues_builder{Values: map[string]float64{"decay_p100": 1.1}}.Build(), // Upper bound of bucket 1.0 (size 0.1)
-			},
-			LabelledMetrics: []*pb.LabelledControlMetrics{
-				pb.LabelledControlMetrics_builder{
-					Name:  new("decay_p100"),
-					Value: new(1.1),
 					Labels: []*pb.MetricLabel{
 						pb.MetricLabel_builder{Key: new(label.Pod), Value: new("pod1")}.Build(),
 					},

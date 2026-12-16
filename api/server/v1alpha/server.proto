@@ -204,12 +204,10 @@ message MetricDefinition {
   LabelFiltering label = 18 [(google.api.field_behavior) = OPTIONAL];
 
   // --- Intents ---
-  // Exactly one of gauge, rate, distribution, deprecated_decaying_distribution or
-  // aggregation is required.
+  // Exactly one of gauge, rate, distribution, or aggregation is required.
   Gauge gauge = 10 [(google.api.field_behavior) = OPTIONAL];
   Rate rate = 11 [(google.api.field_behavior) = OPTIONAL];
   Distribution distribution = 12 [(google.api.field_behavior) = OPTIONAL];
-  DeprecatedDecayingDistribution deprecated_decaying_distribution = 13 [(google.api.field_behavior) = OPTIONAL];
   Aggregation aggregation = 17 [(google.api.field_behavior) = OPTIONAL];
 
   // The scope of the metric: "Global" (default), "Pod", "PodContainer", or "Container".
@@ -261,19 +259,6 @@ message Distribution {
   string percentile = 1 [(google.api.field_behavior) = REQUIRED];
   // Pod aggregation method: "Avg", "Sum", "Max", "Min".
   string aggregation = 2 [(google.api.field_behavior) = OPTIONAL];
-}
-
-message DeprecatedDecayingDistribution {
-  // Half-life of the samples weight.
-  google.protobuf.Duration half_life = 1 [(google.api.field_behavior) = REQUIRED];
-  // Bucket size string (e.g. "0.1").
-  string bucket_size = 2 [(google.api.field_behavior) = REQUIRED];
-  // The percentile to extract (e.g. "p100").
-  string percentile = 3 [(google.api.field_behavior) = REQUIRED];
-  // If set, treat input as Counter and calculate rate over this window before
-  // sampling. Zero computes the instantaneous rate, between the last two
-  // samples.
-  google.protobuf.Duration rate = 4 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // Aggregation defines the temporal and cross-series aggregation.
