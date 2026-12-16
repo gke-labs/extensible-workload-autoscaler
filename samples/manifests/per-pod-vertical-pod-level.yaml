@@ -60,24 +60,16 @@ spec:
     kind: Deployment
     name: pod-level-consumer
 
-  metrics:
-    - name: "pod_cpu_usage"
-      provider: "kubelet"
-      scope: "PodContainer" # per-pod, per-container breakdown, summed by the recommender
-      params:
-        type: "cpu"
-        mode: "usage"
-      gauge:
-        aggregation: "Avg"
-
+  # per-pod-vertical creates the DecayingDistribution metrics it needs (P90
+  # over a 24h half-life, summing containers per pod) for both CPU and memory.
   scaling:
     - recommender: "per-pod-vertical"
       name: "pod_level_vpa"
       params:
         resourceLevel: "Pod" # size pod.spec.resources from the sum of all containers
-        metric: "pod_cpu_usage"
-        target: "1.0"
         safetyMargin: "1.2" # 20% headroom
-        limitRatio: "2"     # pod CPU limit = 2 x pod CPU request
-        minCpu: "200m"      # Floor bound per pod (total)
-        maxCpu: "3"         # Ceiling bound per pod (total)
+        # Pod limit = 2 x pod request
+        limitRatio: "2"
+        # Min/max CPU request per pod
+        minCpu: "200m"
+        maxCpu: "3"

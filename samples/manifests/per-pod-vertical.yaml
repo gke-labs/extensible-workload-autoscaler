@@ -36,18 +36,21 @@ spec:
           resources:
             requests:
               cpu: "500m"
+              memory: "256Mi"
             limits:
               cpu: "2000m"
+              memory: "512Mi"
         - name: sidecar
           image: busybox:1.36
           imagePullPolicy: IfNotPresent
-          # Busy loop burning CPU without opening a port (main already binds :8080).
           command: ["sh", "-c", "while true; do :; done"]
           resources:
             requests:
               cpu: "500m"
+              memory: "256Mi"
             limits:
               cpu: "500m"
+              memory: "256Mi"
 ---
 apiVersion: xas.io/v1
 kind: ScalingPolicy
@@ -62,22 +65,10 @@ spec:
     kind: Deployment
     name: per-pod-consumer
 
-  metrics:
-    - name: "pod_cpu_usage"
-      provider: "kubelet"
-      scope: "PodContainer" # per-pod, per-container breakdown required by per-pod-vertical
-      params:
-        type: "cpu"
-        mode: "usage"
-      gauge:
-        aggregation: "Avg"
-
   scaling:
     - recommender: "per-pod-vertical"
-      name: "cpu_vpa"
+      name: "per_pod_vpa"
       params:
-        metric: "pod_cpu_usage"
-        target: "2.5" # Target 2.5 CPU cores per pod
         safetyMargin: "1.2" # 20% headroom
         container: "main" # Target container name
         minCpu: "100m" # Floor bound per pod

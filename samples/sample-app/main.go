@@ -85,7 +85,7 @@ func startCpuBurnWorkers(count int) {
 				for j := 0; j < 50_000_000; j++ {
 					x += math.Sqrt(float64(j))
 				}
-				time.Sleep(5 * time.Millisecond)
+				time.Sleep(50 * time.Millisecond)
 			}
 		}(i)
 	}
@@ -134,8 +134,8 @@ func main() {
 		h.Write([]byte(podName))
 		hashVal := h.Sum32()
 
-		workers := int(hashVal % 3) // 0, 1, or 2 workers
-		memMB := int(((hashVal/3)%4 + 1) * 50)
+		workers := int(hashVal % 50) // 0 to 49 workers
+		memMB := int(((hashVal/5)%60 + 1) * 5)
 		fmt.Printf("AUTO_PER_POD_LOAD active for pod %s: %d CPU workers, %d MB memory\n", podName, workers, memMB)
 		if workers > 0 {
 			startCpuBurnWorkers(workers)
