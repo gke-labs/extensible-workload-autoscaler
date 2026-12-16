@@ -27,7 +27,7 @@ echo "=========================================================="
 make -C "${ROOT}/samples/sample-app/" docker-build IMAGE_TAG="latest"
 
 echo "Loading Sample App into Kind cluster '$CLUSTER_NAME'..."
-kind load docker-image "${SAMPLES_IMAGE_NAME}" --name "$CLUSTER_NAME"
+"${ROOT}/hack/run-tool.sh" kind load docker-image "${SAMPLES_IMAGE_NAME}" --name "$CLUSTER_NAME"
 
 
 echo "=========================================================="

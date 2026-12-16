@@ -31,7 +31,7 @@ generator (`load-generator`) to evaluate Kubernetes **Horizontal Pod Autoscaler
 ### 1. Required Host Tools
 
 *   `docker`
-*   `kind`
+*   `go` (`kind` is run automatically via `hack/run-tool.sh`)
 *   `kubectl`
 *   `make` and `envsubst` (provided by `gettext`)
 
