@@ -14,7 +14,7 @@ import (
 
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/config"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/engine"
-	"github.com/gke-labs/extensible-workload-autoscaler/internal/logging"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
 	clientset "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/clientset/versioned"
 	informers "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/informers/externalversions"
 )
@@ -33,7 +33,7 @@ func main() {
 	}
 
 	// The logger reads the level from the config on each log.
-	logging.SetupLevel(conf)
+	log.Init(log.WithLevel(conf))
 
 	// Startup only: read once.
 	initial := conf.Current()
