@@ -16,10 +16,11 @@ type Recommender struct {
 }
 
 type config struct {
-	start    string
-	end      string
-	location *time.Location
-	replicas int32
+	start               string
+	end                 string
+	location            *time.Location
+	replicas            int32
+	offScheduleReplicas int32
 }
 
 func (r *Recommender) Recommend(*pb.RecommenderDefinition, *pb.ControlMetrics, *pb.ControlMetrics, int32, *pb.Workload, *pb.WorkloadRef) *pb.Recommendation {
@@ -41,7 +42,7 @@ func (r *Recommender) PeriodicRecommend(def *pb.RecommenderDefinition) *pb.Recom
 		}.Build()
 	}
 
-	desired := int32(0)
+	desired := cfg.offScheduleReplicas
 	if inWindow {
 		desired = cfg.replicas
 	}
@@ -86,12 +87,28 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 	if err != nil {
 		return nil, fmt.Errorf("invalid replicas format")
 	}
+	if v < 0 {
+		return nil, fmt.Errorf("replicas must be >= 0")
+	}
+
+	var offScheduleReplicas int32
+	if offRepStr := def.GetParams()["offScheduleReplicas"]; offRepStr != "" {
+		offV, err := strconv.ParseInt(offRepStr, 10, 32)
+		if err != nil {
+			return nil, fmt.Errorf("invalid offScheduleReplicas format")
+		}
+		if offV < 0 {
+			return nil, fmt.Errorf("offScheduleReplicas must be >= 0")
+		}
+		offScheduleReplicas = int32(offV)
+	}
 
 	return &config{
-		start:    startStr,
-		end:      endStr,
-		location: loc,
-		replicas: int32(v),
+		start:               startStr,
+		end:                 endStr,
+		location:            loc,
+		replicas:            int32(v),
+		offScheduleReplicas: offScheduleReplicas,
 	}, nil
 }
 
