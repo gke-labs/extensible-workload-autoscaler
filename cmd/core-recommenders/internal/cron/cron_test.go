@@ -25,7 +25,7 @@ func TestCronRecommend(t *testing.T) {
 		want *pb.Recommendation
 	}{
 		{
-			name: "Active Window (9am-5pm)",
+			name: "active_window",
 			def: pb.RecommenderDefinition_builder{
 				Name:        new("work_hours"),
 				Recommender: new("Cron"),
@@ -41,7 +41,24 @@ func TestCronRecommend(t *testing.T) {
 			}.Build(),
 		},
 		{
-			name: "Inactive Window (11pm-7am)",
+			name: "active_window_with_off_schedule_replicas",
+			def: pb.RecommenderDefinition_builder{
+				Name:        new("work_hours"),
+				Recommender: new("Cron"),
+				Params: map[string]string{
+					"start":               "0 9 * * *",
+					"end":                 "0 17 * * *",
+					"timezone":            "UTC",
+					"replicas":            "5",
+					"offScheduleReplicas": "1",
+				},
+			}.Build(),
+			want: pb.Recommendation_builder{
+				Replicas: new(int32(5)),
+			}.Build(),
+		},
+		{
+			name: "inactive_window_default_off_schedule_replicas",
 			def: pb.RecommenderDefinition_builder{
 				Name:        new("night_shift"),
 				Recommender: new("Cron"),
@@ -57,7 +74,91 @@ func TestCronRecommend(t *testing.T) {
 			}.Build(),
 		},
 		{
-			name: "Missing replicas param",
+			name: "inactive_window_off_schedule_replicas_zero",
+			def: pb.RecommenderDefinition_builder{
+				Name:        new("night_shift"),
+				Recommender: new("Cron"),
+				Params: map[string]string{
+					"start":               "0 23 * * *",
+					"end":                 "0 7 * * *",
+					"timezone":            "UTC",
+					"replicas":            "10",
+					"offScheduleReplicas": "0",
+				},
+			}.Build(),
+			want: pb.Recommendation_builder{
+				Replicas: new(int32(0)),
+			}.Build(),
+		},
+		{
+			name: "inactive_window_off_schedule_replicas_nonzero",
+			def: pb.RecommenderDefinition_builder{
+				Name:        new("night_shift"),
+				Recommender: new("Cron"),
+				Params: map[string]string{
+					"start":               "0 23 * * *",
+					"end":                 "0 7 * * *",
+					"timezone":            "UTC",
+					"replicas":            "10",
+					"offScheduleReplicas": "3",
+				},
+			}.Build(),
+			want: pb.Recommendation_builder{
+				Replicas: new(int32(3)),
+			}.Build(),
+		},
+		{
+			name: "invalid_off_schedule_replicas_format",
+			def: pb.RecommenderDefinition_builder{
+				Name:        new("bad_off_schedule"),
+				Recommender: new("Cron"),
+				Params: map[string]string{
+					"start":               "0 9 * * *",
+					"end":                 "0 17 * * *",
+					"timezone":            "UTC",
+					"replicas":            "5",
+					"offScheduleReplicas": "abc",
+				},
+			}.Build(),
+			want: pb.Recommendation_builder{
+				Message: new("invalid offScheduleReplicas format"),
+			}.Build(),
+		},
+		{
+			name: "negative_off_schedule_replicas",
+			def: pb.RecommenderDefinition_builder{
+				Name:        new("neg_off_schedule"),
+				Recommender: new("Cron"),
+				Params: map[string]string{
+					"start":               "0 9 * * *",
+					"end":                 "0 17 * * *",
+					"timezone":            "UTC",
+					"replicas":            "5",
+					"offScheduleReplicas": "-1",
+				},
+			}.Build(),
+			want: pb.Recommendation_builder{
+				Message: new("offScheduleReplicas must be >= 0"),
+			}.Build(),
+		},
+		{
+			name: "negative_replicas",
+			def: pb.RecommenderDefinition_builder{
+				Name:        new("neg_replicas"),
+				Recommender: new("Cron"),
+				Params: map[string]string{
+					"start":    "0 9 * * *",
+					"end":      "0 17 * * *",
+					"timezone": "UTC",
+					"replicas": "-1",
+				},
+			}.Build(),
+			want: pb.Recommendation_builder{
+				Message: new("replicas must be >= 0"),
+			}.Build(),
+		},
+		{
+			name: "missing_replicas_param",
 			def: pb.RecommenderDefinition_builder{
 				Name:        new("missing_replicas"),
 				Recommender: new("Cron"),
@@ -72,7 +173,7 @@ func TestCronRecommend(t *testing.T) {
 			}.Build(),
 		},
 		{
-			name: "Invalid Cron",
+			name: "invalid_cron",
 			def: pb.RecommenderDefinition_builder{
 				Name:        new("bad"),
 				Recommender: new("Cron"),
@@ -97,7 +198,7 @@ func TestCronRecommend(t *testing.T) {
 			}
 			got := rec.PeriodicRecommend(tc.def)
 			// Message varies slightly by library version, check prefix or simple diff
-			if diff := cmp.Diff(tc.want, got, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
+			if diff := cmp.Diff(tc.want, got, protocmp.Transform()); diff != "" {
 				t.Errorf("PeriodicRecommend() mismatch (-want +got):\n%s", diff)
 			}
 		})
