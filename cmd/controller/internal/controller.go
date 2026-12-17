@@ -741,7 +741,7 @@ func (c *Controller) syncWorkload(policy *xasv1.ScalingPolicy, selector string) 
 	// 2. Build PodStates
 	var replicas []*pb.PodState
 	for i := range pods.Items {
-		replicas = append(replicas, buildPodState(&pods.Items[i], c.nodeLister))
+		replicas = append(replicas, buildPodState(&pods.Items[i]))
 	}
 	workload := pb.Workload_builder{
 		Pods: replicas,
@@ -762,20 +762,12 @@ func (c *Controller) syncWorkload(policy *xasv1.ScalingPolicy, selector string) 
 
 // buildPodState reports the state of a pod, including the lifecycle facts the
 // Server needs to decide whether the pod's metrics should be considered.
-func buildPodState(pod *corev1.Pod, nodeLister corelisters.NodeLister) *pb.PodState {
-	var nodeLabels map[string]string
-	if pod.Spec.NodeName != "" && nodeLister != nil {
-		if node, err := nodeLister.Get(pod.Spec.NodeName); err == nil {
-			nodeLabels = maps.Clone(node.Labels)
-		}
-	}
+func buildPodState(pod *corev1.Pod) *pb.PodState {
 	state := pb.PodState_builder{
 		Name:       new(pod.Name),
-		NodeName:   new(pod.Spec.NodeName),
 		Phase:      new(string(pod.Status.Phase)),
 		Containers: buildContainerStates(pod),
 		Labels:     maps.Clone(pod.Labels),
-		NodeLabels: nodeLabels,
 	}.Build()
 	if pod.Spec.Resources != nil {
 		state.SetRequests(resourceListStrings(pod.Spec.Resources.Requests))

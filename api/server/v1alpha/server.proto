@@ -342,8 +342,6 @@ message Workload {
 message PodState {
   // The name of the pod.
   string name = 1 [(google.api.field_behavior) = REQUIRED];
-  // The node where the pod is running.
-  string node_name = 2 [(google.api.field_behavior) = OPTIONAL];
   // Whether the pod's Ready condition is currently true.
   bool is_ready = 3 [(google.api.field_behavior) = OPTIONAL];
   // State of all the pod containers.
@@ -360,8 +358,6 @@ message PodState {
   google.protobuf.Timestamp deletion_timestamp = 8 [(google.api.field_behavior) = OPTIONAL];
   // Pod labels attached to this pod.
   map<string, string> labels = 9 [(google.api.field_behavior) = OPTIONAL];
-  // Labels from the node where this pod runs (or ran).
-  map<string, string> node_labels = 10 [(google.api.field_behavior) = OPTIONAL];
   // Maps a resource to its pod-level requested value (e.g. 'cpu: 5m',
   // 'memory: 10Mi').
   map<string, string> requests = 11 [(google.api.field_behavior) = OPTIONAL];
