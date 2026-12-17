@@ -157,7 +157,7 @@ func TestDecayingDistributionDaemonSetSurvivesEviction(t *testing.T) {
 	ms := NewMetricStore()
 
 	workloadBefore := map[string]*pb.PodState{
-		"log-agent-7k2p9": pb.PodState_builder{Name: new("log-agent-7k2p9"), NodeName: new("worker-east"), Phase: new("Running")}.Build(),
+		"log-agent-7k2p9": pb.PodState_builder{Name: new("log-agent-7k2p9"), Phase: new("Running")}.Build(),
 	}
 	// Original pod reports 0.8 cores for 1 hour (60 samples, 1 minute apart).
 	for m := 62; m > 2; m-- {
@@ -174,7 +174,7 @@ func TestDecayingDistributionDaemonSetSurvivesEviction(t *testing.T) {
 
 	// Replacement pod starts 2m after eviction and reports 0.15 cores for 1m.
 	workloadAfter := map[string]*pb.PodState{
-		"log-agent-4p8r2": pb.PodState_builder{Name: new("log-agent-4p8r2"), NodeName: new("worker-east"), Phase: new("Running")}.Build(),
+		"log-agent-4p8r2": pb.PodState_builder{Name: new("log-agent-4p8r2"), Phase: new("Running")}.Build(),
 	}
 	batch := pb.MetricBatch_builder{
 		PodName:       new("log-agent-4p8r2"),
@@ -200,10 +200,10 @@ func TestDecayingDistributionStatefulSetSurvivesNodeMove(t *testing.T) {
 	policy := newDecayingTemporalPolicy("cpu", "DecayingDistribution(0.05,p90)", 24*time.Hour)
 	ms := NewMetricStore()
 
-	// cache-0 runs on node-a for 1 hour at 0.8 cores.
-	workloadA := map[string]*pb.PodState{
-		"cache-0": pb.PodState_builder{Name: new("cache-0"), NodeName: new("node-a"), Phase: new("Running")}.Build(),
+	workload := map[string]*pb.PodState{
+		"cache-0": pb.PodState_builder{Name: new("cache-0"), Phase: new("Running")}.Build(),
 	}
+	// cache-0 runs on node-a for 1 hour at 0.8 cores.
 	for m := 77; m > 17; m-- {
 		ts := now.Add(-time.Duration(m) * time.Minute)
 		batch := pb.MetricBatch_builder{
@@ -211,15 +211,12 @@ func TestDecayingDistributionStatefulSetSurvivesNodeMove(t *testing.T) {
 			ContainerName: new("redis"),
 			Samples:       []*pb.MetricSample{gaugeSample("cpu", 0.8, ts, nil)},
 		}.Build()
-		if err := ms.IngestMetrics(policy, workloadA, []*pb.MetricBatch{batch}, ts); err != nil {
+		if err := ms.IngestMetrics(policy, workload, []*pb.MetricBatch{batch}, ts); err != nil {
 			t.Fatalf("IngestMetrics() error = %v", err)
 		}
 	}
 
 	// cache-0 moves to node-b 2m later and runs for 15m at 0.15 cores.
-	workloadB := map[string]*pb.PodState{
-		"cache-0": pb.PodState_builder{Name: new("cache-0"), NodeName: new("node-b"), Phase: new("Running")}.Build(),
-	}
 	for m := 15; m >= 0; m-- {
 		ts := now.Add(-time.Duration(m) * time.Minute)
 		batch := pb.MetricBatch_builder{
@@ -227,12 +224,12 @@ func TestDecayingDistributionStatefulSetSurvivesNodeMove(t *testing.T) {
 			ContainerName: new("redis"),
 			Samples:       []*pb.MetricSample{gaugeSample("cpu", 0.15, ts, nil)},
 		}.Build()
-		if err := ms.IngestMetrics(policy, workloadB, []*pb.MetricBatch{batch}, ts); err != nil {
+		if err := ms.IngestMetrics(policy, workload, []*pb.MetricBatch{batch}, ts); err != nil {
 			t.Fatalf("IngestMetrics() error = %v", err)
 		}
 	}
 
-	cm := ms.calculate(policy.GetMetrics(), workloadB, now)
+	cm := ms.calculate(policy.GetMetrics(), workload, now)
 	got := labelledValue(t, cm, "cpu", map[string]string{
 		label.Pod:       "cache-0",
 		label.Container: "redis",

@@ -669,13 +669,12 @@ const pageTemplate = `
 
                     rows += '<tr>' +
                             '<td>' + pod.name + '</td>' +
-                            '<td><span style="font-family: monospace; font-size: 0.85em;">' + pod.node_name + '</span></td>' +
                             '<td><span class="tag ' + statusClass + '">' + statusText + '</span></td>' +
                             metricCells +
                         '</tr>';
                 });
             } else {
-                 const colspan = 3 + metrics.length;
+                 const colspan = 2 + metrics.length;
                  rows = '<tr><td colspan="' + colspan + '" style="text-align: center; color: var(--muted);">No pods tracked.</td></tr>';
             }
 
@@ -685,7 +684,6 @@ const pageTemplate = `
                         '<thead>' +
                             '<tr>' +
                                 '<th>Pod Name</th>' +
-                                '<th>Node</th>' +
                                 '<th>Status</th>' +
                                 headerCells +
                             '</tr>' +
