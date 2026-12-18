@@ -2,10 +2,8 @@
 
 ## Golang
 
-This repository follows Golang coding guidelines from
-[Effective Go]( https://go.dev/doc/effective_go) as well as Google
-[Go style](https://google.github.io/styleguide/go/guide) and
-[best practices](https://google.github.io/styleguide/go/best-practices).
+This repository follows Golang coding guidelines from [Effective Go] as well as
+Google [Go style] and [best practices].
 
 ### Packages
 
@@ -49,7 +47,7 @@ Use real implementations when one exists (e.g. `envtest` for Kubernetes API),
 otherwise, if possible, a realistic fake, otherwise a hardcoded stub. Do not use
 any mocking libraries.
 
-Test functions names follow the pattern `Test<Subject>` (e.g.`TestScaleUp`) or
+Test function names follow the pattern `Test<Subject>` (e.g. `TestScaleUp`) or
 `Test<Subject><Case>` (e.g. `TestScaleUpTimeout`). No underscore.
 
 Favor table-driven tests. Use `t.Run` and name subtests using snake_case as
@@ -67,3 +65,10 @@ e.g. it normally starts with an uppercase.
   `t.Cleanup` callbacks where `t.Context()` is already cancelled.
 - **Concurrency and timers:** avoid real sleeps or polling; test goroutines and
   timers deterministically in a `testing/synctest` bubble (`synctest.Test`).
+
+
+<!-- References -->
+
+[Effective Go]: https://go.dev/doc/effective_go
+[Go style]: https://google.github.io/styleguide/go/guide
+[best practices]: https://google.github.io/styleguide/go/best-practices
