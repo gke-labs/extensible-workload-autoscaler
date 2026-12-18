@@ -70,7 +70,7 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 		return nil, fmt.Errorf("missing end param")
 	}
 
-	loc := time.Local
+	loc := time.UTC
 	if tz := def.GetParams()["timezone"]; tz != "" {
 		l, err := time.LoadLocation(tz)
 		if err != nil {
