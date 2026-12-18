@@ -44,7 +44,7 @@ metrics:
 The `Utilization` operator supports [Pod-level resource requests]. It is an
 error to use it with a sample that's not tagged as a `cpu` or `memory` metric.
 
-Note that since this operator requires to retrieve resource requests, it
+Note that since this operator needs to retrieve resource requests, it
 requires both a Pod and container label.
 
 

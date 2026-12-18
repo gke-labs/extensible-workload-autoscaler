@@ -1,11 +1,11 @@
-# xAS Architecture
+# xAS architecture
 
 xAS is a decoupled, model-based autoscaling system for Kubernetes. It separates
 *Metric Collection*, *Decision Making*, and *Actuation* to support advanced
-scaling strategies beyond standard `HorizontalPodAutoscaler` (HPA) and
-`VerticalPodAutoscaler` (VPA).
+scaling strategies beyond standard HorizontalPodAutoscaler (HPA) and
+VerticalPodAutoscaler (VPA).
 
-## How It Works
+## How it works
 
 xAS uses a *Recommender-Driven Architecture*. Instead of hardcoded logic, you
 configure *Metric Providers* (reading metrics from configurable sources), and
@@ -13,7 +13,7 @@ configure *Metric Providers* (reading metrics from configurable sources), and
 number of replicas the scaling target is scaled to is given by the recommender
 with the highest recommendation.
 
-### The Recommendation Loop
+### The recommendation loop
 
 1.  *Collect:* Providers scrape metrics (via Plugins) and push them to the
     *Server*.
@@ -25,7 +25,7 @@ with the highest recommendation.
     requested by any non-dry-run recommender.
 4.  *Actuate:* The Controller updates your Deployment.
 
-## Building Blocks
+## Building blocks
 
 The xAS prototype has four main components:
 
@@ -35,11 +35,10 @@ The xAS prototype has four main components:
 
     This is in contrast with the standard Kubernetes HPA controller which
     connects to (e.g.) Metrics Server in user nodes, often requiring network
-    tunnels to be set up using
-    [Konnectivity](https://kubernetes.io/docs/tasks/extend-kubernetes/setup-konnectivity/).
+    tunnels to be set up using [Konnectivity].
 
 2.  *xAS Controller*: Connects to the Kubernetes API server to watch for
-    `ScalingPolicy` CRDs and for scaling target state (e.g., the number of ready
+    ScalingPolicy CRDs and for scaling target state (e.g., the number of ready
     Pods under the target). Syncs them to the Server.
 
     Updates ScalingPolicy `status` field with updates from the xAS Server,
@@ -58,3 +57,8 @@ The xAS prototype has four main components:
     have no network connectivity to user workloads.
 
 ![Life of a Recommendation](../assets/life-of-a-query.svg)
+
+
+<!-- References -->
+
+[Konnectivity]: https://kubernetes.io/docs/tasks/extend-kubernetes/setup-konnectivity/
