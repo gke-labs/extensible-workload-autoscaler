@@ -13,10 +13,16 @@ import (
 )
 
 func TestCronRecommend(t *testing.T) {
-	// Mon Jan 2 15:04:05 MST 2006
-	// Let's set time to a Monday, 10:00 AM
-	// 2024-01-01 was a Monday.
-	refTime := time.Date(2024, 1, 1, 10, 0, 0, 0, time.UTC)
+	// Override time.Local to a non-UTC zone so tests catch defaulting to
+	// time.Local even when the host system timezone is UTC.
+	origLocal := time.Local
+	local := time.FixedZone("UTC-5", -5*60*60)
+	time.Local = local
+	t.Cleanup(func() { time.Local = origLocal })
+
+	// Monday, 2024-01-01 10:00 UTC (05:00 UTC-5): inside 09:00-17:00 UTC,
+	// outside 09:00-17:00 local.
+	refTime := time.Date(2024, 1, 1, 5, 0, 0, 0, local)
 	clk := &clock.FakeClock{CurrentTime: refTime}
 
 	tests := []struct {
@@ -170,6 +176,53 @@ func TestCronRecommend(t *testing.T) {
 			}.Build(),
 			want: pb.Recommendation_builder{
 				Message: new("missing replicas param"),
+			}.Build(),
+		},
+		{
+			name: "default_timezone_omitted",
+			def: pb.RecommenderDefinition_builder{
+				Name:        new("work_hours"),
+				Recommender: new("Cron"),
+				Params: map[string]string{
+					"start":    "0 9 * * *",
+					"end":      "0 17 * * *",
+					"replicas": "5",
+				},
+			}.Build(),
+			want: pb.Recommendation_builder{
+				Replicas: new(int32(5)),
+			}.Build(),
+		},
+		{
+			name: "default_timezone_empty",
+			def: pb.RecommenderDefinition_builder{
+				Name:        new("work_hours"),
+				Recommender: new("Cron"),
+				Params: map[string]string{
+					"start":    "0 9 * * *",
+					"end":      "0 17 * * *",
+					"timezone": "",
+					"replicas": "5",
+				},
+			}.Build(),
+			want: pb.Recommendation_builder{
+				Replicas: new(int32(5)),
+			}.Build(),
+		},
+		{
+			name: "explicit_non_utc_timezone",
+			def: pb.RecommenderDefinition_builder{
+				Name:        new("work_hours"),
+				Recommender: new("Cron"),
+				Params: map[string]string{
+					"start":    "0 9 * * *",
+					"end":      "0 17 * * *",
+					"timezone": "America/New_York",
+					"replicas": "5",
+				},
+			}.Build(),
+			want: pb.Recommendation_builder{
+				Replicas: new(int32(0)),
 			}.Build(),
 		},
 		{
