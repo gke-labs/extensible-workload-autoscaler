@@ -56,6 +56,17 @@ func (e *kubeletExporter) Export(families map[string]*dto.MetricFamily, pod core
 	return e.processKubeletMetric(pod, m, kubeletPodMetrics(families), class)
 }
 
+func (e *kubeletExporter) WantedFamilies(m *pb.MetricDefinition, class *xasv1.MetricProviderClass) []string {
+	switch param(m, class, "type") {
+	case "cpu":
+		return []string{"container_cpu_usage_seconds_total"}
+	case "memory":
+		return []string{"container_memory_working_set_bytes"}
+	default:
+		return nil
+	}
+}
+
 // forgetUnseen forgets the previous samples of the containers that weren't
 // exported since the last call, e.g. because they are gone.
 func (e *kubeletExporter) forgetUnseen() {

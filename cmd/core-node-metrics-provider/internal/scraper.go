@@ -427,7 +427,15 @@ func (a *CoreNodeMetricsProvider) scrapeTarget(ctx context.Context, t target) ma
 		return nil
 	}
 
-	families, err := scrapeEndpoint(ctx, client, t.url, t.token)
+	var wanted []string
+	for _, u := range uses {
+		wanted = append(wanted, exporter.WantedFamilies(u.def, u.class)...)
+	}
+	if len(wanted) == 0 {
+		return nil
+	}
+
+	families, err := scrapeEndpoint(ctx, client, t.url, t.token, wanted)
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Error("Failed to scrape endpoint", "exporter", t.exporter, "url", t.url, "error", err)
