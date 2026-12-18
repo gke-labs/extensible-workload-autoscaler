@@ -146,7 +146,6 @@ func (e *kubeletExporter) processKubeletMetric(pod corev1.Pod, m *pb.MetricDefin
 	}
 
 	metricType := getParam("type")
-	metricMode := getParam("mode")
 	nodeLabel := getParam("nodeLabel")
 	attachHostname := false
 	switch nodeLabel {
@@ -168,18 +167,6 @@ func (e *kubeletExporter) processKubeletMetric(pod corev1.Pod, m *pb.MetricDefin
 		val, ts, ok := e.containerUsage(pod, cName, cStats, metricType, m.GetOwner(), m.GetName())
 		if !ok {
 			continue
-		}
-
-		if metricMode == "utilization" {
-			// Utilization is a per-container ratio: the container usage over
-			// the request of that very same container. A container without a
-			// request for this resource has no meaningful ratio, so it is
-			// skipped.
-			req, ok := getContainerRequest(&pod, cName, metricType)
-			if !ok || req <= 0 {
-				continue
-			}
-			val /= req
 		}
 
 		sample := pb.MetricSample_builder{
@@ -251,22 +238,4 @@ func (e *kubeletExporter) containerUsage(pod corev1.Pod, containerName string, c
 	}
 
 	return 0, time.Time{}, false
-}
-
-func getContainerRequest(pod *corev1.Pod, containerName, metricType string) (float64, bool) {
-	for _, c := range pod.Spec.Containers {
-		if c.Name == containerName {
-			if metricType == "cpu" {
-				if q, ok := c.Resources.Requests[corev1.ResourceCPU]; ok {
-					return float64(q.MilliValue()) / 1000.0, true
-				}
-			} else if metricType == "memory" {
-				if q, ok := c.Resources.Requests[corev1.ResourceMemory]; ok {
-					return float64(q.Value()), true
-				}
-			}
-			return 0, false
-		}
-	}
-	return 0, false
 }
