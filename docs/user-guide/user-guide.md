@@ -1,84 +1,102 @@
-# xAS User Guide
+# xAS user guide
 
-## Description of the `ScalingPolicy` Resource
+## Description of the ScalingPolicy resource
 
-With xAS, autoscaling is configured using `ScalingPolicy` objects.
+With xAS, autoscaling is configured using ScalingPolicy objects.
 
-They define what to scale (e.g., a Deployment), the metrics on which the
-autoscaling decision is based, and how to turn metrics into scaling
-recommendations.
+They define what to scale (e.g., a Deployment or DaemonSet), the metrics on
+which autoscaling decisions are based, and the recommenders that turn metrics
+or schedules into scaling recommendations.
 
-### Defining the Autoscaling Target
+### Defining the autoscaling target
 
-Similarly to
-[`HorizontalPodAutoscaler`](https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/)
-objects, one starts by defining the autoscaling *target*, i.e. an object with a
-[`scale` subresource](https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#scale-subresource)
-whose `replicas` field will be updated by the autoscaler.
+Similarly to [HorizontalPodAutoscaler] objects, one starts by defining the
+autoscaling *target* in `spec.scaleTargetRef`. For horizontal scaling (and
+workload-wide or per-Pod vertical scaling), the target is an object with a
+[`scale` subresource][scale-subresource] such as a Deployment or StatefulSet.
+DaemonSets are also supported for vertical scaling.
 
-For horizontal scaling, the policy can also specify the target's minimum and
-maximum number of replicas under `spec.horizontal`.
+For horizontal scaling, `spec.horizontal` specifies the target's minimum and
+maximum number of replicas (`minReplicas` defaults to 1; `maxReplicas` is
+required). For vertical scaling, `spec.vertical` can optionally configure
+`actuationPolicy.inPlaceFallback` (`Ignore` by default, or `EvictOnFailure` to
+evict Pods when an in-place resize fails or is infeasible).
 
-### Defining Autoscaling Metrics
+### Defining autoscaling metrics
 
-Metrics are defined in the `spec.metrics` section of the `ScalingPolicy`.
+Metrics are optionally defined in the `spec.metrics` section of the
+ScalingPolicy. Some recommenders (such as `cron`) do not require metrics, and
+the vertical recommenders can register their own default metrics automatically.
 
-Metrics come from various, pluggable *metric providers*. Each must have a name
-that is unique within the `ScalingPolicy` object. The metric provider is given
-configuration parameters via a string-to-string map; it is the responsibility of
-the provider to define which parameters are expected. xAS pre-defines a handful
-of core metric providers, such as the *kubelet* provider for CPU and memory
-metrics.
+Metrics come from pluggable *metric providers*, referenced by
+MetricProviderClass name via `provider`. Each metric must have a `name` that is
+unique within the ScalingPolicy. The metric provider is given configuration
+parameters via `params` (a string-to-string map); the provider defines which
+parameters are expected. Out of the box, xAS provides three core metric
+providers: `kubelet` (container CPU and memory usage), `prometheus` (Pod
+`/metrics` endpoints), and `promql` (Prometheus-compatible HTTP query APIs).
 
-Metric providers emit metrics of a given *type* (i.e. *gauge*, *counter* or
-*histogram*), and can optionally hold *labels* (i.e. a set of key/value pairs).
-Since ultimately autoscaling decisions are based on a single number for each
-metric, xAS includes a metrics processing pipeline that aggregates raw data into
-a single number, known as a *control metric*.
+Metric providers emit *raw metrics* of a given type (*gauge*, *counter*, or
+*histogram*), with optional *labels* (key/value pairs). xAS aggregates raw
+metrics into *control metrics* (see the [metrics design] and
+[computation model]). In most cases a control metric is a single number for the
+workload, though it can also remain sliced by label (such as per Pod or per
+node) for granular scaling decisions.
 
-In practice, this aggregation step typically takes the form of an `aggregation`
-field with values such as "Avg" to compute the average across all the pods.
+Each metric defines one aggregation intent: either the structured `aggregation`
+pipeline (`temporal` and `series` steps with operators such as `Avg`, `Sum`,
+`Min`, `Max`, and `Utilization`), or one of the `gauge`, `rate`, or
+`distribution` shorthands (whose `aggregation` field accepts `"Avg"`, `"Sum"`,
+`"Max"`, or `"Min"`).
 
-### Defining Recommenders
+### Defining recommenders
 
-Recommenders read metrics and provide scaling recommendations. For example, they
-can read pods CPU usage, compare it to a target value, and propose a new replica
-count. They are defined via the `scaling` field of the `ScalingPolicy`, each
-containing configuration parameters via a string-to-string map. Recommenders can
-run in `DryRun` mode, in which case their recommendations are computed and
-displayed, but otherwise ignored.
+Recommenders read control metrics (or run on a schedule) and emit horizontal or
+vertical scaling recommendations. They are defined in `spec.scaling`, each
+referencing a RecommenderClass via `recommender`, with a unique `name` and
+optional `params` map. Recommenders can run in `DryRun` `mode`, in which case
+their recommendations are computed and reported in `status`, but not actuated
+(defaults to `Active`).
 
 Similarly to metric providers, new recommenders can be added to xAS as pluggable
-components. Out of the box, xAS provides two recommenders:
+components. Out of the box, xAS provides four core recommenders:
 
--   *Linear*: Implements a logic identical to standard
-    `HorizontalPodAutoscaler`, i.e. adjusts the number of replicas linearly
-    based on the ratio between the measured vs target metric value.
--   *Cron*: Proposes a fixed replica count based on cron-like expressions.
+-   `linear`: Horizontal scaling similar to HorizontalPodAutoscaler, adjusting
+    the number of replicas linearly based on the ratio between the measured and
+    target metric values.
+-   [`cron`][cron-recommender]: Horizontal scaling that proposes a fixed replica
+    count based on crontab schedules.
+-   `vpa`: Per-workload vertical scaling that recommends container CPU and
+    memory requests and limits across the workload.
+-   `per-pod-vertical`: Per-Pod (or per-label, e.g. per-node for DaemonSets)
+    vertical scaling supporting container-level and Pod-level resources.
 
-If multiple recommenders are defined, their recommendations are aggregated using
-the *maximum* of all recommendations.
+If multiple active recommenders are defined, the xAS Server *arbitrates* their
+recommendations by taking the *maximum* replicas (clamped to `spec.horizontal`)
+and the *maximum* resource requests and limits.
 
-## Monitoring Metric Providers and Recommenders
+## Monitoring metric providers and recommenders
 
-The `kubectl describe scalingpolicy` command allows you to inspect metric
-providers and recommenders.
+The `kubectl describe scalingpolicy` command allows you to inspect a
+ScalingPolicy, its metric statuses, and its recommenders.
 
-The `status` field displays, for each recommender, the last recommended value,
-as well as the final number of replicas that will be set to the autoscaling
-target.
+The `status` field displays `metricStatuses` (the latest value, timestamp, and
+any error for each metric), `recommendations` (the latest horizontal or vertical
+recommendation from each recommender), and `currentReplicas` and
+`desiredReplicas` for the scaling target.
 
-## Example Usage
+## Example usage
 
-### Scale Linearly on CPU Utilization
+### Scale linearly on CPU utilization
 
-Below is a sample autoscaling policy that scales the Deployment with name
-`my-app`. This Deployment must be located in the same namespace as the
-`ScalingPolicy` object, i.e. `my-app-ns`.
+Below is a sample autoscaling policy that scales the Deployment named `my-app`.
+This Deployment must be located in the same namespace as the ScalingPolicy
+object, i.e. `my-app-ns`.
 
-It is configured to compute the average CPU utilization of the pods associated
-with the `my-app` Deployment. A linear scaling policy computes a number of
-replicas such that this utilization stays at a 50% target value.
+It computes the CPU utilization of each Pod with the `Utilization` operator and
+averages it across all Pods of the `my-app` Deployment. The `linear` recommender
+computes a replica count such that this utilization stays around a 50% target
+value.
 
 ```yaml
 apiVersion: xas.io/v1
@@ -88,6 +106,7 @@ metadata:
   namespace: my-app-ns
 spec:
   scaleTargetRef:
+    apiVersion: apps/v1
     kind: Deployment
     name: my-app
   horizontal:
@@ -95,33 +114,39 @@ spec:
     maxReplicas: 10
 
   metrics:
-    - name: "cpu-utilization"
+    - name: "cpu_utilization"
       provider: "kubelet"
       params:
         type: "cpu"
-        mode: "utilization"
-      gauge:
-        aggregation: "Avg"
+      aggregation:
+        series:
+          - op: "Utilization"
+            label: "xas.dev/container"
+          - op: "Avg"
+            label: "xas.dev/pod"
 
   scaling:
-    - name: "cpu-scale"
-      type: "Linear"
-      params: { metric: "cpu-utilization", target: "0.5" }
+    - recommender: "linear"
+      name: "cpu_target"
+      params:
+        metric: "cpu_utilization"
+        target: "0.5"
 ```
 
-### Scale Linearly on Throughput
+### Scale linearly on throughput
 
 This example scales based on Prometheus application metrics. The target
-`prometheus-rate` Deployment is expected to be composed of pods that expose a
-`http_requests_total` metric on the `8080` port of the default `/metrics` HTTP
+`prometheus-rate` Deployment is expected to be composed of Pods that expose a
+`http_requests_total` metric on port `8080` of the default `/metrics` HTTP
 endpoint.
 
-The `http_requests_total` metric is transformed into a query-per-second (QPS)
-metric thanks to a 'rate' transformation over a 1 minute window. The QPS values
-from all pods are then summed to obtain the total QPS of the Deployment.
+The `http_requests_total` counter is transformed into a queries-per-second (QPS)
+metric using a `rate` transformation over a 1 minute window. The per-Pod QPS
+values are then averaged across Pods to obtain the average QPS per Pod of the
+Deployment.
 
-A linear scaling is computed to keep this QPS at a target value of 10 QPS per
-pod.
+The `linear` recommender computes a replica count to keep this average at a
+target value of 10 QPS per Pod.
 
 ```yaml
 apiVersion: xas.io/v1
@@ -147,12 +172,21 @@ spec:
         port: "8080"
       rate:
         window: "1m"
-        aggregation: "Sum" # Total QPS across all pods
+        aggregation: "Avg" # Average QPS per Pod
 
   scaling:
     - recommender: "linear"
       name: "qps_target"
       params:
         metric: "qps"
-        target: "10.0" # Scale to maintain 10 QPS per pod
+        target: "10.0" # Scale to maintain 10 QPS per Pod
 ```
+
+
+<!-- References -->
+
+[HorizontalPodAutoscaler]: https://kubernetes.io/docs/concepts/workloads/autoscaling/horizontal-pod-autoscale/
+[scale-subresource]: https://kubernetes.io/docs/tasks/extend-kubernetes/custom-resources/custom-resource-definitions/#scale-subresource
+[metrics design]: ../design/metrics.md
+[computation model]: ../design/computation-model.md
+[cron-recommender]: recommenders/cron.md
