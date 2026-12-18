@@ -59,7 +59,11 @@ func (r *recordingScrapes) starts(t target) int {
 // targets are scraped every testInterval. It is stopped at the end of the test.
 func newTestScraperSet(t *testing.T) (*scraperSet, *recordingScrapes) {
 	rec := newRecordingScrapes()
-	s := newScraperSet(rec.scrape)
+	s := newScraperSet(func(tg target) func(ctx context.Context) {
+		return func(ctx context.Context) {
+			rec.scrape(ctx, tg)
+		}
+	})
 	t.Cleanup(s.stop)
 	return s, rec
 }
