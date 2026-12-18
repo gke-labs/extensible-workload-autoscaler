@@ -7,7 +7,7 @@ We'd love to accept your patches and contributions to this project.
 ### Sign our Contributor License Agreement
 
 Contributions to this project must be accompanied by a
-[Contributor License Agreement](https://cla.developers.google.com/about) (CLA).
+[Contributor License Agreement] (CLA).
 You (or your employer) retain the copyright to your contribution; this simply
 gives us permission to use and redistribute your contributions as part of the
 project.
@@ -20,16 +20,14 @@ sign a new one.
 
 ### Review our community guidelines
 
-This project follows
-[Google's Open Source Community Guidelines](https://opensource.google/conduct/).
+This project follows [Google's Open Source Community Guidelines].
 
 ## Contribution process
 
 ### Code reviews
 
 All submissions, including submissions by project members, require review. We
-use GitHub pull requests for this purpose. Consult
-[GitHub Help](https://help.github.com/articles/about-pull-requests/) for more
+use GitHub pull requests for this purpose. Consult [GitHub Help] for more
 information on using pull requests.
 
 Keep pull requests focused: avoid mixing refactors (no behavior change),
@@ -44,8 +42,15 @@ metrics from new data sources) and _autoscaling recommenders_ (enabling new
 autoscaling logic).
 
 Such contributed _metric providers_ and _recommenders_ are held in the
-`/contrib` folder.
+`contrib/` folder.
 
 Those must not use internal xAS libraries, and only rely on xAS public APIs.
 In a nutshell, they should thus rely only on content from the `api/` and `pkg/`
 folders.
+
+
+<!-- References -->
+
+[Contributor License Agreement]: https://cla.developers.google.com/about
+[Google's Open Source Community Guidelines]: https://opensource.google/conduct/
+[GitHub Help]: https://help.github.com/articles/about-pull-requests/
