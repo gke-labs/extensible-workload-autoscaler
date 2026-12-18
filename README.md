@@ -1,4 +1,4 @@
-# The Kubernetes *Extensible Workload Autoscaler* (xAS)
+# The Kubernetes Extensible Workload Autoscaler (xAS)
 
 [![License](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
 
