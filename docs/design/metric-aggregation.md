@@ -161,13 +161,13 @@ when merging gauges (not histograms).
 | `Min` | Gauge | Minimum value |
 | `Sum` | Gauge | Sum of all values |
 | `Avg` | Gauge and Histogram | Average value. For histograms, computes a weighted average. |
-| `Utilization` | Gauge[^1] | A Pod CPU or memory utilization. When aggregating the time series corresponding to containers in a Pod, computes this Pod utilization (i.e. the ratio between a resource usage and request). It supports common [Container resources] as well as [Pod-level resources]. |
+| `Utilization` | Gauge[^1] | A Pod CPU or memory utilization. When aggregating the time series corresponding to containers in a Pod, computes this Pod utilization (i.e. the ratio between a resource usage and request). It supports common [container resources] as well as [Pod-level resources]. |
 
 
 <!-- References -->
 
 [Go's duration format]: https://pkg.go.dev/time#ParseDuration
-[Container resources]: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#requests-and-limits
+[container resources]: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#requests-and-limits
 [Pod-level resources]: https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/#pod-level-resource-specification
 [^1]: Must be a CPU or memory usage metric as emitted by the Kubelet metric
     provider.
