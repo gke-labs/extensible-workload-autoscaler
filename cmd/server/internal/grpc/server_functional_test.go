@@ -126,9 +126,8 @@ func TestUpdatePolicy_Validation(t *testing.T) {
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{
-					Name:        new("m1"),
-					Rate:        pb.Rate_builder{Window: durationpb.New(time.Minute)}.Build(),
-					Aggregation: pb.Aggregation_builder{}.Build(),
+					Name:  new("m1"),
+					Scope: new("Pod"),
 				}.Build(),
 			},
 		}.Build(),
@@ -136,7 +135,7 @@ func TestUpdatePolicy_Validation(t *testing.T) {
 
 	_, err := client.UpdatePolicy(ctx, req)
 	if status.Code(err) != codes.InvalidArgument {
-		t.Errorf("Expected InvalidArgument for multiple intents, got %v", err)
+		t.Errorf("Expected InvalidArgument for incompatible scope, got %v", err)
 	}
 
 	for name, eligibility := range map[string]*pb.MetricDefinition_Eligibility{
@@ -648,7 +647,13 @@ func TestGetControlMetrics_Aggregation(t *testing.T) {
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{Name: new("g_avg"), Aggregation: podAggregation("Avg")}.Build(),
-				pb.MetricDefinition_builder{Name: new("c_sum"), Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Sum")}.Build()}.Build(),
+				pb.MetricDefinition_builder{
+					Name: new("c_sum"),
+					Aggregation: pb.Aggregation_builder{
+						Temporal: pb.TemporalAggregation_builder{Op: new("Rate"), Window: durationpb.New(time.Minute)}.Build(),
+						Series:   []*pb.SeriesAggregation{pb.SeriesAggregation_builder{Op: new("Sum"), Label: new(label.Pod)}.Build()},
+					}.Build(),
+				}.Build(),
 			},
 		}.Build(),
 	}.Build())
@@ -670,8 +675,8 @@ func TestGetControlMetrics_Aggregation(t *testing.T) {
 		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
 			Namespace: new("ns"), Name: new("p1"),
 			Batches: []*pb.MetricBatch{
-				pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("c_sum"), Gauge: new(float64(0))}.Build()}}.Build(),
-				pb.MetricBatch_builder{PodName: new("p2"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("c_sum"), Gauge: new(float64(0))}.Build()}}.Build(),
+				pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("c_sum"), Counter: new(float64(0))}.Build()}}.Build(),
+				pb.MetricBatch_builder{PodName: new("p2"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("c_sum"), Counter: new(float64(0))}.Build()}}.Build(),
 			},
 		}.Build()},
 	}.Build())
@@ -685,11 +690,11 @@ func TestGetControlMetrics_Aggregation(t *testing.T) {
 			Batches: []*pb.MetricBatch{
 				pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{
 					pb.MetricSample_builder{Name: new("g_avg"), Gauge: new(float64(10))}.Build(),
-					pb.MetricSample_builder{Name: new("c_sum"), Gauge: new(float64(10))}.Build(), // Diff=10, Rate=1.0
+					pb.MetricSample_builder{Name: new("c_sum"), Counter: new(float64(10))}.Build(), // Diff=10, Rate=1.0
 				}}.Build(),
 				pb.MetricBatch_builder{PodName: new("p2"), Samples: []*pb.MetricSample{
 					pb.MetricSample_builder{Name: new("g_avg"), Gauge: new(float64(30))}.Build(),
-					pb.MetricSample_builder{Name: new("c_sum"), Gauge: new(float64(20))}.Build(), // Diff=20, Rate=2.0
+					pb.MetricSample_builder{Name: new("c_sum"), Counter: new(float64(20))}.Build(), // Diff=20, Rate=2.0
 				}}.Build(),
 			},
 		}.Build()},
@@ -1708,7 +1713,8 @@ func TestGetControlMetrics_SlidingWindow(t *testing.T) {
 					Name: new("m_instant"), Aggregation: podAggregation("Avg"),
 				}.Build(),
 				pb.MetricDefinition_builder{
-					Name: new("c_avg"), Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Avg")}.Build(),
+					Name:        new("c_avg"),
+					Aggregation: podRateAggregation("Avg"),
 				}.Build(),
 			},
 		}.Build(),
@@ -1721,7 +1727,7 @@ func TestGetControlMetrics_SlidingWindow(t *testing.T) {
 		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
 		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new("ns"), Name: new("p1"), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{
 			pb.MetricSample_builder{Name: new("m_instant"), Gauge: new(float64(10))}.Build(),
-			pb.MetricSample_builder{Name: new("c_avg"), Gauge: new(float64(0))}.Build(),
+			pb.MetricSample_builder{Name: new("c_avg"), Counter: new(float64(0))}.Build(),
 		}}.Build()}}.Build()},
 	}.Build())
 
@@ -1732,7 +1738,7 @@ func TestGetControlMetrics_SlidingWindow(t *testing.T) {
 		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
 		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new("ns"), Name: new("p1"), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{
 			pb.MetricSample_builder{Name: new("m_instant"), Gauge: new(float64(20))}.Build(),
-			pb.MetricSample_builder{Name: new("c_avg"), Gauge: new(float64(10))}.Build(), // Rate = 10/30 = 0.333
+			pb.MetricSample_builder{Name: new("c_avg"), Counter: new(float64(10))}.Build(), // Rate = 10/30 = 0.333
 		}}.Build()}}.Build()},
 	}.Build())
 
@@ -2565,7 +2571,12 @@ func TestIngestMetrics_Global(t *testing.T) {
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{Name: new("g_sum")}.Build(),
-				pb.MetricDefinition_builder{Name: new("c_sum"), Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Sum")}.Build()}.Build(),
+				pb.MetricDefinition_builder{
+					Name: new("c_sum"),
+					Aggregation: pb.Aggregation_builder{
+						Temporal: pb.TemporalAggregation_builder{Op: new("Rate"), Window: durationpb.New(time.Minute)}.Build(),
+					}.Build(),
+				}.Build(),
 			},
 		}.Build(),
 	}.Build())
@@ -2576,7 +2587,7 @@ func TestIngestMetrics_Global(t *testing.T) {
 	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
 		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
 		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new("ns"), Name: new("p1"), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new(""), Samples: []*pb.MetricSample{
-			pb.MetricSample_builder{Name: new("c_sum"), Gauge: new(float64(0))}.Build(),
+			pb.MetricSample_builder{Name: new("c_sum"), Counter: new(float64(0))}.Build(),
 		}}.Build()}}.Build()},
 	}.Build())
 
@@ -2586,7 +2597,7 @@ func TestIngestMetrics_Global(t *testing.T) {
 		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
 		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new("ns"), Name: new("p1"), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new(""), Samples: []*pb.MetricSample{
 			pb.MetricSample_builder{Name: new("g_sum"), Gauge: new(float64(100))}.Build(),
-			pb.MetricSample_builder{Name: new("c_sum"), Gauge: new(float64(10))}.Build(), // Rate = 1.0
+			pb.MetricSample_builder{Name: new("c_sum"), Counter: new(float64(10))}.Build(), // Rate = 1.0
 		}}.Build()}}.Build()},
 	}.Build())
 
@@ -2921,7 +2932,7 @@ func TestSeriesAggregationOperators(t *testing.T) {
 	}
 }
 
-func TestIntent_RateCalculation(t *testing.T) {
+func TestRateCalculation(t *testing.T) {
 	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
 	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
 	defer cleanup()
@@ -2932,7 +2943,7 @@ func TestIntent_RateCalculation(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("rps"), Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Sum")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("rps"), Aggregation: podRateAggregation("Sum")}.Build(),
 			},
 		}.Build(),
 	}.Build())
@@ -2949,7 +2960,7 @@ func TestIntent_RateCalculation(t *testing.T) {
 		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
 		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
 			Namespace: new("ns"), Name: new("p1"),
-			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("rps"), Gauge: new(float64(100))}.Build()}}.Build()},
+			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("rps"), Counter: new(float64(100))}.Build()}}.Build()},
 		}.Build()},
 	}.Build())
 
@@ -2960,7 +2971,7 @@ func TestIntent_RateCalculation(t *testing.T) {
 		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
 		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
 			Namespace: new("ns"), Name: new("p1"),
-			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("rps"), Gauge: new(float64(110))}.Build()}}.Build()},
+			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("rps"), Counter: new(float64(110))}.Build()}}.Build()},
 		}.Build()},
 	}.Build())
 
@@ -2980,7 +2991,7 @@ func TestIntent_RateCalculation(t *testing.T) {
 	}
 }
 
-func TestIntent_RateCalculation_CounterReset(t *testing.T) {
+func TestRateCalculationCounterReset(t *testing.T) {
 	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
 	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
 	defer cleanup()
@@ -2991,7 +3002,7 @@ func TestIntent_RateCalculation_CounterReset(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("rps"), Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Sum")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("rps"), Aggregation: podRateAggregation("Sum")}.Build(),
 			},
 		}.Build(),
 	}.Build())
@@ -3038,119 +3049,7 @@ func TestIntent_RateCalculation_CounterReset(t *testing.T) {
 	}
 }
 
-func TestIntent_RateCalculation_Instantaneous(t *testing.T) {
-	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
-	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
-	defer cleanup()
-	ctx := context.Background()
-
-	// A zero window is valid: the rate is computed between the last two
-	// samples.
-	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("p1")}.Build()
-	if _, err := client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
-		Policy: pb.Policy_builder{
-			Id: id,
-			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("rps"), Rate: pb.Rate_builder{Window: durationpb.New(0), Aggregation: new("Sum")}.Build()}.Build(),
-			},
-		}.Build(),
-	}.Build()); err != nil {
-		t.Fatalf("CreatePolicy() with a zero rate window: %v", err)
-	}
-
-	client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{
-		Id: id,
-		Workload: pb.Workload_builder{
-			Pods: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build()}}.Build(),
-	}.Build())
-
-	ingestCounter := func(value float64) {
-		ts := clk.Now().Unix()
-		client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-			ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-			PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
-				Namespace: new("ns"), Name: new("p1"),
-				Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("rps"), Counter: new(value)}.Build()}}.Build()},
-			}.Build()},
-		}.Build())
-	}
-
-	// T0
-	ingestCounter(0)
-	// T1 (10s later)
-	clk.Advance(10 * time.Second)
-	ingestCounter(100)
-	// T2 (30s later)
-	clk.Advance(20 * time.Second)
-	ingestCounter(500)
-
-	memStore.CalculateAll()
-	res := getControlMetrics(t, ctx, client, id)
-
-	// Rate = (500 - 100) / 20s = 20.0, rather than (500 - 0) / 30s.
-	wantRes := pb.GetControlMetricsResponse_builder{
-		Timestamp:     timestamppb.New(time.Unix(clk.Now().Unix(), 0)),
-		ReadyReplicas: new(int32(1)),
-		ControlMetrics: pb.ControlMetrics_builder{
-			Values: map[string]float64{"rps": 20.0},
-		}.Build(),
-	}.Build()
-	if diff := cmp.Diff(wantRes, res, protocmp.Transform(), protocmp.IgnoreDefaultScalars(), cmpopts.EquateApprox(0, 0.01), sortLabelledMetrics); diff != "" {
-		t.Errorf("ControlMetrics mismatch (-want +got):\n%s", diff)
-	}
-}
-
-func TestIntent_Validation(t *testing.T) {
-	_, client, cleanup := setupFunctionalGRPCServer(t, clock.RealClock{})
-	defer cleanup()
-	ctx := context.Background()
-
-	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("p1")}.Build()
-
-	tests := []struct {
-		name   string
-		metric *pb.MetricDefinition
-	}{
-		{
-			name: "Multiple Intents",
-			metric: pb.MetricDefinition_builder{
-				Name:        new("m1"),
-				Aggregation: pb.Aggregation_builder{}.Build(),
-				Rate:        pb.Rate_builder{Window: durationpb.New(time.Minute)}.Build(),
-			}.Build(),
-		},
-		{
-			name: "Rate Missing Window",
-			metric: pb.MetricDefinition_builder{
-				Name: new("m1"),
-				Rate: pb.Rate_builder{Aggregation: new("Sum")}.Build(),
-			}.Build(),
-		},
-		{
-			name: "Rate Negative Window",
-			metric: pb.MetricDefinition_builder{
-				Name: new("m1"),
-				Rate: pb.Rate_builder{Window: durationpb.New(-time.Second)}.Build(),
-			}.Build(),
-		},
-	}
-
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			_, err := client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
-				Policy: pb.Policy_builder{
-					Id:      id,
-					Metrics: []*pb.MetricDefinition{tc.metric},
-				}.Build(),
-			}.Build())
-			if status.Code(err) != codes.InvalidArgument {
-				t.Errorf("Expected InvalidArgument for %s, got %v", tc.name, err)
-			}
-		})
-	}
-}
-
-func TestIntent_PodScope_Rate(t *testing.T) {
+func TestPodRateCalculation(t *testing.T) {
 	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
 	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
 	defer cleanup()
@@ -3161,7 +3060,12 @@ func TestIntent_PodScope_Rate(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("c_rate"), Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Avg")}.Build(), Scope: new("Pod")}.Build(),
+				pb.MetricDefinition_builder{
+					Name: new("c_rate"),
+					Aggregation: pb.Aggregation_builder{
+						Temporal: pb.TemporalAggregation_builder{Op: new("Rate"), Window: durationpb.New(time.Minute)}.Build(),
+					}.Build(),
+				}.Build(),
 			},
 		}.Build(),
 	}.Build())
@@ -3173,14 +3077,14 @@ func TestIntent_PodScope_Rate(t *testing.T) {
 	ts := clk.Now().Unix()
 	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
 		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new("ns"), Name: new("p1"), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("pod1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("c_rate"), Gauge: new(float64(0))}.Build()}}.Build()}}.Build()},
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new("ns"), Name: new("p1"), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("pod1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("c_rate"), Counter: new(float64(0))}.Build()}}.Build()}}.Build()},
 	}.Build())
 
 	clk.Advance(10 * time.Second)
 	ts = clk.Now().Unix()
 	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
 		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new("ns"), Name: new("p1"), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("pod1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("c_rate"), Gauge: new(float64(10))}.Build()}}.Build()}}.Build()},
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new("ns"), Name: new("p1"), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("pod1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("c_rate"), Counter: new(float64(10))}.Build()}}.Build()}}.Build()},
 	}.Build())
 
 	memStore.CalculateAll()
@@ -3620,15 +3524,6 @@ func TestValidateMetricDefinition_Aggregation(t *testing.T) {
 			metric: pb.MetricDefinition_builder{
 				Name:  new("m"),
 				Scope: new("Pod"),
-			}.Build(),
-			wantErr: true,
-		},
-		{
-			name: "mutually exclusive with Rate",
-			metric: pb.MetricDefinition_builder{
-				Name:        new("m"),
-				Rate:        pb.Rate_builder{Window: durationpb.New(time.Minute)}.Build(),
-				Aggregation: pb.Aggregation_builder{}.Build(),
 			}.Build(),
 			wantErr: true,
 		},

@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"maps"
-	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -30,6 +29,18 @@ func podAggregation(op string) *pb.Aggregation {
 	}.Build()
 }
 
+func podRateAggregation(op string) *pb.Aggregation {
+	return pb.Aggregation_builder{
+		Temporal: pb.TemporalAggregation_builder{
+			Op:     new("Rate"),
+			Window: durationpb.New(time.Minute),
+		}.Build(),
+		Series: []*pb.SeriesAggregation{
+			pb.SeriesAggregation_builder{Op: new(op), Label: new(label.Pod)}.Build(),
+		},
+	}.Build()
+}
+
 func TestMetricCalculations(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -41,19 +52,19 @@ func TestMetricCalculations(t *testing.T) {
 		{
 			name: "Counters: Rate Calculation (Avg)",
 			metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("requests"), Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Avg")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("requests"), Aggregation: podRateAggregation("Avg")}.Build(),
 			},
 			workload: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build(), pb.PodState_builder{Name: new("p2"), IsReady: new(true)}.Build()},
 			ingest: func(s *MemoryStore, clk *clock.FakeClock, ns, pol string) {
 				// T0
-				ingest(s, clk.Now().Unix(), ns, pol, "p1", "requests", 100)
-				ingest(s, clk.Now().Unix(), ns, pol, "p2", "requests", 200)
+				ingestCounter(s, clk.Now().Unix(), ns, pol, "p1", "requests", 100)
+				ingestCounter(s, clk.Now().Unix(), ns, pol, "p2", "requests", 200)
 				// T1 (+10s)
 				clk.Advance(10 * time.Second)
 				// p1: +20 in 10s = 2.0 req/s
 				// p2: +40 in 10s = 4.0 req/s
-				ingest(s, clk.Now().Unix(), ns, pol, "p1", "requests", 120)
-				ingest(s, clk.Now().Unix(), ns, pol, "p2", "requests", 240)
+				ingestCounter(s, clk.Now().Unix(), ns, pol, "p1", "requests", 120)
+				ingestCounter(s, clk.Now().Unix(), ns, pol, "p2", "requests", 240)
 			},
 			// Avg(2.0, 4.0) = 3.0
 			want: map[string]float64{"requests": 3.0},
@@ -61,15 +72,15 @@ func TestMetricCalculations(t *testing.T) {
 		{
 			name: "Counters: Rate Calculation (Sum)",
 			metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("requests"), Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Sum")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("requests"), Aggregation: podRateAggregation("Sum")}.Build(),
 			},
 			workload: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build(), pb.PodState_builder{Name: new("p2"), IsReady: new(true)}.Build()},
 			ingest: func(s *MemoryStore, clk *clock.FakeClock, ns, pol string) {
-				ingest(s, clk.Now().Unix(), ns, pol, "p1", "requests", 100)
-				ingest(s, clk.Now().Unix(), ns, pol, "p2", "requests", 200)
+				ingestCounter(s, clk.Now().Unix(), ns, pol, "p1", "requests", 100)
+				ingestCounter(s, clk.Now().Unix(), ns, pol, "p2", "requests", 200)
 				clk.Advance(10 * time.Second)
-				ingest(s, clk.Now().Unix(), ns, pol, "p1", "requests", 120)
-				ingest(s, clk.Now().Unix(), ns, pol, "p2", "requests", 240)
+				ingestCounter(s, clk.Now().Unix(), ns, pol, "p1", "requests", 120)
+				ingestCounter(s, clk.Now().Unix(), ns, pol, "p2", "requests", 240)
 			},
 			// Sum(2.0, 4.0) = 6.0
 			want: map[string]float64{"requests": 6.0},
@@ -77,7 +88,7 @@ func TestMetricCalculations(t *testing.T) {
 		{
 			name: "Counters: Rate Calculation (Reset)",
 			metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("requests"), Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Sum")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("requests"), Aggregation: podRateAggregation("Sum")}.Build(),
 			},
 			workload: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build()},
 			ingest: func(s *MemoryStore, clk *clock.FakeClock, ns, pol string) {
@@ -120,17 +131,17 @@ func TestMetricCalculations(t *testing.T) {
 		{
 			name: "Counters: Rapid Updates (Same Timestamp)",
 			metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("reqs"), Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Sum")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("reqs"), Aggregation: podRateAggregation("Sum")}.Build(),
 			},
 			workload: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build()},
 			ingest: func(s *MemoryStore, clk *clock.FakeClock, ns, pol string) {
 				t0 := clk.Now().Unix()
-				ingest(s, t0, ns, pol, "p1", "reqs", 100)
-				ingest(s, t0, ns, pol, "p1", "reqs", 150) // Same timestamp: ignored, the first sample wins.
+				ingestCounter(s, t0, ns, pol, "p1", "reqs", 100)
+				ingestCounter(s, t0, ns, pol, "p1", "reqs", 150) // Same timestamp: ignored, the first sample wins.
 
 				clk.Advance(10 * time.Second)
 				t1 := clk.Now().Unix()
-				ingest(s, t1, ns, pol, "p1", "reqs", 250) // diff = 250 - 100 = 150. rate = 150/10 = 15
+				ingestCounter(s, t1, ns, pol, "p1", "reqs", 250) // diff = 250 - 100 = 150. rate = 150/10 = 15
 			},
 			want: map[string]float64{"reqs": 15.0},
 		},
@@ -814,132 +825,6 @@ func TestPodScopedDecayingHistogram(t *testing.T) {
 	}
 }
 
-func TestContainerResourceRequestWeighting(t *testing.T) {
-	start := time.Unix(1000, 0)
-	clk := &clock.FakeClock{CurrentTime: start}
-	// The pods started long enough ago to be past their CPU initialization
-	// period, so that every cpu sample counts.
-	podStart := timestamppb.New(start.Add(-time.Hour))
-	s := NewMemoryStoreWithClock(clk)
-	ns, pol := "default", "weighted-pol"
-	id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(pol)}.Build()
-
-	policy := pb.Policy_builder{
-		Id: id,
-		Metrics: []*pb.MetricDefinition{
-			pb.MetricDefinition_builder{
-				// Pod scope: container samples are weighted by their requests.
-				Name:  new("cpu_util"),
-				Scope: new("Pod"),
-				Rate:  pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Avg")}.Build(),
-			}.Build(),
-			pb.MetricDefinition_builder{
-				// PodContainer scope: raw per-container values, no weighting.
-				Name:  new("cpu_raw"),
-				Scope: new("PodContainer"),
-				Rate:  pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Avg")}.Build(),
-			}.Build(),
-		},
-		Workload: pb.WorkloadRef_builder{Name: new("app")}.Build(),
-	}.Build()
-	s.UpdatePolicy("default", true, policy)
-
-	s.UpdateWorkload(pb.UpdateWorkloadRequest_builder{
-		Id: id,
-		Workload: pb.Workload_builder{Pods: []*pb.PodState{
-			pb.PodState_builder{
-				Name:      new("p1"),
-				IsReady:   new(true),
-				StartTime: podStart,
-				Containers: []*pb.ContainerState{
-					pb.ContainerState_builder{Name: new("c1"), Requests: map[string]string{"cpu": "100m"}}.Build(),
-					pb.ContainerState_builder{Name: new("c2"), Requests: map[string]string{"cpu": "300m"}}.Build(),
-				},
-			}.Build(),
-			pb.PodState_builder{
-				Name:      new("p2"),
-				IsReady:   new(true),
-				StartTime: podStart,
-				Containers: []*pb.ContainerState{
-					pb.ContainerState_builder{Name: new("c1"), Requests: map[string]string{"cpu": "200m"}}.Build(),
-					// c2 has no cpu request: it is left out of the weighted pod
-					// value, but reported as is at PodContainer scope.
-					pb.ContainerState_builder{Name: new("c2"), Requests: map[string]string{"memory": "100Mi"}}.Build(),
-				},
-			}.Build(),
-			pb.PodState_builder{
-				// No container declares a cpu request, as with pods sized by
-				// pod-level resources only.
-				Name:      new("p3"),
-				IsReady:   new(true),
-				StartTime: podStart,
-				Containers: []*pb.ContainerState{
-					pb.ContainerState_builder{Name: new("c1")}.Build(),
-					pb.ContainerState_builder{Name: new("c2")}.Build(),
-				},
-			}.Build(),
-		}}.Build(),
-	}.Build())
-
-	ts0 := clk.Now().Unix()
-	for _, m := range []string{"cpu_util", "cpu_raw"} {
-		for _, pc := range [][2]string{{"p1", "c1"}, {"p1", "c2"}, {"p2", "c1"}, {"p2", "c2"}, {"p3", "c1"}, {"p3", "c2"}} {
-			ingestResource(s, ts0, ns, pol, pc[0], pc[1], m, "cpu", 0)
-		}
-	}
-	clk.Advance(time.Second)
-	ts := clk.Now().Unix()
-	for _, m := range []string{"cpu_util", "cpu_raw"} {
-		ingestResource(s, ts, ns, pol, "p1", "c1", m, "cpu", 0.5)
-		ingestResource(s, ts, ns, pol, "p1", "c2", m, "cpu", 0.1)
-		ingestResource(s, ts, ns, pol, "p2", "c1", m, "cpu", 0.4)
-		ingestResource(s, ts, ns, pol, "p2", "c2", m, "cpu", 0.9)
-		ingestResource(s, ts, ns, pol, "p3", "c1", m, "cpu", 0.3)
-		ingestResource(s, ts, ns, pol, "p3", "c2", m, "cpu", 0.6)
-	}
-
-	s.CalculateAll()
-	res, ok := s.GetControlMetrics(id)
-	if !ok {
-		t.Fatalf("No control metrics")
-	}
-	cm := res.GetControlMetrics()
-
-	// p1: 0.5*(100/400) + 0.1*(300/400) = 0.2
-	if got, want := cm.GetPodMetrics()["p1"].GetValues()["cpu_util"], 0.2; math.Abs(got-want) > 1e-9 {
-		t.Errorf("Pod p1 weighted value: Want %f, Got %f", want, got)
-	}
-	// p2: c2 is left out of the weighted value, so c1 carries the full weight: 0.4*(200/200) = 0.4
-	if got, want := cm.GetPodMetrics()["p2"].GetValues()["cpu_util"], 0.4; math.Abs(got-want) > 1e-9 {
-		t.Errorf("Pod p2 weighted value: Want %f, Got %f", want, got)
-	}
-	// p3: no container is weightable, so there is no pod value.
-	if _, exists := cm.GetPodMetrics()["p3"]; exists {
-		t.Errorf("Pod p3 has no cpu request, it should have no weighted pod value")
-	}
-
-	// At PodContainer scope every container reports its raw (unweighted)
-	// value, whether or not it declares a request.
-	for _, tc := range []struct {
-		pod, container string
-		want           float64
-	}{
-		{"p1", "c2", 0.1},
-		{"p2", "c2", 0.9},
-		{"p3", "c1", 0.3},
-		{"p3", "c2", 0.6},
-	} {
-		pcm, ok := cm.GetPodContainerMetrics()[tc.pod]
-		if !ok || pcm.GetContainerMetrics()[tc.container] == nil {
-			t.Errorf("Container %s/%s missing from the breakdown", tc.pod, tc.container)
-			continue
-		}
-		if got := pcm.GetContainerMetrics()[tc.container].GetValues()["cpu_raw"]; math.Abs(got-tc.want) > 1e-9 {
-			t.Errorf("Container %s/%s value: Want %f, Got %f", tc.pod, tc.container, tc.want, got)
-		}
-	}
-}
-
 func TestVerticalResourceArbitration(t *testing.T) {
 	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
 	s := NewMemoryStoreWithClock(clk)
@@ -1164,26 +1049,6 @@ func TestLabelledResourceArbitration(t *testing.T) {
 			t.Errorf("burst-ppv status labelled resources = %v, want [%v]", gotBurst, dryRunLCR)
 		}
 	})
-}
-
-func ingestResource(s *MemoryStore, ts int64, ns, pol, pod, container, metric, resourceName string, val float64) {
-	s.AddBatch(pb.IngestMetricsRequest_builder{
-		ClusterName: new("default"),
-		Timestamp:   timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
-			Namespace: new(ns), Name: new(pol),
-			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{
-				PodName:       new(pod),
-				ContainerName: new(container),
-				Samples: []*pb.MetricSample{pb.MetricSample_builder{
-					Name:         new(metric),
-					ResourceName: new(resourceName),
-					Gauge:        new(val),
-					Timestamp:    timestamppb.New(time.Unix(ts, 0)),
-				}.Build()},
-			}.Build()},
-		}.Build()},
-	}.Build())
 }
 
 // ingestOwned ingests a sample of a metric owned by a recommender.

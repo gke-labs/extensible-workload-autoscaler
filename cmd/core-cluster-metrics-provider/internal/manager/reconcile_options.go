@@ -132,7 +132,7 @@ func buildPromQLScrapingOptions(
 		return nil, err
 	}
 
-	if err := validatePromQLMetricIntent(m, metricType); err != nil {
+	if err := validatePromQLMetricAggregation(m, metricType); err != nil {
 		return nil, err
 	}
 
@@ -161,10 +161,7 @@ func buildPromQLScrapingOptions(
 	}, nil
 }
 
-func validatePromQLMetricIntent(m *pb.MetricDefinition, metricType string) error {
-	if m.HasRate() {
-		return promqlSpecError("promql provider does not support rate intent for metric %q (compute rate in PromQL instead)", m.GetName())
-	}
+func validatePromQLMetricAggregation(m *pb.MetricDefinition, metricType string) error {
 	if m.GetAggregation().GetTemporal().GetOp() == opRate {
 		return promqlSpecError("promql provider does not support %s temporal aggregation for metric %q (compute rate in PromQL instead)", opRate, m.GetName())
 	}

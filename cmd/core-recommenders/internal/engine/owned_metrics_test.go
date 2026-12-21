@@ -451,11 +451,9 @@ func TestSyncRecommenderMetricsPerPodVerticalRejectsNonDecaying(t *testing.T) {
 			}.Build(),
 		},
 		{
-			name: "rate_metric_rejected",
+			name: "omitted_aggregation_metric_rejected",
 			metric: pb.MetricDefinition_builder{
-				Name:  new("pod_cpu_custom"),
-				Scope: new("PodContainer"),
-				Rate:  pb.Rate_builder{Window: durationpb.New(time.Minute)}.Build(),
+				Name: new("pod_cpu_custom"),
 			}.Build(),
 		},
 	}

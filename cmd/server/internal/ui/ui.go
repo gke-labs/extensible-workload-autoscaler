@@ -350,7 +350,7 @@ const pageTemplate = `
             return '<span class="tag tag-owner">' + owner + '</span>';
         }
 
-        // describeMetric extracts the intent of a metric definition for display.
+        // describeMetric extracts the aggregation configuration of a metric definition for display.
         function describeMetric(def, defaultScope) {
             def = def || {};
             const d = {
@@ -361,11 +361,7 @@ const pageTemplate = `
                 params: '',
             };
 
-            if (def.rate) {
-                d.intent = 'Rate';
-                d.agg = def.rate.aggregation || 'Sum';
-                d.config = 'Window: ' + formatDuration(def.rate.window);
-            } else if (def.aggregation || def.name) {
+            if (def.aggregation || def.name) {
                 d.intent = 'Aggregation';
                 const t = def.aggregation && def.aggregation.temporal;
                 d.agg = t ? (t.op || 'Last') : 'Last';

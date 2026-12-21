@@ -86,14 +86,16 @@ func apply(t *testing.T, ser *model.Series) model.Sample {
 // newRatePolicy returns a policy with a single rate metric, computed over a
 // one minute window.
 func newRatePolicy(name string) *pb.Policy {
-	return newRateWindowPolicy(name, time.Minute)
-}
-
-// newRateWindowPolicy returns a policy with a single rate metric, computed
-// over the given window.
-func newRateWindowPolicy(name string, window time.Duration) *pb.Policy {
 	return pb.Policy_builder{Metrics: []*pb.MetricDefinition{
-		pb.MetricDefinition_builder{Name: new(name), Rate: pb.Rate_builder{Window: durationpb.New(window)}.Build()}.Build(),
+		pb.MetricDefinition_builder{
+			Name: new(name),
+			Aggregation: pb.Aggregation_builder{
+				Temporal: pb.TemporalAggregation_builder{
+					Op:     new("Rate"),
+					Window: durationpb.New(time.Minute),
+				}.Build(),
+			}.Build(),
+		}.Build(),
 	}}.Build()
 }
 
@@ -133,8 +135,8 @@ func TestIngest_RateDefaultsToIngestTime(t *testing.T) {
 	policy := newRatePolicy("reqs")
 	ms := NewMetricStore()
 
-	ingestSample(t, ms, policy, newSample("reqs", noTimestamp, 0), t0)
-	ingestSample(t, ms, policy, newSample("reqs", noTimestamp, 100), at(10*time.Second))
+	ingestSample(t, ms, policy, newCounterSample("reqs", noTimestamp, 0), t0)
+	ingestSample(t, ms, policy, newCounterSample("reqs", noTimestamp, 100), at(10*time.Second))
 
 	ser := onlySeries(t, ms, "reqs")
 	if got, want := apply(t, ser).Value, 10.0; got != want {
@@ -178,36 +180,6 @@ func TestIngest_CounterReset(t *testing.T) {
 	}
 }
 
-func TestIngest_InstantaneousRate(t *testing.T) {
-	// A zero window computes the rate between the last two samples.
-	policy := newRateWindowPolicy("reqs", 0)
-	ms := NewMetricStore()
-
-	ingestSample(t, ms, policy, newCounterSample("reqs", t0, 0), t0)
-	ingestSample(t, ms, policy, newCounterSample("reqs", at(10*time.Second), 100), at(10*time.Second))
-	ingestSample(t, ms, policy, newCounterSample("reqs", at(30*time.Second), 500), at(30*time.Second))
-
-	ser := onlySeries(t, ms, "reqs")
-	// (500 - 100) / 20s, rather than (500 - 0) / 30s.
-	if got, want := apply(t, ser).Value, 20.0; got != want {
-		t.Errorf("rate = %v, want %v", got, want)
-	}
-}
-
-func TestIngest_GaugeDecreaseIsNotAReset(t *testing.T) {
-	policy := newRatePolicy("temperature")
-	ms := NewMetricStore()
-
-	// A gauge may go down: its rate of change is simply negative.
-	ingestSample(t, ms, policy, newSample("temperature", t0, 100), t0)
-	ingestSample(t, ms, policy, newSample("temperature", at(10*time.Second), 20), at(10*time.Second))
-
-	ser := onlySeries(t, ms, "temperature")
-	if got, want := apply(t, ser).Value, -8.0; got != want {
-		t.Errorf("rate = %v, want %v", got, want)
-	}
-}
-
 func TestIngest_CounterAsGauge(t *testing.T) {
 	// A gauge metric fed with a counter reports its latest value, i.e. the
 	// total counted so far.
@@ -241,7 +213,7 @@ func TestIngest_SampleWithoutDataIsDropped(t *testing.T) {
 }
 
 func TestIngest_SampleOfAnotherTypeIsDropped(t *testing.T) {
-	policy := newRatePolicy("reqs")
+	policy := newGaugePolicy("reqs")
 	ms := NewMetricStore()
 
 	ingestSample(t, ms, policy, newSample("reqs", t0, 0), t0)
@@ -255,8 +227,8 @@ func TestIngest_SampleOfAnotherTypeIsDropped(t *testing.T) {
 	// another type than the series, and is dropped without keeping the series
 	// alive.
 	ingestSample(t, ms, policy, newCounterSample("reqs", at(20*time.Second), 1000), at(20*time.Second))
-	if got, want := apply(t, ser).Value, 10.0; got != want {
-		t.Errorf("rate = %v, want %v", got, want)
+	if got, want := apply(t, ser).Value, 100.0; got != want {
+		t.Errorf("value = %v, want %v", got, want)
 	}
 	if got, want := ser.LastRaw.Timestamp, at(10*time.Second); !got.Equal(want) {
 		t.Errorf("LastRaw.Timestamp = %v, want %v", got, want)
@@ -301,8 +273,8 @@ func TestIngest_LaggingSource(t *testing.T) {
 
 	// The source lags 90s behind the collection, more than the rate window.
 	const lag = 90 * time.Second
-	ingestSample(t, ms, policy, newSample("reqs", at(-lag), 0), t0)
-	ingestSample(t, ms, policy, newSample("reqs", at(30*time.Second-lag), 300), at(30*time.Second))
+	ingestSample(t, ms, policy, newCounterSample("reqs", at(-lag), 0), t0)
+	ingestSample(t, ms, policy, newCounterSample("reqs", at(30*time.Second-lag), 300), at(30*time.Second))
 
 	ser := onlySeries(t, ms, "reqs")
 	// The window follows the source's clock, so the rate is still computed,
@@ -325,8 +297,8 @@ func TestIngest_LeadingSource(t *testing.T) {
 	// The source's clock runs 15s ahead of the collector's, and the source
 	// measures every 8s while the collector scrapes every 10s.
 	const skew = 15 * time.Second
-	ingestSample(t, ms, policy, newSample("reqs", at(skew), 1), t0)
-	ingestSample(t, ms, policy, newSample("reqs", at(skew+8*time.Second), 2), at(10*time.Second))
+	ingestSample(t, ms, policy, newCounterSample("reqs", at(skew), 1), t0)
+	ingestSample(t, ms, policy, newCounterSample("reqs", at(skew+8*time.Second), 2), at(10*time.Second))
 
 	// The rate is computed over the source's measurement interval, not over
 	// the collection interval.
@@ -394,10 +366,10 @@ func TestIngestSameTimestampRecorded(t *testing.T) {
 	policy := newRatePolicy("reqs")
 	ms := NewMetricStore()
 
-	ingestSample(t, ms, policy, newSample("reqs", t0, 0), t0)
-	ingestSample(t, ms, policy, newSample("reqs", at(10*time.Second), 100), at(10*time.Second))
+	ingestSample(t, ms, policy, newCounterSample("reqs", t0, 0), t0)
+	ingestSample(t, ms, policy, newCounterSample("reqs", at(10*time.Second), 100), at(10*time.Second))
 	// A sample carrying the same timestamp is recorded without resetting LastRawWindow.
-	ingestSample(t, ms, policy, newSample("reqs", at(10*time.Second), 200), at(20*time.Second))
+	ingestSample(t, ms, policy, newCounterSample("reqs", at(10*time.Second), 200), at(20*time.Second))
 
 	ser := onlySeries(t, ms, "reqs")
 	if got, want := apply(t, ser).Value, 20.0; got != want {
@@ -414,7 +386,7 @@ func TestIngestSameTimestampRecorded(t *testing.T) {
 	}
 
 	// An older timestamp is dropped.
-	ingestSample(t, ms, policy, newSample("reqs", at(5*time.Second), 300), at(30*time.Second))
+	ingestSample(t, ms, policy, newCounterSample("reqs", at(5*time.Second), 300), at(30*time.Second))
 	if got, want := apply(t, ser).Value, 20.0; got != want {
 		t.Errorf("after out of order: rate = %v, want %v", got, want)
 	}

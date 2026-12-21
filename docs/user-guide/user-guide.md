@@ -43,11 +43,10 @@ metrics into *control metrics* (see the [metrics design] and
 workload, though it can also remain sliced by label (such as per Pod or per
 node) for granular scaling decisions.
 
-Each metric configures how raw samples are aggregated using either the
-structured `aggregation` pipeline (`temporal` and `series` steps with operators
-such as `Avg`, `Sum`, `Min`, `Max`, and `Utilization`; if omitted, raw samples
-are kept as-is using their latest values) or the `rate` field for counters
-(whose `aggregation` field accepts `"Avg"`, `"Sum"`, `"Max"`, or `"Min"`).
+Each metric configures how raw samples are aggregated using the structured
+`aggregation` pipeline (`temporal` and `series` steps with operators such as
+`Avg`, `Sum`, `Min`, `Max`, `Rate`, and `Utilization`). If omitted, raw samples
+are kept as-is using their latest values.
 
 ### Defining recommenders
 
@@ -141,9 +140,9 @@ This example scales based on Prometheus application metrics. The target
 endpoint.
 
 The `http_requests_total` counter is transformed into a queries-per-second (QPS)
-metric using a `rate` transformation over a 1 minute window. The per-Pod QPS
-values are then averaged across Pods to obtain the average QPS per Pod of the
-Deployment.
+metric using a `Rate` temporal aggregation over a 1 minute window. The per-Pod
+QPS values are then averaged across Pods to obtain the average QPS per Pod of
+the Deployment.
 
 The `linear` recommender computes a replica count to keep this average at a
 target value of 10 QPS per Pod.
@@ -170,9 +169,13 @@ spec:
       params:
         metric: "http_requests_total"
         port: "8080"
-      rate:
-        window: "1m"
-        aggregation: "Avg" # Average QPS per Pod
+      aggregation:
+        temporal:
+          op: "Rate"
+          window: "1m"
+        series:
+          - op: "Avg" # Average QPS per Pod
+            label: "xas.dev/pod"
 
   scaling:
     - recommender: "linear"

@@ -33,6 +33,18 @@ func podAggregation(op string) *pb.Aggregation {
 	}.Build()
 }
 
+func podRateAggregation(op string) *pb.Aggregation {
+	return pb.Aggregation_builder{
+		Temporal: pb.TemporalAggregation_builder{
+			Op:     new("Rate"),
+			Window: durationpb.New(time.Minute),
+		}.Build(),
+		Series: []*pb.SeriesAggregation{
+			pb.SeriesAggregation_builder{Op: new(op), Label: new(label.Pod)}.Build(),
+		},
+	}.Build()
+}
+
 const bufSize = 1024 * 1024
 
 func init() {
@@ -111,7 +123,7 @@ func TestServerEndToEndGRPC(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id:       pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(),
 			Workload: pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("web-app"), Namespace: new(ns)}.Build(),
-			Metrics:  []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu_avg"), Provider: new("kubelet"), Params: map[string]string{"type": "cpu"}, Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Avg")}.Build()}.Build()},
+			Metrics:  []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu_avg"), Provider: new("kubelet"), Params: map[string]string{"type": "cpu"}, Aggregation: podRateAggregation("Avg")}.Build()},
 
 			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("cpu"), Mode: new("Active"), Type: new("Linear"), Params: map[string]string{"metric": "cpu_avg", "target": "0.5"}}.Build()},
 			MinReplicas: new(int32(2)), MaxReplicas: new(int32(10)),
@@ -133,8 +145,8 @@ func TestServerEndToEndGRPC(t *testing.T) {
 			pb.PolicyMetricBatch_builder{
 				Namespace: new(ns), Name: new(policyName),
 				Batches: []*pb.MetricBatch{
-					pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Gauge: new(float64(100)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
-					pb.MetricBatch_builder{PodName: new("p2"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Gauge: new(float64(100)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
+					pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Counter: new(float64(100)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
+					pb.MetricBatch_builder{PodName: new("p2"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Counter: new(float64(100)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
 				},
 			}.Build(),
 		},
@@ -150,8 +162,8 @@ func TestServerEndToEndGRPC(t *testing.T) {
 			pb.PolicyMetricBatch_builder{
 				Namespace: new(ns), Name: new(policyName),
 				Batches: []*pb.MetricBatch{
-					pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Gauge: new(float64(108)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
-					pb.MetricBatch_builder{PodName: new("p2"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Gauge: new(float64(108)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
+					pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Counter: new(float64(108)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
+					pb.MetricBatch_builder{PodName: new("p2"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Counter: new(float64(108)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
 				},
 			}.Build(),
 		},
@@ -227,7 +239,7 @@ func TestDistributedCollectionGRPC(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id:       pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(),
 			Workload: pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("dist-app"), Namespace: new(ns)}.Build(),
-			Metrics:  []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu_avg"), Provider: new("kubelet"), Params: map[string]string{"type": "cpu"}, Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Avg")}.Build()}.Build()},
+			Metrics:  []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu_avg"), Provider: new("kubelet"), Params: map[string]string{"type": "cpu"}, Aggregation: podRateAggregation("Avg")}.Build()},
 
 			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("cpu"), Type: new("Linear"), Params: map[string]string{"metric": "cpu_avg", "target": "0.5"}}.Build()},
 			MinReplicas: new(int32(1)), MaxReplicas: new(int32(20)),
@@ -250,10 +262,10 @@ func TestDistributedCollectionGRPC(t *testing.T) {
 			pb.PolicyMetricBatch_builder{
 				Namespace: new(ns), Name: new(policyName),
 				Batches: []*pb.MetricBatch{
-					pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Gauge: new(float64(100)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
-					pb.MetricBatch_builder{PodName: new("p2"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Gauge: new(float64(100)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
-					pb.MetricBatch_builder{PodName: new("p3"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Gauge: new(float64(100)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
-					pb.MetricBatch_builder{PodName: new("p4"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Gauge: new(float64(100)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
+					pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Counter: new(float64(100)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
+					pb.MetricBatch_builder{PodName: new("p2"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Counter: new(float64(100)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
+					pb.MetricBatch_builder{PodName: new("p3"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Counter: new(float64(100)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
+					pb.MetricBatch_builder{PodName: new("p4"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Counter: new(float64(100)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
 				},
 			}.Build(),
 		},
@@ -269,8 +281,8 @@ func TestDistributedCollectionGRPC(t *testing.T) {
 			pb.PolicyMetricBatch_builder{
 				Namespace: new(ns), Name: new(policyName),
 				Batches: []*pb.MetricBatch{
-					pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Gauge: new(float64(120)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
-					pb.MetricBatch_builder{PodName: new("p2"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Gauge: new(float64(120)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
+					pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Counter: new(float64(120)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
+					pb.MetricBatch_builder{PodName: new("p2"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Counter: new(float64(120)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
 				},
 			}.Build(),
 		},
@@ -286,8 +298,8 @@ func TestDistributedCollectionGRPC(t *testing.T) {
 			pb.PolicyMetricBatch_builder{
 				Namespace: new(ns), Name: new(policyName),
 				Batches: []*pb.MetricBatch{
-					pb.MetricBatch_builder{PodName: new("p3"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Gauge: new(float64(124)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
-					pb.MetricBatch_builder{PodName: new("p4"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Gauge: new(float64(124)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
+					pb.MetricBatch_builder{PodName: new("p3"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Counter: new(float64(124)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
+					pb.MetricBatch_builder{PodName: new("p4"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("cpu_avg"), Counter: new(float64(124)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build(),
 				},
 			}.Build(),
 		},
@@ -1465,7 +1477,7 @@ func TestPolicyMutationGRPC(t *testing.T) {
 	mustUpdatePolicy(t, client, pb.Policy_builder{
 		Id:          pid,
 		Workload:    pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new(ns)}.Build(),
-		Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Rate: pb.Rate_builder{Window: durationpb.New(time.Minute)}.Build()}.Build()}, // Changed to Rate
+		Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Aggregation: podRateAggregation("Sum")}.Build()}, // Changed to Rate
 		MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
 		Etag: new(stored.GetEtag()),
 	}.Build())
@@ -1476,7 +1488,7 @@ func TestPolicyMutationGRPC(t *testing.T) {
 	ts = clk.Now().Unix()
 	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
 		ClusterName: new("default"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new(ns), Name: new(policyName), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("m"), Gauge: new(float64(20)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build()}}.Build()},
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new(ns), Name: new(policyName), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("m"), Counter: new(float64(20)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build()}}.Build()},
 	}.Build())
 	memStore.CalculateAll()
 
@@ -1490,7 +1502,7 @@ func TestPolicyMutationGRPC(t *testing.T) {
 	ts = clk.Now().Unix()
 	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
 		ClusterName: new("default"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new(ns), Name: new(policyName), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("m"), Gauge: new(float64(30)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build()}}.Build()},
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new(ns), Name: new(policyName), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("m"), Counter: new(float64(30)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build()}}.Build()}}.Build()},
 	}.Build())
 	memStore.CalculateAll()
 
@@ -1656,16 +1668,20 @@ func TestRecommenderMetricsValidationGRPC(t *testing.T) {
 			wantCode: codes.InvalidArgument,
 		},
 		{
-			name: "Owned metric with an invalid intent",
+			name: "Owned metric with an invalid aggregation",
 			policy: pb.Policy_builder{
 				Id: id,
 				RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 					"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
 						pb.MetricDefinition_builder{
-							Name:        new("cpu"),
-							Owner:       new("vpa"),
-							Rate:        pb.Rate_builder{Window: durationpb.New(time.Minute)}.Build(),
-							Aggregation: pb.Aggregation_builder{}.Build(),
+							Name:  new("cpu"),
+							Owner: new("vpa"),
+							Aggregation: pb.Aggregation_builder{
+								Temporal: pb.TemporalAggregation_builder{
+									Op:     new("InvalidOp"),
+									Window: durationpb.New(time.Minute),
+								}.Build(),
+							}.Build(),
 						}.Build(),
 					}}.Build(),
 				},

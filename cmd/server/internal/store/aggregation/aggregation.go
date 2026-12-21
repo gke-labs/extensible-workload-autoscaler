@@ -22,68 +22,6 @@ type SeriesAggregation interface {
 	Reduce(series iter.Seq[*model.Series], workload map[string]*pb.PodState, now time.Time) []*SeriesAggregate
 }
 
-// DimensionalSeriesAggregation aggregates series one dimension at a time:
-// labels first, then containers, then pods. A nil reducer keeps the
-// corresponding dimension.
-type DimensionalSeriesAggregation struct {
-	// Filters drop the series that must not take part in the aggregation (e.g.
-	// because they describe a non-ready pod).
-	Filters []SeriesFilter
-	// LabelsReducer merges the series that only differ by their labels.
-	LabelsReducer SeriesReducer
-	// ContainerTransform is applied to every aggregate right before the
-	// containers are rolled up into their pod, e.g. to weight them.
-	ContainerTransform SeriesTransform
-	// ContainerReducer merges the containers of a pod into a pod-level value.
-	ContainerReducer SeriesReducer
-	// PodReducer merges the pods into a workload-wide value.
-	PodReducer SeriesReducer
-	// FinalTransform is applied once every dimension has been aggregated, to
-	// turn the aggregates into the reported values.
-	FinalTransform SeriesTransform
-	// ResourceName is the resource described by the series, if any.
-	ResourceName string
-}
-
-var _ SeriesAggregation = (*DimensionalSeriesAggregation)(nil)
-
-// Reduce implements SeriesAggregation.
-func (a *DimensionalSeriesAggregation) Reduce(series iter.Seq[*model.Series], workload map[string]*pb.PodState, now time.Time) []*SeriesAggregate {
-	var aggregates []*SeriesAggregate
-	for s := range series {
-		if agg, ok := NewSeriesAggregate(s); ok && !filter(agg, workload, now, a.Filters) {
-			aggregates = append(aggregates, agg)
-		}
-	}
-
-	// Labels are always aggregated
-	removeLabelsDimension(aggregates)
-	aggregates = groupBy(aggregates, a.LabelsReducer)
-
-	if a.ContainerTransform != nil {
-		aggregates = slices.DeleteFunc(aggregates, func(agg *SeriesAggregate) bool {
-			return !weightable(workload, agg, a.ResourceName)
-		})
-		for _, agg := range aggregates {
-			a.ContainerTransform(workload, agg, a.ResourceName)
-		}
-	}
-	if a.ContainerReducer != nil {
-		removeContainerDimension(aggregates)
-		aggregates = groupBy(aggregates, a.ContainerReducer)
-	}
-	if a.PodReducer != nil {
-		removePodDimension(aggregates)
-		aggregates = groupBy(aggregates, a.PodReducer)
-	}
-	if a.FinalTransform != nil {
-		for _, agg := range aggregates {
-			a.FinalTransform(workload, agg, a.ResourceName)
-		}
-	}
-	return aggregates
-}
-
 // SeriesAggregationStep transforms a set of series aggregates into a reduced
 // set (e.g. dropping a label and merging series that share the remaining
 // labels).
@@ -137,10 +75,9 @@ func (a *PipelineSeriesAggregation) Reduce(series iter.Seq[*model.Series], workl
 	return aggregates
 }
 
-// CreateSeriesAggregation returns the aggregation for a metric series. The
-// resourceName argument is not empty if the series describes a resource (e.g.
-// CPU or memory usage).
-func CreateSeriesAggregation(def *pb.MetricDefinition, resourceName string, labels map[string]string) SeriesAggregation {
+// CreateSeriesAggregation returns the cross-series aggregation pipeline for a
+// metric definition.
+func CreateSeriesAggregation(def *pb.MetricDefinition) SeriesAggregation {
 	seriesFilters := []SeriesFilter{
 		CreateLabelSeriesFilter(def.GetLabel().GetFilter()), // Apply label filters
 	}
@@ -152,67 +89,16 @@ func CreateSeriesAggregation(def *pb.MetricDefinition, resourceName string, labe
 		seriesFilters = append(seriesFilters, CreateNonEligiblePodSeriesFilter(def.GetEligibility())) // Drops series associated with non-eligible pods
 	}
 
-	if !def.HasRate() {
-		// When the 'aggregation' field is not set, def.GetAggregation().GetSeries()
-		// returns an empty list, which is the expected result: leaving this
-		// field unset is supported and implies there's no aggregation.
-		steps := make([]SeriesAggregationStep, 0, len(def.GetAggregation().GetSeries()))
-		for _, s := range def.GetAggregation().GetSeries() {
-			steps = append(steps, NewSeriesAggregationStep(s))
-		}
-		return &PipelineSeriesAggregation{
-			Filters: seriesFilters,
-			Steps:   steps,
-		}
+	// When the 'aggregation' field is not set, def.GetAggregation().GetSeries()
+	// returns an empty list, which is the expected result: leaving this field
+	// unset is supported and implies there's no cross-series aggregation.
+	steps := make([]SeriesAggregationStep, 0, len(def.GetAggregation().GetSeries()))
+	for _, s := range def.GetAggregation().GetSeries() {
+		steps = append(steps, NewSeriesAggregationStep(s))
 	}
-
-	labelsReducer := SumSeriesReducer
-	containerReducer := SumSeriesReducer
-	podReducer := AverageSeriesReducer
-
-	// Applied once every dimension has been aggregated, to turn the aggregate
-	// into the reported value.
-	finalTransform := SeriesTransform(nil)
-
-	// If the metric is not pod specific (e.g. a queue depth), compute the
-	// per-replica average.
-	if labels[label.Pod] == "" {
-		finalTransform = ReplicaAverageTransform
-	}
-
-	if def.GetRate().GetAggregation() != "" {
-		podReducer = NewSeriesReducer(def.GetRate().GetAggregation())
-	}
-
-	// The scope decides which dimensions are kept.
-	switch def.GetScope() {
-	case model.ScopePod:
-		podReducer = nil
-	case model.ScopeContainer:
-		containerReducer = nil
-	case model.ScopePodContainer:
-		podReducer = nil
-		containerReducer = nil
-	}
-
-	// When the containers are rolled up into their pod, the samples related to
-	// a resource are weighted by their container's share of the pod requests
-	// for that resource, so that their sum is the pod-level value. Containers
-	// without a request for the resource have no meaningful weight and are
-	// left out of the rollup.
-	containerTransform := SeriesTransform(nil)
-	if resourceName != "" && containerReducer != nil {
-		containerTransform = ContainerResourceWeightedTransform
-	}
-
-	return &DimensionalSeriesAggregation{
-		Filters:            seriesFilters,
-		LabelsReducer:      labelsReducer,
-		ContainerTransform: containerTransform,
-		ContainerReducer:   containerReducer,
-		PodReducer:         podReducer,
-		FinalTransform:     finalTransform,
-		ResourceName:       resourceName,
+	return &PipelineSeriesAggregation{
+		Filters: seriesFilters,
+		Steps:   steps,
 	}
 }
 
@@ -319,26 +205,6 @@ func metricValues(all map[string]*pb.MetricValues, key string) *pb.MetricValues 
 	return mv
 }
 
-func removeLabelsDimension(aggregates []*SeriesAggregate) {
-	for _, s := range aggregates {
-		maps.DeleteFunc(s.labels, func(k, _ string) bool {
-			return k != label.Pod && k != label.Container
-		})
-	}
-}
-
-func removeContainerDimension(aggregates []*SeriesAggregate) {
-	for _, s := range aggregates {
-		delete(s.labels, label.Container)
-	}
-}
-
-func removePodDimension(aggregates []*SeriesAggregate) {
-	for _, s := range aggregates {
-		delete(s.labels, label.Pod)
-	}
-}
-
 // filter returns true if any of the provided filters matches the aggregate, in
 // which case it should be dropped.
 func filter(agg *SeriesAggregate, workload map[string]*pb.PodState, now time.Time, filters []SeriesFilter) bool {
@@ -377,13 +243,7 @@ func groupBy(aggregates []*SeriesAggregate, reduce SeriesReducer) []*SeriesAggre
 // NewTimeWindow returns the time window for a series of samples of type typ of
 // the given metric definition.
 func NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) (model.TimeWindow, error) {
-	if def.HasRate() {
-		return NewRateAggregation(def.GetRate().GetWindow().AsDuration(), typ), nil
-	}
-	return newTemporalTimeWindow(def.GetAggregation().GetTemporal(), typ)
-}
-
-func newTemporalTimeWindow(t *pb.TemporalAggregation, typ model.SampleType) (model.TimeWindow, error) {
+	t := def.GetAggregation().GetTemporal()
 	if t == nil {
 		return NewLatestAggregation(time.Minute), nil
 	}

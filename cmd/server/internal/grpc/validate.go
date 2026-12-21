@@ -66,9 +66,8 @@ func validateCreateUpdateRequest(policy *pb.Policy) error {
 	return nil
 }
 
-// validateMetricDefinition enforces that a metric definition is named and
-// carries at most one fully specified intent (defaulting to an empty
-// aggregation when none is specified).
+// validateMetricDefinition validates a metric definition's name, eligibility,
+// and aggregation.
 func validateMetricDefinition(m *pb.MetricDefinition) error {
 	if m == nil {
 		return status.Errorf(codes.InvalidArgument, "metric definition is required")
@@ -85,23 +84,10 @@ func validateMetricDefinition(m *pb.MetricDefinition) error {
 			return status.Errorf(codes.InvalidArgument, "metric %s: eligibility.startup_grace_period is incompatible with startup_samples", m.GetName())
 		}
 	}
-	// INTENT VALIDATION
-	intents := 0
-	if m.HasRate() {
-		intents++
-		// A zero window is valid: it computes the instantaneous rate.
-		if !m.GetRate().HasWindow() {
-			return status.Errorf(codes.InvalidArgument, "metric %s: a window is required for rate intent", m.GetName())
-		}
-		if m.GetRate().GetWindow().AsDuration() < 0 {
-			return status.Errorf(codes.InvalidArgument, "metric %s: the window of a rate intent must not be negative", m.GetName())
-		}
+	if m.GetScope() != "" {
+		return status.Errorf(codes.InvalidArgument, "metric %s: scope is incompatible with aggregation", m.GetName())
 	}
 	if m.HasAggregation() {
-		intents++
-		if m.GetScope() != "" {
-			return status.Errorf(codes.InvalidArgument, "metric %s: scope is incompatible with aggregation", m.GetName())
-		}
 		if t := m.GetAggregation().GetTemporal(); t != nil {
 			window := t.GetWindow().AsDuration()
 			op := t.GetOp()
@@ -149,12 +135,6 @@ func validateMetricDefinition(m *pb.MetricDefinition) error {
 		}
 	}
 
-	if intents > 1 {
-		return status.Errorf(codes.InvalidArgument, "metric %s: only one intent can be specified", m.GetName())
-	}
-	if intents == 0 && m.GetScope() != "" {
-		return status.Errorf(codes.InvalidArgument, "metric %s: scope is incompatible with aggregation", m.GetName())
-	}
 	return nil
 }
 

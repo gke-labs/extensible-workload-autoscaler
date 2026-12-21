@@ -95,7 +95,7 @@ Feature: Per-pod vertical scaling
       Examples:
         | metricType               |
         | non-decaying aggregation |
-        | rate                     |
+        | omitted aggregation      |
 
     Example: Pod-level sizing combines container usage before sampling
       Given StatefulSet "worker" uses per-pod-vertical with resourceLevel "Pod"

@@ -179,24 +179,6 @@ spec:
                     provider:
                       description: Provider points to a MetricProviderClass by name.
                       type: string
-                    rate:
-                      description: Rate consumes raw counters and calculates Delta
-                        Value / Delta Time.
-                      properties:
-                        aggregation:
-                          description: |-
-                            Aggregation defines how to combine rates from multiple pods.
-                            Supported: "Avg", "Sum", "Max", "Min". Default: "Sum".
-                          type: string
-                        window:
-                          description: |-
-                            Window defines the temporal period over which the rate is calculated.
-                            Example: "1m", "5m". "0s" calculates the instantaneous rate, between
-                            the last two samples.
-                          type: string
-                      required:
-                      - window
-                      type: object
                     scope:
                       description: |-
                         Scope defines the granularity of the metric.
