@@ -388,4 +388,21 @@ func TestPipelineSeriesAggregation(t *testing.T) {
 			t.Errorf("got %+v, want global value 35", res)
 		}
 	})
+
+	t.Run("omitted_aggregation_uses_latest_without_series_aggregation", func(t *testing.T) {
+		def := pb.MetricDefinition_builder{
+			Name: new("external_metric"),
+		}.Build()
+
+		agg := CreateSeriesAggregation(def, "", nil)
+		s := newSeries(def, nil,
+			model.Sample{Timestamp: t0, Value: 10},
+			model.Sample{Timestamp: at(10 * time.Second), Value: 42},
+		)
+
+		res := agg.Reduce(slices.Values([]*model.Series{s}), workload, at(10*time.Second))
+		if len(res) != 1 || len(res[0].labels) != 0 || res[0].sample.Value != 42 {
+			t.Errorf("Got %+v, want single global aggregate with latest value 42", res)
+		}
+	})
 }

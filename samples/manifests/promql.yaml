@@ -55,8 +55,6 @@ spec:
       params:
         type: "External"
         query: 'avg(sawtooth{namespace="sample-promql", app="promql-app"})'
-      gauge:
-        aggregation: "Avg"
 
     # Per-pod (Pods) PromQL metric: query returns a vector with a pod label (default "pod").
     - name: "pod_sawtooth"
@@ -64,8 +62,10 @@ spec:
       params:
         type: "Pods"
         query: 'sum by (pod, namespace, cluster) (sawtooth{namespace="sample-promql", app="promql-app"})'
-      gauge:
-        aggregation: "Avg"
+      aggregation:
+        series:
+          - op: "Avg"
+            label: "xas.dev/pod"
 
   scaling:
     - recommender: "linear"

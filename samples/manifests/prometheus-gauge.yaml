@@ -64,8 +64,12 @@ spec:
       provider: "prometheus"
       params:
         metric: "http_requests_active"
-      gauge:
-        aggregation: "Avg"
+      aggregation:
+        series:
+          - op: "Sum"
+            label: "path"
+          - op: "Avg"
+            label: "xas.dev/pod"
 
   scaling:
     - recommender: "linear"

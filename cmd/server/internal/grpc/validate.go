@@ -67,7 +67,8 @@ func validateCreateUpdateRequest(policy *pb.Policy) error {
 }
 
 // validateMetricDefinition enforces that a metric definition is named and
-// carries exactly one fully specified intent.
+// carries at most one fully specified intent (defaulting to an empty
+// aggregation when none is specified).
 func validateMetricDefinition(m *pb.MetricDefinition) error {
 	if m == nil {
 		return status.Errorf(codes.InvalidArgument, "metric definition is required")
@@ -157,11 +158,11 @@ func validateMetricDefinition(m *pb.MetricDefinition) error {
 		}
 	}
 
-	if intents == 0 {
-		return status.Errorf(codes.InvalidArgument, "metric %s: exactly one intent must be specified", m.GetName())
-	}
 	if intents > 1 {
 		return status.Errorf(codes.InvalidArgument, "metric %s: only one intent can be specified", m.GetName())
+	}
+	if intents == 0 && m.GetScope() != "" {
+		return status.Errorf(codes.InvalidArgument, "metric %s: scope is incompatible with aggregation", m.GetName())
 	}
 	return nil
 }

@@ -152,7 +152,10 @@ func CreateSeriesAggregation(def *pb.MetricDefinition, resourceName string, labe
 		seriesFilters = append(seriesFilters, CreateNonEligiblePodSeriesFilter(def.GetEligibility())) // Drops series associated with non-eligible pods
 	}
 
-	if def.HasAggregation() {
+	if !def.HasGauge() && !def.HasRate() && !def.HasDistribution() {
+		// When the 'aggregation' field is not set, def.GetAggregation().GetSeries()
+		// returns an empty list, which is the expected result: leaving this
+		// field unset is supported and implies there's no aggregation.
 		steps := make([]SeriesAggregationStep, 0, len(def.GetAggregation().GetSeries()))
 		for _, s := range def.GetAggregation().GetSeries() {
 			steps = append(steps, NewSeriesAggregationStep(s))
@@ -395,10 +398,8 @@ func NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) (model.TimeWi
 	case def.HasDistribution():
 		// Bucket rates over the same freshness window as gauges.
 		return NewDistributionAggregation(time.Minute), nil
-	case def.HasAggregation():
-		return newTemporalTimeWindow(def.GetAggregation().GetTemporal(), typ)
 	default:
-		return nil, fmt.Errorf("metric %q has no supported intent", def.GetName())
+		return newTemporalTimeWindow(def.GetAggregation().GetTemporal(), typ)
 	}
 }
 
