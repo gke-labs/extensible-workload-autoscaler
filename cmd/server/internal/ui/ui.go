@@ -351,13 +351,13 @@ const pageTemplate = `
         }
 
         // describeMetric extracts the aggregation configuration of a metric definition for display.
-        function describeMetric(def, defaultScope) {
+        function describeMetric(def, scope) {
             def = def || {};
             const d = {
                 intent: '-',
                 agg: '-',
                 config: '',
-                scope: def.scope || defaultScope,
+                scope: scope,
                 params: '',
             };
 

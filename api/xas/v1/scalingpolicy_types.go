@@ -118,14 +118,6 @@ type MetricDefinition struct {
 	// Aggregation defines custom temporal and cross-series aggregation.
 	Aggregation *Aggregation `json:"aggregation,omitempty"`
 
-	// Scope defines the granularity of the metric.
-	// "Global" (default) reports a single aggregated value for the whole workload.
-	// "Pod" reports one value per pod; samples from individual containers are
-	// summed into their pod's value.
-	// "PodContainer" reports one value per pod and per container.
-	// "Container" reports one value per container.
-	Scope string `json:"scope,omitempty"`
-
 	// Eligibility defines which pod samples the metric considers.
 	Eligibility *Eligibility `json:"eligibility,omitempty"`
 }

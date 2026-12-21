@@ -84,9 +84,6 @@ func validateMetricDefinition(m *pb.MetricDefinition) error {
 			return status.Errorf(codes.InvalidArgument, "metric %s: eligibility.startup_grace_period is incompatible with startup_samples", m.GetName())
 		}
 	}
-	if m.GetScope() != "" {
-		return status.Errorf(codes.InvalidArgument, "metric %s: scope is incompatible with aggregation", m.GetName())
-	}
 	if m.HasAggregation() {
 		if t := m.GetAggregation().GetTemporal(); t != nil {
 			window := t.GetWindow().AsDuration()

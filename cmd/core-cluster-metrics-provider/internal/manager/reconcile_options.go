@@ -40,9 +40,6 @@ const (
 	metricTypeExternal = "External"
 	metricTypePods     = "Pods"
 
-	scopeGlobal = "Global"
-	scopePod    = "Pod"
-
 	opRate        = "Rate"
 	opUtilization = "Utilization"
 )
@@ -254,11 +251,6 @@ func resolveScraperOptions(defaults *scraper.Options, classCfg map[string]string
 }
 
 func resolvePromQLMetricType(m *pb.MetricDefinition) (string, error) {
-	scope := m.GetScope()
-	if scope != "" && scope != scopeGlobal && scope != scopePod {
-		return "", promqlSpecError("promql provider does not support metric scope %q", scope)
-	}
-
 	hasPodSeriesAgg := false
 	for _, step := range m.GetAggregation().GetSeries() {
 		if step.GetLabel() == label.Pod {
@@ -269,7 +261,7 @@ func resolvePromQLMetricType(m *pb.MetricDefinition) (string, error) {
 
 	metricType := m.GetParams()[paramType]
 	if metricType == "" {
-		if scope == scopePod || hasPodSeriesAgg {
+		if hasPodSeriesAgg {
 			metricType = metricTypePods
 		} else {
 			metricType = metricTypeExternal
@@ -277,9 +269,6 @@ func resolvePromQLMetricType(m *pb.MetricDefinition) (string, error) {
 	}
 	if metricType != metricTypeExternal && metricType != metricTypePods {
 		return "", promqlSpecError("unsupported promql metric type %q: must be %q or %q", metricType, metricTypeExternal, metricTypePods)
-	}
-	if scope == scopePod && metricType == metricTypeExternal {
-		return "", promqlSpecError("metric type %q is incompatible with scope %q", metricTypeExternal, scopePod)
 	}
 	return metricType, nil
 }

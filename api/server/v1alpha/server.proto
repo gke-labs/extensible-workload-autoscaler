@@ -207,8 +207,6 @@ message MetricDefinition {
   // defaults to an empty aggregation.
   Aggregation aggregation = 17 [(google.api.field_behavior) = OPTIONAL];
 
-  // The scope of the metric: "Global" (default), "Pod", "PodContainer", or "Container".
-  string scope = 14 [(google.api.field_behavior) = OPTIONAL];
   // Eligibility defines which pod samples a metric considers.
   message Eligibility {
     // Consider the samples emitted during the pod startup or shutdown, i.e.

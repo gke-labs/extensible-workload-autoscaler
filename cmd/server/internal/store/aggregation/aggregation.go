@@ -17,8 +17,8 @@ import (
 // SeriesAggregation aggregates a set of series.
 type SeriesAggregation interface {
 	// Reduce aggregates the series of a metric as of time now, returning one
-	// aggregate for the global scope, one aggregate per pod for the pod
-	// scope, etc.
+	// aggregate per remaining label combination (or a single dimensionless
+	// aggregate when all labels are aggregated away).
 	Reduce(series iter.Seq[*model.Series], workload map[string]*pb.PodState, now time.Time) []*SeriesAggregate
 }
 

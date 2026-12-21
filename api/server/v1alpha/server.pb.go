@@ -1301,7 +1301,6 @@ type MetricDefinition struct {
 	xxx_hidden_Params      map[string]string             `protobuf:"bytes,3,rep,name=params" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
 	xxx_hidden_Label       *LabelFiltering               `protobuf:"bytes,18,opt,name=label"`
 	xxx_hidden_Aggregation *Aggregation                  `protobuf:"bytes,17,opt,name=aggregation"`
-	xxx_hidden_Scope       *string                       `protobuf:"bytes,14,opt,name=scope"`
 	xxx_hidden_Eligibility *MetricDefinition_Eligibility `protobuf:"bytes,16,opt,name=eligibility"`
 	XXX_raceDetectHookData protoimpl.RaceDetectHookData
 	XXX_presence           [1]uint32
@@ -1385,16 +1384,6 @@ func (x *MetricDefinition) GetAggregation() *Aggregation {
 	return nil
 }
 
-func (x *MetricDefinition) GetScope() string {
-	if x != nil {
-		if x.xxx_hidden_Scope != nil {
-			return *x.xxx_hidden_Scope
-		}
-		return ""
-	}
-	return ""
-}
-
 func (x *MetricDefinition) GetEligibility() *MetricDefinition_Eligibility {
 	if x != nil {
 		return x.xxx_hidden_Eligibility
@@ -1404,17 +1393,17 @@ func (x *MetricDefinition) GetEligibility() *MetricDefinition_Eligibility {
 
 func (x *MetricDefinition) SetName(v string) {
 	x.xxx_hidden_Name = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 7)
 }
 
 func (x *MetricDefinition) SetOwner(v string) {
 	x.xxx_hidden_Owner = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 7)
 }
 
 func (x *MetricDefinition) SetProvider(v string) {
 	x.xxx_hidden_Provider = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 8)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 7)
 }
 
 func (x *MetricDefinition) SetParams(v map[string]string) {
@@ -1427,11 +1416,6 @@ func (x *MetricDefinition) SetLabel(v *LabelFiltering) {
 
 func (x *MetricDefinition) SetAggregation(v *Aggregation) {
 	x.xxx_hidden_Aggregation = v
-}
-
-func (x *MetricDefinition) SetScope(v string) {
-	x.xxx_hidden_Scope = &v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 8)
 }
 
 func (x *MetricDefinition) SetEligibility(v *MetricDefinition_Eligibility) {
@@ -1473,13 +1457,6 @@ func (x *MetricDefinition) HasAggregation() bool {
 	return x.xxx_hidden_Aggregation != nil
 }
 
-func (x *MetricDefinition) HasScope() bool {
-	if x == nil {
-		return false
-	}
-	return protoimpl.X.Present(&(x.XXX_presence[0]), 6)
-}
-
 func (x *MetricDefinition) HasEligibility() bool {
 	if x == nil {
 		return false
@@ -1510,11 +1487,6 @@ func (x *MetricDefinition) ClearAggregation() {
 	x.xxx_hidden_Aggregation = nil
 }
 
-func (x *MetricDefinition) ClearScope() {
-	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 6)
-	x.xxx_hidden_Scope = nil
-}
-
 func (x *MetricDefinition) ClearEligibility() {
 	x.xxx_hidden_Eligibility = nil
 }
@@ -1537,8 +1509,6 @@ type MetricDefinition_builder struct {
 	// Aggregation defines the temporal and cross-series aggregation. If omitted,
 	// defaults to an empty aggregation.
 	Aggregation *Aggregation
-	// The scope of the metric: "Global" (default), "Pod", "PodContainer", or "Container".
-	Scope *string
 	// Which pod samples the metric considers.
 	Eligibility *MetricDefinition_Eligibility
 }
@@ -1548,24 +1518,20 @@ func (b0 MetricDefinition_builder) Build() *MetricDefinition {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.Name != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 7)
 		x.xxx_hidden_Name = b.Name
 	}
 	if b.Owner != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 7)
 		x.xxx_hidden_Owner = b.Owner
 	}
 	if b.Provider != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 8)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 7)
 		x.xxx_hidden_Provider = b.Provider
 	}
 	x.xxx_hidden_Params = b.Params
 	x.xxx_hidden_Label = b.Label
 	x.xxx_hidden_Aggregation = b.Aggregation
-	if b.Scope != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 8)
-		x.xxx_hidden_Scope = b.Scope
-	}
 	x.xxx_hidden_Eligibility = b.Eligibility
 	return m0
 }
@@ -6452,15 +6418,14 @@ const file_server_proto_rawDesc = "" +
 	"\aversion\x18\x02 \x01(\tB\x04\xe2A\x01\x01R\aversion\x12\x18\n" +
 	"\x04kind\x18\x03 \x01(\tB\x04\xe2A\x01\x01R\x04kind\x12\x18\n" +
 	"\x04name\x18\x04 \x01(\tB\x04\xe2A\x01\x01R\x04name\x12\"\n" +
-	"\tnamespace\x18\x05 \x01(\tB\x04\xe2A\x01\x01R\tnamespace\"\x86\x05\n" +
+	"\tnamespace\x18\x05 \x01(\tB\x04\xe2A\x01\x01R\tnamespace\"\xea\x04\n" +
 	"\x10MetricDefinition\x12\x18\n" +
 	"\x04name\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\x04name\x12\x1a\n" +
 	"\x05owner\x18\x0f \x01(\tB\x04\xe2A\x01\x01R\x05owner\x12 \n" +
 	"\bprovider\x18\x02 \x01(\tB\x04\xe2A\x01\x01R\bprovider\x12N\n" +
 	"\x06params\x18\x03 \x03(\v20.xas.server.v1alpha.MetricDefinition.ParamsEntryB\x04\xe2A\x01\x01R\x06params\x12>\n" +
 	"\x05label\x18\x12 \x01(\v2\".xas.server.v1alpha.LabelFilteringB\x04\xe2A\x01\x01R\x05label\x12G\n" +
-	"\vaggregation\x18\x11 \x01(\v2\x1f.xas.server.v1alpha.AggregationB\x04\xe2A\x01\x01R\vaggregation\x12\x1a\n" +
-	"\x05scope\x18\x0e \x01(\tB\x04\xe2A\x01\x01R\x05scope\x12X\n" +
+	"\vaggregation\x18\x11 \x01(\v2\x1f.xas.server.v1alpha.AggregationB\x04\xe2A\x01\x01R\vaggregation\x12X\n" +
 	"\veligibility\x18\x10 \x01(\v20.xas.server.v1alpha.MetricDefinition.EligibilityB\x04\xe2A\x01\x01R\veligibility\x1a9\n" +
 	"\vParamsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
