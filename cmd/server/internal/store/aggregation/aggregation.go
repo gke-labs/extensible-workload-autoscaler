@@ -152,7 +152,7 @@ func CreateSeriesAggregation(def *pb.MetricDefinition, resourceName string, labe
 		seriesFilters = append(seriesFilters, CreateNonEligiblePodSeriesFilter(def.GetEligibility())) // Drops series associated with non-eligible pods
 	}
 
-	if !def.HasGauge() && !def.HasRate() && !def.HasDistribution() {
+	if !def.HasRate() {
 		// When the 'aggregation' field is not set, def.GetAggregation().GetSeries()
 		// returns an empty list, which is the expected result: leaving this
 		// field unset is supported and implies there's no aggregation.
@@ -175,26 +175,13 @@ func CreateSeriesAggregation(def *pb.MetricDefinition, resourceName string, labe
 	finalTransform := SeriesTransform(nil)
 
 	// If the metric is not pod specific (e.g. a queue depth), compute the
-	// per-replica average. This transform may be overridden if the final value
-	// is a percentile, in which case dividing by the number of replicas would
-	// not make sense.
+	// per-replica average.
 	if labels[label.Pod] == "" {
 		finalTransform = ReplicaAverageTransform
 	}
 
-	switch {
-	case def.HasGauge() && def.GetGauge().GetAggregation() != "":
-		podReducer = NewSeriesReducer(def.GetGauge().GetAggregation())
-	case def.HasRate() && def.GetRate().GetAggregation() != "":
+	if def.GetRate().GetAggregation() != "" {
 		podReducer = NewSeriesReducer(def.GetRate().GetAggregation())
-	case def.HasDistribution():
-		// The bucket rates are merged across every aggregated dimension and
-		// the percentile is extracted from the result, so that e.g. a Global
-		// p95 is the p95 of all the observations of the workload rather than
-		// an average of per-pod p95s.
-		merge := MergeDistributionSeriesReducer
-		labelsReducer, containerReducer, podReducer = merge, merge, merge
-		finalTransform = CreatePercentileTransform(parseDeprecatedPercentile(def.GetDistribution().GetPercentile()))
 	}
 
 	// The scope decides which dimensions are kept.
@@ -390,17 +377,10 @@ func groupBy(aggregates []*SeriesAggregate, reduce SeriesReducer) []*SeriesAggre
 // NewTimeWindow returns the time window for a series of samples of type typ of
 // the given metric definition.
 func NewTimeWindow(def *pb.MetricDefinition, typ model.SampleType) (model.TimeWindow, error) {
-	switch {
-	case def.HasGauge():
-		return NewLatestAggregation(time.Minute), nil
-	case def.HasRate():
+	if def.HasRate() {
 		return NewRateAggregation(def.GetRate().GetWindow().AsDuration(), typ), nil
-	case def.HasDistribution():
-		// Bucket rates over the same freshness window as gauges.
-		return NewDistributionAggregation(time.Minute), nil
-	default:
-		return newTemporalTimeWindow(def.GetAggregation().GetTemporal(), typ)
 	}
+	return newTemporalTimeWindow(def.GetAggregation().GetTemporal(), typ)
 }
 
 func newTemporalTimeWindow(t *pb.TemporalAggregation, typ model.SampleType) (model.TimeWindow, error) {
@@ -490,45 +470,6 @@ func (r *RateAggregation) increase() float64 {
 		prev = s
 	}
 	return total
-}
-
-// DistributionAggregation computes the per-second rate of each bucket of a
-// cumulative distribution, from the oldest and the newest distributions of a
-// sliding window. Only distribution samples are supported: scalar samples are
-// ignored.
-//
-// Apply returns the bucket rates rather than a percentile, so that the
-// distributions of several series can be merged by the series reducers
-// before the percentile is extracted.
-type DistributionAggregation struct {
-	sampleWindow
-}
-
-var _ model.TimeWindow = (*DistributionAggregation)(nil)
-
-func NewDistributionAggregation(duration time.Duration) *DistributionAggregation {
-	return &DistributionAggregation{
-		sampleWindow: newSamplesWindow(duration),
-	}
-}
-
-func (d *DistributionAggregation) AddSample(sample model.Sample) {
-	if sample.Distribution == nil {
-		return
-	}
-	d.sampleWindow.AddSample(sample)
-}
-
-func (d *DistributionAggregation) Apply() (model.Sample, bool) {
-	if d.Len() < 2 {
-		return model.Sample{}, false
-	}
-	oldest, newest := d.oldest(), d.newest()
-	deltaTime := newest.Timestamp.Sub(oldest.Timestamp).Seconds()
-	if deltaTime == 0 {
-		return model.Sample{}, false
-	}
-	return model.Sample{Distribution: model.RateDistribution(oldest.Distribution, newest.Distribution, deltaTime)}, true
 }
 
 type MaxTimeWindow struct {

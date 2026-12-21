@@ -269,7 +269,13 @@ func TestPushPolicySkipsUnchangedRoundTrip(t *testing.T) {
 			ScaleTargetRef: xasv1.CrossVersionObjectReference{Kind: "Deployment", Name: "web", APIVersion: "apps/v1"},
 			Horizontal:     &xasv1.HorizontalScaling{MaxReplicas: 10},
 			Metrics: []xasv1.MetricDefinition{
-				{Name: "cpu", Provider: "kubelet", Gauge: &xasv1.Gauge{Aggregation: "Avg"}},
+				{
+					Name:     "cpu",
+					Provider: "kubelet",
+					Aggregation: &xasv1.Aggregation{
+						Series: []xasv1.SeriesAggregation{{Op: "Avg", Label: "xas.dev/pod"}},
+					},
+				},
 			},
 			Scaling: []xasv1.RecommenderDefinition{{Name: "linear", Recommender: "linear-class"}},
 		},
@@ -444,7 +450,6 @@ func TestPushPolicySyncsLabelFiltering(t *testing.T) {
 						Filter: map[string]string{"path": "/api"},
 						Drop:   []string{"path", "method"},
 					},
-					Distribution: &xasv1.Distribution{Percentile: "p99"},
 				},
 			},
 		},
@@ -467,7 +472,6 @@ func TestPushPolicySyncsLabelFiltering(t *testing.T) {
 				Filter: map[string]string{"path": "/api"},
 				Drop:   []string{"path", "method"},
 			}.Build(),
-			Distribution: pb.Distribution_builder{Percentile: new("p99")}.Build(),
 		}.Build(),
 	}
 	if diff := cmp.Diff(wantMetrics, client.requests[0].GetPolicy().GetMetrics(), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {

@@ -99,11 +99,19 @@ func newTestEngine(t *testing.T, client pb.XASServerClient, classes map[string]s
 }
 
 func cpuMetric(owner string) *pb.MetricDefinition {
-	return pb.MetricDefinition_builder{Name: new("cpu"), Owner: new(owner), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build()
+	return pb.MetricDefinition_builder{
+		Name:        new("cpu"),
+		Owner:       new(owner),
+		Aggregation: pb.Aggregation_builder{Series: []*pb.SeriesAggregation{pb.SeriesAggregation_builder{Op: new("Max")}.Build()}}.Build(),
+	}.Build()
 }
 
 func memoryMetric(owner string) *pb.MetricDefinition {
-	return pb.MetricDefinition_builder{Name: new("memory"), Owner: new(owner), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build()
+	return pb.MetricDefinition_builder{
+		Name:        new("memory"),
+		Owner:       new(owner),
+		Aggregation: pb.Aggregation_builder{Series: []*pb.SeriesAggregation{pb.SeriesAggregation_builder{Op: new("Max")}.Build()}}.Build(),
+	}.Build()
 }
 
 func TestSyncRecommenderMetrics(t *testing.T) {
@@ -221,8 +229,8 @@ func TestSyncRecommenderMetrics(t *testing.T) {
 		{
 			name: "Stamps the owner on the returned metrics",
 			owned: map[string][]*pb.MetricDefinition{"vpa": {
-				pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
-				pb.MetricDefinition_builder{Name: new("memory"), Owner: new("someone-else"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu"), Aggregation: pb.Aggregation_builder{Series: []*pb.SeriesAggregation{pb.SeriesAggregation_builder{Op: new("Max")}.Build()}}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("memory"), Owner: new("someone-else"), Aggregation: pb.Aggregation_builder{Series: []*pb.SeriesAggregation{pb.SeriesAggregation_builder{Op: new("Max")}.Build()}}.Build()}.Build(),
 			}},
 			policy: pb.Policy_builder{Id: id, Scaling: scaling}.Build(),
 			wantRequests: []*pb.UpdatePolicyRequest{pb.UpdatePolicyRequest_builder{
@@ -434,11 +442,12 @@ func TestSyncRecommenderMetricsPerPodVerticalRejectsNonDecaying(t *testing.T) {
 		metric *pb.MetricDefinition
 	}{
 		{
-			name: "gauge_metric_rejected",
+			name: "non_decaying_aggregation_metric_rejected",
 			metric: pb.MetricDefinition_builder{
-				Name:  new("pod_cpu_custom"),
-				Scope: new("PodContainer"),
-				Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build(),
+				Name: new("pod_cpu_custom"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{Op: new("Max"), Window: durationpb.New(time.Minute)}.Build(),
+				}.Build(),
 			}.Build(),
 		},
 		{

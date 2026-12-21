@@ -552,21 +552,10 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 		}
 
 		// Sync Intents
-		if m.Gauge != nil {
-			pm.SetGauge(pb.Gauge_builder{
-				Aggregation: new(m.Gauge.Aggregation),
-			}.Build())
-		}
 		if m.Rate != nil {
 			pm.SetRate(pb.Rate_builder{
 				Window:      durationpb.New(m.Rate.Window.Duration),
 				Aggregation: new(m.Rate.Aggregation),
-			}.Build())
-		}
-		if m.Distribution != nil {
-			pm.SetDistribution(pb.Distribution_builder{
-				Percentile:  new(m.Distribution.Percentile),
-				Aggregation: new(m.Distribution.Aggregation),
 			}.Build())
 		}
 		if m.Aggregation != nil {

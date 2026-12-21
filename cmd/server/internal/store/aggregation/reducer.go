@@ -71,17 +71,3 @@ func MinSeriesReducer(samples iter.Seq[model.Sample]) model.Sample {
 	}
 	return model.Sample{Value: minValue}
 }
-
-// MergeDistributionSeriesReducer sums the buckets of the distributions
-// carried by the samples into a single one, i.e. the resulting distribution
-// holds the observations of every input distribution. The input distributions
-// are left untouched.
-func MergeDistributionSeriesReducer(samples iter.Seq[model.Sample]) model.Sample {
-	merged := model.NewDistribution()
-	for s := range samples {
-		if s.Distribution != nil {
-			merged.Merge(s.Distribution)
-		}
-	}
-	return model.Sample{Distribution: merged}
-}

@@ -87,9 +87,6 @@ func validateMetricDefinition(m *pb.MetricDefinition) error {
 	}
 	// INTENT VALIDATION
 	intents := 0
-	if m.HasGauge() {
-		intents++
-	}
 	if m.HasRate() {
 		intents++
 		// A zero window is valid: it computes the instantaneous rate.
@@ -98,12 +95,6 @@ func validateMetricDefinition(m *pb.MetricDefinition) error {
 		}
 		if m.GetRate().GetWindow().AsDuration() < 0 {
 			return status.Errorf(codes.InvalidArgument, "metric %s: the window of a rate intent must not be negative", m.GetName())
-		}
-	}
-	if m.HasDistribution() {
-		intents++
-		if m.GetDistribution().GetPercentile() == "" {
-			return status.Errorf(codes.InvalidArgument, "metric %s: percentile is required for distribution intent", m.GetName())
 		}
 	}
 	if m.HasAggregation() {

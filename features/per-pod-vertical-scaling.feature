@@ -87,17 +87,15 @@ Feature: Per-pod vertical scaling
         | Deployment  | infer     | server    | gpu-tier | gpu-tier               |
 
     Scenario Outline: Recommender rejects non-decaying custom metrics
-      Given Deployment "api" defines a <metricType> metric "pod_cpu_custom":
-        | scope        |
-        | PodContainer |
+      Given Deployment "api" defines a <metricType> metric "pod_cpu_custom"
       And "api" configures per-pod-vertical with cpu-metric "pod_cpu_custom"
       When the ScalingPolicy for "api" is evaluated
       Then "api" should report that "pod_cpu_custom" must be a decayingDistribution
 
       Examples:
-        | metricType |
-        | gauge      |
-        | rate       |
+        | metricType               |
+        | non-decaying aggregation |
+        | rate                     |
 
     Example: Pod-level sizing combines container usage before sampling
       Given StatefulSet "worker" uses per-pod-vertical with resourceLevel "Pod"

@@ -18,8 +18,17 @@ import (
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/clock"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 )
+
+func podAggregation(op string) *pb.Aggregation {
+	return pb.Aggregation_builder{
+		Series: []*pb.SeriesAggregation{
+			pb.SeriesAggregation_builder{Op: new(op), Label: new(label.Pod)}.Build(),
+		},
+	}.Build()
+}
 
 func TestMetricCalculations(t *testing.T) {
 	tests := []struct {
@@ -85,7 +94,7 @@ func TestMetricCalculations(t *testing.T) {
 		{
 			name: "Gauges: Max Aggregation",
 			metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("queue_depth"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("queue_depth"), Aggregation: podAggregation("Max")}.Build(),
 			},
 			workload: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build(), pb.PodState_builder{Name: new("p2"), IsReady: new(true)}.Build()},
 			ingest: func(s *MemoryStore, clk *clock.FakeClock, ns, pol string) {
@@ -98,7 +107,7 @@ func TestMetricCalculations(t *testing.T) {
 		{
 			name: "Gauges: Min Aggregation",
 			metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("latency"), Gauge: pb.Gauge_builder{Aggregation: new("Min")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("latency"), Aggregation: podAggregation("Min")}.Build(),
 			},
 			workload: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build(), pb.PodState_builder{Name: new("p2"), IsReady: new(true)}.Build()},
 			ingest: func(s *MemoryStore, clk *clock.FakeClock, ns, pol string) {
@@ -107,54 +116,6 @@ func TestMetricCalculations(t *testing.T) {
 			},
 			// Min(100, 50) = 50
 			want: map[string]float64{"latency": 50},
-		},
-		{
-			name: "Histogram: Percentile (P90) Global",
-			metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{
-					Name: new("hist"), Distribution: pb.Distribution_builder{Percentile: new("p90")}.Build(),
-				}.Build(),
-			},
-			workload: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build(), pb.PodState_builder{Name: new("p2"), IsReady: new(true)}.Build()},
-			ingest: func(s *MemoryStore, clk *clock.FakeClock, ns, pol string) {
-				// T0
-				b0 := map[string]uint64{"0.1": 0, "0.5": 0, "+Inf": 0}
-				ingestHist(s, clk.Now().Unix(), ns, pol, "p1", "hist", b0)
-				ingestHist(s, clk.Now().Unix(), ns, pol, "p2", "hist", b0)
-
-				// T1 (+10s)
-				clk.Advance(10 * time.Second)
-				// P1: 10 requests. 8 in 0.1, 2 in 0.5.
-				b1 := map[string]uint64{"0.1": 8, "0.5": 10, "+Inf": 10}
-				// P2: 10 requests. 2 in 0.1, 8 in 0.5.
-				b2 := map[string]uint64{"0.1": 2, "0.5": 10, "+Inf": 10}
-
-				ingestHist(s, clk.Now().Unix(), ns, pol, "p1", "hist", b1)
-				ingestHist(s, clk.Now().Unix(), ns, pol, "p2", "hist", b2)
-			},
-			// Aggregated Rates (over 10s):
-			// 0.1 bucket: (8 + 2) = 10 count -> 1.0 rate
-			// 0.5 bucket: (10 + 10) = 20 count -> 2.0 rate
-			// +Inf bucket: 20 count -> 2.0 rate
-			//
-			// Distribution:
-			// LE 0.1: 1.0/s
-			// LE 0.5: 2.0/s (Includes 0.1) -> 1.0/s in range (0.1, 0.5]
-			// Total: 2.0/s
-			// Target Rank: 0.9 * 2.0 = 1.8
-			//
-			// Bucket 0.1 has 1.0. (< 1.8)
-			// Bucket 0.5 has 2.0. (>= 1.8)
-			//
-			// Interpolate in (0.1, 0.5]:
-			// PrevLe=0.1, PrevCount=1.0.
-			// NextLe=0.5, NextCount=2.0.
-			// CountDiff = 1.0.
-			// RankDiff = 1.8 - 1.0 = 0.8.
-			// Fraction = 0.8 / 1.0 = 0.8.
-			// Width = 0.4.
-			// Result = 0.1 + (0.4 * 0.8) = 0.1 + 0.32 = 0.42.
-			want: map[string]float64{"hist": 0.42},
 		},
 		{
 			name: "Counters: Rapid Updates (Same Timestamp)",
@@ -176,7 +137,7 @@ func TestMetricCalculations(t *testing.T) {
 		{
 			name: "Readiness: Ignore NotReady Pods",
 			metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu"), Aggregation: podAggregation("Avg")}.Build(),
 			},
 			// p2 is NotReady
 			workload: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build(), pb.PodState_builder{Name: new("p2"), IsReady: new(false)}.Build()},
@@ -190,7 +151,7 @@ func TestMetricCalculations(t *testing.T) {
 		{
 			name: "Window: Stale gauge is held",
 			metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu"), Aggregation: podAggregation("Avg")}.Build(),
 			},
 			workload: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build()},
 			ingest: func(s *MemoryStore, clk *clock.FakeClock, ns, pol string) {
@@ -204,7 +165,7 @@ func TestMetricCalculations(t *testing.T) {
 		{
 			name: "Window: Data Expiry",
 			metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu"), Aggregation: podAggregation("Avg")}.Build(),
 			},
 			workload: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build()},
 			ingest: func(s *MemoryStore, clk *clock.FakeClock, ns, pol string) {
@@ -293,14 +254,6 @@ func ingestCounter(s *MemoryStore, ts int64, ns, pol, pod, metric string, val fl
 	}.Build())
 }
 
-func ingestHist(s *MemoryStore, ts int64, ns, pol, pod, metric string, buckets map[string]uint64) {
-	addBatchSample(s, ts, ns, pol, pod, pb.MetricSample_builder{
-		Name:      new(metric),
-		Histogram: pb.Histogram_builder{Buckets: buckets}.Build(),
-		Timestamp: timestamppb.New(time.Unix(ts, 0)),
-	}.Build())
-}
-
 // addBatchSample ingests a single sample, reported by pod at ts.
 func addBatchSample(s *MemoryStore, ts int64, ns, pol, pod string, sample *pb.MetricSample) {
 	s.AddBatch(pb.IngestMetricsRequest_builder{
@@ -359,7 +312,7 @@ func TestDump(t *testing.T) {
 	policy := pb.Policy_builder{
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("default"), Name: new("dump-pol")}.Build(),
 		Metrics: []*pb.MetricDefinition{
-			pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+			pb.MetricDefinition_builder{Name: new("cpu"), Aggregation: podAggregation("Avg")}.Build(),
 		},
 		Scaling: []*pb.RecommenderDefinition{
 			pb.RecommenderDefinition_builder{Name: new("cpu-rec"), Recommender: new("Linear"), Type: new("Linear"), Params: map[string]string{"metric": "cpu", "target": "0.5"}}.Build(),
@@ -431,8 +384,13 @@ func TestDump(t *testing.T) {
       "metrics": [
         {
           "name": "cpu",
-          "gauge": {
-            "aggregation": "Avg"
+          "aggregation": {
+            "series": [
+              {
+                "op": "Avg",
+                "label": "xas.dev/pod"
+              }
+            ]
           }
         }
       ],
@@ -542,9 +500,8 @@ func TestWindowedMetrics(t *testing.T) {
 				}.Build(),
 			}.Build(),
 			pb.MetricDefinition_builder{
-				Name: new("cpu_slide"), Gauge: pb.Gauge_builder{
-					Aggregation: new("Avg"),
-				}.Build(),
+				Name:        new("cpu_slide"),
+				Aggregation: podAggregation("Avg"),
 			}.Build(),
 		},
 		Workload: pb.WorkloadRef_builder{Name: new("app")}.Build(),
@@ -641,13 +598,13 @@ func TestMultiTenantIsolation(t *testing.T) {
 	// 1. Setup Policies for Cluster A and Cluster B
 	polA := pb.Policy_builder{
 		Id:      pb.PolicyId_builder{ClusterName: new("cluster-A"), Namespace: new(ns), Name: new(name)}.Build(),
-		Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+		Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Aggregation: podAggregation("Avg")}.Build()},
 	}.Build()
 	s.UpdatePolicy("cluster-A", true, polA)
 
 	polB := pb.Policy_builder{
 		Id:      pb.PolicyId_builder{ClusterName: new("cluster-B"), Namespace: new(ns), Name: new(name)}.Build(),
-		Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+		Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Aggregation: podAggregation("Avg")}.Build()},
 	}.Build()
 	s.UpdatePolicy("cluster-B", true, polB)
 
@@ -716,8 +673,8 @@ func TestOrphanedMetricCleanup(t *testing.T) {
 	pol := pb.Policy_builder{
 		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(name)}.Build(),
 		Metrics: []*pb.MetricDefinition{
-			pb.MetricDefinition_builder{Name: new("m1"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
-			pb.MetricDefinition_builder{Name: new("m2"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+			pb.MetricDefinition_builder{Name: new("m1"), Aggregation: podAggregation("Avg")}.Build(),
+			pb.MetricDefinition_builder{Name: new("m2"), Aggregation: podAggregation("Avg")}.Build(),
 		},
 	}.Build()
 	stored := mustUpdatePolicy(t, s, "default", pol)
@@ -728,7 +685,7 @@ func TestOrphanedMetricCleanup(t *testing.T) {
 	ingest(s, clk.Now().Unix(), ns, name, "p1", "m2", 20)
 
 	// 3. Update policy: remove m1
-	pol.SetMetrics([]*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m2"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()})
+	pol.SetMetrics([]*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m2"), Aggregation: podAggregation("Avg")}.Build()})
 	pol.SetEtag(stored.GetEtag())
 	mustUpdatePolicy(t, s, "default", pol)
 
@@ -874,13 +831,13 @@ func TestContainerResourceRequestWeighting(t *testing.T) {
 				// Pod scope: container samples are weighted by their requests.
 				Name:  new("cpu_util"),
 				Scope: new("Pod"),
-				Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build(),
+				Rate:  pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Avg")}.Build(),
 			}.Build(),
 			pb.MetricDefinition_builder{
 				// PodContainer scope: raw per-container values, no weighting.
 				Name:  new("cpu_raw"),
 				Scope: new("PodContainer"),
-				Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build(),
+				Rate:  pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Avg")}.Build(),
 			}.Build(),
 		},
 		Workload: pb.WorkloadRef_builder{Name: new("app")}.Build(),
@@ -924,6 +881,13 @@ func TestContainerResourceRequestWeighting(t *testing.T) {
 		}}.Build(),
 	}.Build())
 
+	ts0 := clk.Now().Unix()
+	for _, m := range []string{"cpu_util", "cpu_raw"} {
+		for _, pc := range [][2]string{{"p1", "c1"}, {"p1", "c2"}, {"p2", "c1"}, {"p2", "c2"}, {"p3", "c1"}, {"p3", "c2"}} {
+			ingestResource(s, ts0, ns, pol, pc[0], pc[1], m, "cpu", 0)
+		}
+	}
+	clk.Advance(time.Second)
 	ts := clk.Now().Unix()
 	for _, m := range []string{"cpu_util", "cpu_raw"} {
 		ingestResource(s, ts, ns, pol, "p1", "c1", m, "cpu", 0.5)
@@ -1254,17 +1218,17 @@ func TestRecommenderOwnedMetrics(t *testing.T) {
 	pol := pb.Policy_builder{
 		Id: id,
 		Metrics: []*pb.MetricDefinition{
-			pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+			pb.MetricDefinition_builder{Name: new("cpu"), Aggregation: podAggregation("Avg")}.Build(),
 		},
 		// "other" owns no metric.
 		Scaling: []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("vpa")}.Build(), pb.RecommenderDefinition_builder{Name: new("hpa")}.Build(), pb.RecommenderDefinition_builder{Name: new("other")}.Build()},
 		RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 			"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
-				pb.MetricDefinition_builder{Name: new("memory"), Owner: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa"), Aggregation: podAggregation("Max")}.Build(),
+				pb.MetricDefinition_builder{Name: new("memory"), Owner: new("vpa"), Aggregation: podAggregation("Avg")}.Build(),
 			}}.Build(),
 			"hpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("hpa"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("hpa"), Aggregation: podAggregation("Avg")}.Build(),
 			}}.Build(),
 		},
 	}.Build()
@@ -1324,12 +1288,12 @@ func TestRecommenderOwnedMetricsCleanup(t *testing.T) {
 	pol := pb.Policy_builder{
 		Id: id,
 		Metrics: []*pb.MetricDefinition{
-			pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+			pb.MetricDefinition_builder{Name: new("cpu"), Aggregation: podAggregation("Avg")}.Build(),
 		},
 		Scaling: []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("vpa")}.Build()},
 		RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 			"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa"), Aggregation: podAggregation("Avg")}.Build(),
 			}}.Build(),
 		},
 	}.Build()
@@ -1656,7 +1620,7 @@ func TestRemovedRecommenderOwnedMetricsGC(t *testing.T) {
 	id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(name)}.Build()
 	owned := func(owner string) *pb.MetricDefinitionList {
 		return pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-			pb.MetricDefinition_builder{Name: new("cpu"), Owner: new(owner), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+			pb.MetricDefinition_builder{Name: new("cpu"), Owner: new(owner), Aggregation: podAggregation("Avg")}.Build(),
 		}}.Build()
 	}
 
@@ -1726,12 +1690,12 @@ func TestOwnedMetricStatuses(t *testing.T) {
 	id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(name)}.Build()
 	pol := pb.Policy_builder{
 		Id:      id,
-		Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+		Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu"), Aggregation: podAggregation("Avg")}.Build()},
 		Scaling: []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("vpa")}.Build()},
 		RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 			"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu-target"), Owner: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
-				pb.MetricDefinition_builder{Name: new("memory-target"), Owner: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu-target"), Owner: new("vpa"), Aggregation: podAggregation("Max")}.Build(),
+				pb.MetricDefinition_builder{Name: new("memory-target"), Owner: new("vpa"), Aggregation: podAggregation("Max")}.Build(),
 			}}.Build(),
 		},
 	}.Build()

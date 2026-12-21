@@ -204,10 +204,9 @@ message MetricDefinition {
   LabelFiltering label = 18 [(google.api.field_behavior) = OPTIONAL];
 
   // --- Intents ---
-  // Exactly one of gauge, rate, distribution, or aggregation is required.
-  Gauge gauge = 10 [(google.api.field_behavior) = OPTIONAL];
+  // At most one of rate or aggregation may be specified. If omitted, defaults
+  // to an empty aggregation.
   Rate rate = 11 [(google.api.field_behavior) = OPTIONAL];
-  Distribution distribution = 12 [(google.api.field_behavior) = OPTIONAL];
   Aggregation aggregation = 17 [(google.api.field_behavior) = OPTIONAL];
 
   // The scope of the metric: "Global" (default), "Pod", "PodContainer", or "Container".
@@ -241,22 +240,10 @@ message LabelFiltering {
   repeated string drop = 2 [(google.api.field_behavior) = OPTIONAL];
 }
 
-message Gauge {
-  // Pod aggregation method: "Avg", "Sum", "Max", "Min".
-  string aggregation = 1 [(google.api.field_behavior) = OPTIONAL];
-}
-
 message Rate {
   // The temporal period for rate calculation. Zero computes the instantaneous
   // rate, between the last two samples.
   google.protobuf.Duration window = 1 [(google.api.field_behavior) = REQUIRED];
-  // Pod aggregation method: "Avg", "Sum", "Max", "Min".
-  string aggregation = 2 [(google.api.field_behavior) = OPTIONAL];
-}
-
-message Distribution {
-  // The percentile to extract (e.g. "p99").
-  string percentile = 1 [(google.api.field_behavior) = REQUIRED];
   // Pod aggregation method: "Avg", "Sum", "Max", "Min".
   string aggregation = 2 [(google.api.field_behavior) = OPTIONAL];
 }
