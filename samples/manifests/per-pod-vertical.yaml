@@ -65,11 +65,14 @@ spec:
     kind: Deployment
     name: per-pod-consumer
 
+  # No manual metrics needed: per-pod-vertical auto-provisions per-pod
+  # decaying distribution histograms for each controlled resource.
   scaling:
     - recommender: "per-pod-vertical"
       name: "per_pod_vpa"
       params:
-        safetyMargin: "1.2" # 20% headroom
-        container: "main" # Target container name
+        controlledResources: "cpu"
+        cpuSafetyMargin: "1.2" # 20% headroom
+        containers: "main" # Target container name
         minCpu: "100m" # Floor bound per pod
         maxCpu: "1800m" # Ceiling bound per pod

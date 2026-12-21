@@ -17,6 +17,7 @@ import (
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/cron"
+	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/daemonset"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/engine/watchclient"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/linear"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/perpodvertical"
@@ -52,12 +53,14 @@ type PeriodicRecommender interface {
 	PeriodicRecommend(def *pb.RecommenderDefinition) *pb.Recommendation
 }
 
-// Both VPA and PerPodVertical own the metrics the user doesn't configure.
+// VPA, PerPodVertical, and DaemonSet own the metrics the user doesn't configure.
 var _ MetricsOwner = (*vpa.VPARecommender)(nil)
 var _ MetricsOwner = (*perpodvertical.PerPodVerticalRecommender)(nil)
+var _ MetricsOwner = (*daemonset.Recommender)(nil)
 
-// PerPodVertical consumes pod lifecycle events (OOMKills).
+// PerPodVertical and DaemonSet consume pod lifecycle events (OOMKills).
 var _ EventRecommender = (*perpodvertical.PerPodVerticalRecommender)(nil)
+var _ EventRecommender = (*daemonset.Recommender)(nil)
 
 // The Cron recommender runs periodically without needing control metrics.
 var _ PeriodicRecommender = (*cron.Recommender)(nil)
@@ -127,6 +130,7 @@ func NewEngine(cfg Config, recommenderClassLister listers.RecommenderClassLister
 			"Cron":           &cron.Recommender{},
 			"VPA":            &vpa.VPARecommender{},
 			"PerPodVertical": &perpodvertical.PerPodVerticalRecommender{},
+			"DaemonSet":      &daemonset.Recommender{},
 		},
 		clusterName: clusterName,
 	}

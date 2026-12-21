@@ -145,18 +145,23 @@ locally via the server-provided `event_retention`). When `WatchEvents` delivers
 a delta for a policy, `engine` re-runs only its `EventRecommender`s using the
 latest cached `ControlMetrics` (or nil if no scrape has occurred yet).
 
-### `PerPodVerticalRecommender`
+### `PerPodVerticalRecommender` and `daemonset.Recommender`
 
-When `memory` is in `controlled-resources`, `PerPodVerticalRecommender` computes
-per-slice OOM memory floors from active `OOMKilledEvent`s:
+Both `perpodvertical.PerPodVerticalRecommender` and `daemonset.Recommender`
+share the vertical-sizing engine in `cmd/core-recommenders/internal/vertical`.
+When `memory` is controlled (`controlledResources`), they compute per-slice OOM
+memory floors from active `OOMKilledEvent`s:
 
 1. **Container filtering**: for `resourceLevel: Container`, only events whose
-   `oom_killed.container_name` matches `container` are considered; for
-   `resourceLevel: Pod`, any container OOMKill applies.
+   `oom_killed.container_name` matches the configured `containers` filter (or,
+   when `containers` is omitted, the regular containers reported in `Workload`,
+   falling back to any container if `Workload` has no container metadata) are
+   considered; for `resourceLevel: Pod`, any container OOMKill applies.
 2. **Slice resolution**: maps events to slices using `evt.pod_name` for
-   `xas.dev/pod`, `evt.node_name` for `kubernetes.io/hostname` (preserving
-   DaemonSet OOM floors across pod recreation on the same node), or joins
-   custom slice labels via `Workload` (`PodState.labels`).
+   `xas.dev/pod` (`PerPodVertical`), `evt.node_name` for
+   `kubernetes.io/hostname` (`daemonset.Recommender`, preserving OOM floors
+   across pod recreation on the same node), or joins custom slice labels via
+   `Workload` (`PodState.labels` for `PerPodVertical`).
 3. **Bump calculation**: takes the immutable OOM memory baseline recorded on
    the event (`container_memory_limit_bytes`, `container_memory_request_bytes`,
    `memory_usage_bytes`, plus `pod_memory_limit_bytes` and
@@ -168,5 +173,5 @@ per-slice OOM memory floors from active `OOMKilledEvent`s:
    Defaults: `oomBumpUpRatio = 1.2` (`>= 1`), `oomMinBumpUp = 100Mi` (`>= 0`).
    For each slice (union of histogram slices and OOM slices, so pods that OOM
    before any histogram scrape still receive a recommendation), desired memory
-   is `max(percentile * safetyMargin, oomFloor)`, clamped by `[minMemory,
-   maxMemory]` with `limitRatio` applied as usual.
+   is `max(percentile * memorySafetyMargin, oomFloor)`, clamped by `[minMemory,
+   maxMemory]` with `memoryLimitRatio` applied as usual.

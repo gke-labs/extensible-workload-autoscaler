@@ -54,6 +54,13 @@ metadata:
 spec:
   type: PerPodVertical
 ---
+apiVersion: xas.io/v1
+kind: RecommenderClass
+metadata:
+  name: daemonset
+spec:
+  type: DaemonSet
+---
 apiVersion: v1
 kind: ConfigMap
 metadata:

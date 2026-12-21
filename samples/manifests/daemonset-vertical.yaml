@@ -1,0 +1,74 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sample-daemonset-vertical
+  labels:
+    sample: daemonset-vertical
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: node-agent
+  namespace: sample-daemonset-vertical
+  labels:
+    sample: daemonset-vertical
+spec:
+  selector:
+    matchLabels:
+      app: node-agent
+  template:
+    metadata:
+      labels:
+        app: node-agent
+    spec:
+      containers:
+        - name: agent
+          image: xas-sample:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            # Seed per-node load deterministically from spec.nodeName so load
+            # differs across nodes and stays consistent across pod recreations.
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: spec.nodeName
+            - name: AUTO_PER_POD_LOAD
+              value: "true"
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "64Mi"
+            limits:
+              cpu: "2000m"
+              memory: "512Mi"
+---
+apiVersion: xas.io/v1
+kind: ScalingPolicy
+metadata:
+  name: node-agent-rightsizer
+  namespace: sample-daemonset-vertical
+  labels:
+    sample: daemonset-vertical
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: DaemonSet
+    name: node-agent
+
+  vertical:
+    actuationPolicy:
+      inPlaceFallback: EvictOnFailure
+
+  # No metrics section needed: the daemonset recommender automatically tracks
+  # CPU and memory usage per node, sizes every container independently, and
+  # keeps each node's sizing and OOM adjustments across Pod restarts.
+  scaling:
+    - recommender: "daemonset"
+      name: "agent_sizer"
+      params:
+        cpuSafetyMargin: "1.15"
+        memorySafetyMargin: "1.15"
+        minCpu: "50m"
+        maxCpu: "2"
+        minMemory: "64Mi"
+        maxMemory: "1Gi"

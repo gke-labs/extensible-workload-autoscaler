@@ -34,7 +34,7 @@ Feature: Per-pod vertical scaling
         | pod             | node        | container | cpuUsage |
         | log-agent-7k2p9 | worker-east | fluentbit | 600m     |
         | log-agent-9m4q1 | worker-west | fluentbit | 120m     |
-      When the per-pod vertical recommender evaluates DaemonSet "log-agent"
+      When the DaemonSet recommender evaluates DaemonSet "log-agent"
       Then it should emit labelled resources keyed by "kubernetes.io/hostname":
         | value       | container |
         | worker-east | fluentbit |
@@ -66,29 +66,30 @@ Feature: Per-pod vertical scaling
       And the fallback memory for "redis" should match "cache-1"
 
   Rule: Per-pod sizing requires slice-keyed decaying histograms
-    Without explicit metrics, per-pod-vertical defaults to decaying histograms
-    with startupSamples enabled, sliced by the target label. Custom metrics must
-    also be decaying distributions, and pod-level sizing combines container
-    usage before sampling.
+    Without explicit metrics, per-pod-vertical and daemonset default to decaying
+    histograms with startupSamples enabled, sliced by the target label. Custom
+    metrics must also be decaying distributions, and pod-level sizing combines
+    container usage before sampling.
 
-    Scenario Outline: ScalingPolicy defaults to slice-keyed decaying histograms
-      Given <kind> "<workload>" uses per-pod-vertical without custom metrics:
-        | container   | labelKey   |
-        | <container> | <labelKey> |
-      When the ScalingPolicy for "<workload>" is reconciled
+    Example: StatefulSet ScalingPolicy defaults to pod-sliced decaying histograms
+      Given StatefulSet "cache" uses per-pod-vertical without custom metrics:
+        | containers |
+        | redis      |
+      When the ScalingPolicy for "cache" is reconciled
       Then xAS should track CPU and memory decaying distributions
       And those distributions should include startupSamples
-      And those distributions should slice by "<sliceLabel>"
+      And those distributions should slice by "xas.dev/pod"
 
-      Examples:
-        | kind        | workload  | container | labelKey | sliceLabel             |
-        | StatefulSet | cache     | redis     | (none)   | xas.dev/pod            |
-        | DaemonSet   | log-agent | fluentbit | (none)   | kubernetes.io/hostname |
-        | Deployment  | infer     | server    | gpu-tier | gpu-tier               |
+    Example: DaemonSet ScalingPolicy defaults to hostname-sliced decaying histograms
+      Given DaemonSet "log-agent" uses daemonset
+      When the ScalingPolicy for "log-agent" is reconciled
+      Then xAS should track CPU and memory decaying distributions
+      And those distributions should include startupSamples
+      And those distributions should slice by "kubernetes.io/hostname"
 
     Scenario Outline: Recommender rejects non-decaying custom metrics
       Given Deployment "api" defines a <metricType> metric "pod_cpu_custom"
-      And "api" configures per-pod-vertical with cpu-metric "pod_cpu_custom"
+      And "api" configures per-pod-vertical with cpuMetric "pod_cpu_custom"
       When the ScalingPolicy for "api" is evaluated
       Then "api" should report that "pod_cpu_custom" must be a decayingDistribution
 
@@ -136,7 +137,7 @@ Feature: Per-pod vertical scaling
         | pod             | duration | cpuUsage | outcome                    |
         | log-agent-7k2p9 | 1h       | 800m     | evicted under EvictOnFailure |
         | log-agent-4p8r2 | 1m       | 150m     | running 2m after eviction  |
-      When the per-pod vertical recommender evaluates DaemonSet "log-agent"
+      When the DaemonSet recommender evaluates DaemonSet "log-agent"
       Then the "worker-east" CPU request for "fluentbit" should be at least "800m"
 
     Example: Node-labelled slice retains history across replacement on another node

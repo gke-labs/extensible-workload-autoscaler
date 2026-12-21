@@ -90,12 +90,14 @@ components:
   when the policy defines no metrics, and rejects non-`decayingDistribution`
   custom metrics (honouring user-configured `eligibility` on custom metrics).
   * Extend [`MetricsOwner`][mo] / [`syncRecommenderMetrics`][srm] to pass
-    `*pb.WorkloadRef` so `per-pod-vertical` can resolve the default slice
-    label (`kubernetes.io/hostname` for `DaemonSet`, `xas.dev/pod` otherwise) at
+    `*pb.WorkloadRef` so recommenders (such as the dedicated `daemonset`
+    recommender, which validates `DaemonSet` targets and slices by
+    `kubernetes.io/hostname`, while `per-pod-vertical` defaults to
+    `xas.dev/pod`) can validate targets and resolve defaults at
     metric-registration time.
 * Align sizing defaults with [`vpa`][]: drop the redundant `target` parameter,
   compute `max(floor, ceil(p90_usage * safety_margin))` with default
-  `cpu-safety-margin` and `mem-safety-margin` of `1.15`, and default minimum
+  `cpuSafetyMargin` and `memorySafetyMargin` of `1.15`, and default minimum
   floors of `10m` CPU / `10Mi` memory when `minCpu`/`minMemory` are unset
   (while still honouring explicit `minCpu`/`maxCpu`/`minMemory`/`maxMemory`
   bounds).

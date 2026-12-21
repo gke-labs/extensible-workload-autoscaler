@@ -58,7 +58,7 @@ their recommendations are computed and reported in `status`, but not actuated
 (defaults to `Active`).
 
 Similarly to metric providers, new recommenders can be added to xAS as pluggable
-components. Out of the box, xAS provides four core recommenders:
+components. Out of the box, xAS provides five core recommenders:
 
 -   `linear`: Horizontal scaling similar to HorizontalPodAutoscaler, adjusting
     the number of replicas linearly based on the ratio between the measured and
@@ -67,8 +67,12 @@ components. Out of the box, xAS provides four core recommenders:
     count based on crontab schedules.
 -   `vpa`: Per-workload vertical scaling that recommends container CPU and
     memory requests and limits across the workload.
--   `per-pod-vertical`: Per-Pod (or per-label, e.g. per-node for DaemonSets)
-    vertical scaling supporting container-level and Pod-level resources.
+-   `per-pod-vertical`: Per-Pod (or custom label slice) vertical scaling
+    supporting container-level and Pod-level resources with OOMKilled memory
+    floors.
+-   [`daemonset`][daemonset-recommender]: Per-node vertical scaling for
+    DaemonSet Pods, keeping each node's sizing history and OOM memory bumps
+    across Pod restarts and upgrades.
 
 If multiple active recommenders are defined, the xAS Server *arbitrates* their
 recommendations by taking the *maximum* replicas (clamped to `spec.horizontal`)
@@ -185,6 +189,56 @@ spec:
         target: "10.0" # Scale to maintain 10 QPS per Pod
 ```
 
+### Rightsize a DaemonSet per node
+
+Use the `daemonset` recommender to rightsize DaemonSet Pods independently on
+each node. By default it sizes every regular container in the DaemonSet using
+each node's recent CPU and memory usage (or you can restrict it to specific
+`containers`, or size the Pod as a whole with `resourceLevel: "Pod"`). Each
+node keeps its sizing history and OOM recovery adjustments across Pod restarts
+and DaemonSet upgrades.
+
+No `spec.metrics` block is needed: CPU and memory collection is automatic, and
+you can tune how usage history behaves per resource with `cpuPercentile`,
+`memoryPercentile`, `cpuHalfLife`, and `memoryHalfLife`.
+
+```yaml
+apiVersion: xas.io/v1
+kind: ScalingPolicy
+metadata:
+  name: node-agent-rightsizer
+  namespace: sample-daemonset-vertical
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: DaemonSet
+    name: node-agent
+
+  vertical:
+    actuationPolicy:
+      inPlaceFallback: EvictOnFailure
+
+  scaling:
+    - recommender: "daemonset"
+      name: "agent_sizer"
+      params:
+        # Optional: restrict to specific containers (default: all containers)
+        # containers: "agent,reloader"
+        # Optional: size Pod-level resources across all containers
+        # resourceLevel: "Pod"
+        cpuSafetyMargin: "1.15"
+        memorySafetyMargin: "1.15"
+        minCpu: "50m"
+        maxCpu: "2"
+        minMemory: "64Mi"
+        maxMemory: "1Gi"
+```
+
+See the [`daemonset` recommender guide][daemonset-recommender] for how sizing
+works and all available parameters, or
+[samples/manifests/daemonset-vertical.yaml][daemonset-sample] for a complete
+runnable manifest.
+
 
 <!-- References -->
 
@@ -193,3 +247,5 @@ spec:
 [metrics design]: ../design/metrics.md
 [computation model]: ../design/computation-model.md
 [cron-recommender]: recommenders/cron.md
+[daemonset-recommender]: recommenders/daemonset.md
+[daemonset-sample]: ../../samples/manifests/daemonset-vertical.yaml
