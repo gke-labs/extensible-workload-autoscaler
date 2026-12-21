@@ -260,12 +260,12 @@ message Aggregation {
 
 // TemporalAggregation defines aggregation over a time window for each time-series.
 message TemporalAggregation {
-  // The time window aggregation operator: "Avg", "Last", "Max", or
+  // The time window aggregation operator: "Avg", "Last", "Max", "Rate", or
   // "DecayingDistribution(<bucketSize>,<percentile>)".
   //
   // For DecayingDistribution, <bucketSize> is a Kubernetes quantity (e.g.
   // "100Mi", "0.1") and <percentile> is a percentile, e.g.
-  // "DecayingDistribution(10, p99)". Only supports gauge metrics.
+  // "DecayingDistribution(10, p99)".
   string op = 1 [(google.api.field_behavior) = REQUIRED];
   // The duration of the temporal aggregation window. For decaying
   // distribution, it is its half-life.

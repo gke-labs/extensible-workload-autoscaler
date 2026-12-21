@@ -406,4 +406,136 @@ func TestPipelineSeriesAggregation(t *testing.T) {
 			t.Errorf("Got %+v, want single global aggregate with latest value 42", res)
 		}
 	})
+
+	t.Run("temporal_rate_then_sum_path_then_avg_pod", func(t *testing.T) {
+		def := pb.MetricDefinition_builder{
+			Name: new("qps"),
+			Aggregation: pb.Aggregation_builder{
+				Temporal: pb.TemporalAggregation_builder{
+					Op:     new("Rate"),
+					Window: durationpb.New(time.Minute),
+				}.Build(),
+				Series: []*pb.SeriesAggregation{
+					pb.SeriesAggregation_builder{Op: new("Sum"), Label: new("path")}.Build(),
+					pb.SeriesAggregation_builder{Op: new("Avg"), Label: new(label.Pod)}.Build(),
+				},
+			}.Build(),
+		}.Build()
+
+		newCounterSeries := func(labels map[string]string, samples ...model.Sample) *model.Series {
+			w, err := NewTimeWindow(def, model.SampleTypeCounter)
+			if err != nil {
+				t.Fatalf("NewTimeWindow() failed: %v", err)
+			}
+			s := model.NewSeries("", labels, model.SampleTypeCounter, w)
+			for _, sample := range samples {
+				s.AddSample(sample, sample.Timestamp)
+			}
+			return s
+		}
+
+		agg := CreateSeriesAggregation(def, "", nil)
+		// p1 "/": 100 -> 200 in 10s = 10/s; p1 "/burn": 50 -> 20 (reset) in 10s = 2/s => p1 sum = 12/s.
+		s1 := newCounterSeries(map[string]string{label.Pod: "p1", "path": "/"},
+			model.Sample{Timestamp: t0, Value: 100}, model.Sample{Timestamp: at(10 * time.Second), Value: 200})
+		s2 := newCounterSeries(map[string]string{label.Pod: "p1", "path": "/burn"},
+			model.Sample{Timestamp: t0, Value: 50}, model.Sample{Timestamp: at(10 * time.Second), Value: 20})
+		// p2 "/": 0 -> 80 in 10s = 8/s => avg(12, 8) = 10/s.
+		s3 := newCounterSeries(map[string]string{label.Pod: "p2", "path": "/"},
+			model.Sample{Timestamp: t0, Value: 0}, model.Sample{Timestamp: at(10 * time.Second), Value: 80})
+
+		res := agg.Reduce(slices.Values([]*model.Series{s1, s2, s3}), workload, at(10*time.Second))
+		if len(res) != 1 || len(res[0].labels) != 0 || !cmp.Equal(res[0].sample.Value, 10.0, cmpopts.EquateApprox(0, 1e-9)) {
+			t.Errorf("Got %+v, want single global aggregate with value 10", res)
+		}
+	})
+}
+
+func TestRateTemporalTimeWindow(t *testing.T) {
+	type sample struct {
+		offset time.Duration
+		value  float64
+	}
+	tests := []struct {
+		name       string
+		window     time.Duration
+		sampleType model.SampleType
+		samples    []sample
+		wantErr    bool
+		wantOK     bool
+		want       float64
+	}{
+		{
+			name:       "counter_rate_over_window",
+			window:     time.Minute,
+			sampleType: model.SampleTypeCounter,
+			samples:    []sample{{0, 100}, {10 * time.Second, 250}},
+			wantOK:     true,
+			want:       15.0,
+		},
+		{
+			name:       "counter_reset_handled",
+			window:     time.Minute,
+			sampleType: model.SampleTypeCounter,
+			samples:    []sample{{0, 100}, {10 * time.Second, 150}, {20 * time.Second, 20}, {30 * time.Second, 60}},
+			wantOK:     true,
+			want:       110.0 / 30.0,
+		},
+		{
+			name:       "rejects_gauge_sample_type",
+			window:     time.Minute,
+			sampleType: model.SampleTypeGauge,
+			wantErr:    true,
+		},
+		{
+			name:       "rejects_histogram_sample_type",
+			window:     time.Minute,
+			sampleType: model.SampleTypeHistogram,
+			wantErr:    true,
+		},
+		{
+			name:       "rejects_zero_window",
+			window:     0,
+			sampleType: model.SampleTypeCounter,
+			wantErr:    true,
+		},
+		{
+			name:       "rejects_negative_window",
+			window:     -time.Second,
+			sampleType: model.SampleTypeCounter,
+			wantErr:    true,
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			def := pb.MetricDefinition_builder{
+				Name: new("qps"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new("Rate"),
+						Window: durationpb.New(tc.window),
+					}.Build(),
+				}.Build(),
+			}.Build()
+
+			w, err := NewTimeWindow(def, tc.sampleType)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("NewTimeWindow() error = %v, wantErr %v", err, tc.wantErr)
+			}
+			if tc.wantErr {
+				return
+			}
+			for _, s := range tc.samples {
+				add(w, at(s.offset), s.value)
+			}
+			got, ok := w.Apply()
+			if ok != tc.wantOK {
+				t.Fatalf("Apply() ok = %v, want %v", ok, tc.wantOK)
+			}
+			if tc.wantOK && !cmp.Equal(got.Value, tc.want, cmpopts.EquateApprox(0, 1e-9)) {
+				t.Errorf("Apply() value = %v, want %v", got.Value, tc.want)
+			}
+		})
+	}
 }

@@ -190,8 +190,11 @@ type Aggregation struct {
 //	    op: "Max"
 //	    window: "1m"
 type TemporalAggregation struct {
-	// Op is the time window aggregation operator: "Avg", "Last", "Max", or
-	// "DecayingDistribution(<bucketSize>,<percentile>)".
+	// Op is the time window aggregation operator: "Avg", "Last", "Max", "Rate",
+	// or "DecayingDistribution(<bucketSize>,<percentile>)".
+	//
+	// "Rate" computes the per-second rate of change over Window. Only supports
+	// counter metrics.
 	//
 	// For DecayingDistribution, <bucketSize> is a Kubernetes quantity (e.g.
 	// "100Mi", "0.1") and <percentile> is a percentile, e.g.

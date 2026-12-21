@@ -3352,6 +3352,117 @@ func TestIntent_Aggregation(t *testing.T) {
 	}
 }
 
+func TestAggregationTemporalRate(t *testing.T) {
+	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
+	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
+	defer cleanup()
+	ctx := t.Context()
+
+	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("p1")}.Build()
+	if _, err := client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
+		Policy: pb.Policy_builder{
+			Id: id,
+			Metrics: []*pb.MetricDefinition{
+				pb.MetricDefinition_builder{
+					Name: new("qps"),
+					Aggregation: pb.Aggregation_builder{
+						Temporal: pb.TemporalAggregation_builder{
+							Op:     new("Rate"),
+							Window: durationpb.New(time.Minute),
+						}.Build(),
+						Series: []*pb.SeriesAggregation{
+							pb.SeriesAggregation_builder{Op: new("Sum"), Label: new("path")}.Build(),
+							pb.SeriesAggregation_builder{Op: new("Avg"), Label: new(label.Pod)}.Build(),
+						},
+					}.Build(),
+				}.Build(),
+			},
+		}.Build(),
+	}.Build()); err != nil {
+		t.Fatalf("CreatePolicy failed: %v", err)
+	}
+
+	if _, err := client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{
+		Id: id,
+		Workload: pb.Workload_builder{
+			Pods: []*pb.PodState{
+				pb.PodState_builder{Name: new("pod1"), IsReady: new(true)}.Build(),
+				pb.PodState_builder{Name: new("pod2"), IsReady: new(true)}.Build(),
+			},
+		}.Build(),
+	}.Build()); err != nil {
+		t.Fatalf("UpdateWorkload failed: %v", err)
+	}
+
+	// Non-counter samples are rejected.
+	if _, err := client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
+		ClusterName: new("c1"), Timestamp: timestamppb.New(clk.Now()),
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
+			Namespace: new("ns"), Name: new("p1"),
+			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{
+				PodName: new("pod1"),
+				Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("qps"), Labels: map[string]string{"path": "/"}, Gauge: new(10.0)}.Build()},
+			}.Build()},
+		}.Build()},
+	}.Build()); status.Code(err) != codes.InvalidArgument {
+		t.Errorf("IngestMetrics(gauge) = %v, want InvalidArgument", err)
+	}
+
+	// Ingest counter samples at t0.
+	if _, err := client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
+		ClusterName: new("c1"), Timestamp: timestamppb.New(clk.Now()),
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
+			Namespace: new("ns"), Name: new("p1"),
+			Batches: []*pb.MetricBatch{
+				pb.MetricBatch_builder{PodName: new("pod1"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("qps"), Labels: map[string]string{"path": "/"}, Counter: new(100.0)}.Build(),
+					pb.MetricSample_builder{Name: new("qps"), Labels: map[string]string{"path": "/burn"}, Counter: new(50.0)}.Build(),
+				}}.Build(),
+				pb.MetricBatch_builder{PodName: new("pod2"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("qps"), Labels: map[string]string{"path": "/"}, Counter: new(0.0)}.Build(),
+				}}.Build(),
+			},
+		}.Build()},
+	}.Build()); err != nil {
+		t.Fatalf("IngestMetrics t0 failed: %v", err)
+	}
+
+	// Advance 10s; pod1 "/burn" resets (50 -> 20 => +20 = 2/s), pod1 "/" +100 = 10/s => pod1 = 12/s; pod2 "/" +80 = 8/s => avg = 10/s.
+	clk.Advance(10 * time.Second)
+	ts1 := clk.Now()
+	if _, err := client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
+		ClusterName: new("c1"), Timestamp: timestamppb.New(ts1),
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
+			Namespace: new("ns"), Name: new("p1"),
+			Batches: []*pb.MetricBatch{
+				pb.MetricBatch_builder{PodName: new("pod1"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("qps"), Labels: map[string]string{"path": "/"}, Counter: new(200.0)}.Build(),
+					pb.MetricSample_builder{Name: new("qps"), Labels: map[string]string{"path": "/burn"}, Counter: new(20.0)}.Build(),
+				}}.Build(),
+				pb.MetricBatch_builder{PodName: new("pod2"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("qps"), Labels: map[string]string{"path": "/"}, Counter: new(80.0)}.Build(),
+				}}.Build(),
+			},
+		}.Build()},
+	}.Build()); err != nil {
+		t.Fatalf("IngestMetrics t1 failed: %v", err)
+	}
+
+	memStore.CalculateAll()
+	res := getControlMetrics(t, ctx, client, id)
+
+	wantRes := pb.GetControlMetricsResponse_builder{
+		Timestamp:     timestamppb.New(ts1),
+		ReadyReplicas: new(int32(2)),
+		ControlMetrics: pb.ControlMetrics_builder{
+			Values: map[string]float64{"qps": 10.0},
+		}.Build(),
+	}.Build()
+	if diff := cmp.Diff(wantRes, res, protocmp.Transform(), protocmp.IgnoreDefaultScalars(), cmpopts.EquateApprox(0, 0.01), sortLabelledMetrics); diff != "" {
+		t.Errorf("ControlMetrics mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestOmittedAggregation(t *testing.T) {
 	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
 	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
@@ -3536,6 +3647,35 @@ func TestValidateMetricDefinition_Aggregation(t *testing.T) {
 				Name: new("m"),
 				Aggregation: pb.Aggregation_builder{
 					Temporal: pb.TemporalAggregation_builder{Op: new("Median"), Window: durationpb.New(time.Minute)}.Build(),
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "valid_rate_temporal_aggregation",
+			metric: pb.MetricDefinition_builder{
+				Name: new("qps"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{Op: new("Rate"), Window: durationpb.New(time.Minute)}.Build(),
+				}.Build(),
+			}.Build(),
+		},
+		{
+			name: "rate_missing_positive_window",
+			metric: pb.MetricDefinition_builder{
+				Name: new("qps"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{Op: new("Rate")}.Build(),
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
+			name: "rate_negative_window",
+			metric: pb.MetricDefinition_builder{
+				Name: new("qps"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{Op: new("Rate"), Window: durationpb.New(-time.Second)}.Build(),
 				}.Build(),
 			}.Build(),
 			wantErr: true,
