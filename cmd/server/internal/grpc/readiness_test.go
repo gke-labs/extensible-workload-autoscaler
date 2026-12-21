@@ -54,8 +54,15 @@ func TestReadinessInterceptorsAndServingCtxShutdown(t *testing.T) {
 	if status.Code(err) != codes.Unavailable {
 		t.Errorf("WatchControlMetrics(not ready) code = %v, want Unavailable", status.Code(err))
 	}
+	evWatchNotReady, err := client.WatchEvents(t.Context(), pb.WatchEventsRequest_builder{ClusterName: new("c1")}.Build())
+	if err == nil {
+		_, err = evWatchNotReady.Recv()
+	}
+	if status.Code(err) != codes.Unavailable {
+		t.Errorf("WatchEvents(not ready) code = %v, want Unavailable", status.Code(err))
+	}
 
-	// Mark ready: RPCs succeed and both watch streams open.
+	// Mark ready: RPCs succeed and all watch streams open.
 	ready.Store(true)
 	if _, err := client.ListPolicies(t.Context(), pb.ListPoliciesRequest_builder{ClusterName: new("c1")}.Build()); err != nil {
 		t.Fatalf("ListPolicies(ready) error = %v", err)
@@ -74,6 +81,16 @@ func TestReadinessInterceptorsAndServingCtxShutdown(t *testing.T) {
 	if _, err := recStream.Header(); err != nil {
 		t.Fatalf("recStream.Header() error = %v", err)
 	}
+	evStream, err := client.WatchEvents(t.Context(), pb.WatchEventsRequest_builder{ClusterName: new("c1")}.Build())
+	if err != nil {
+		t.Fatalf("WatchEvents(ready) error = %v", err)
+	}
+	if _, err := evStream.Header(); err != nil {
+		t.Fatalf("evStream.Header() error = %v", err)
+	}
+	if synced, err := evStream.Recv(); err != nil || synced.WhichEvent() != pb.WatchEventsResponse_Synced_case {
+		t.Fatalf("evStream.Recv(initial synced) = (%v, %v), want Synced", synced, err)
+	}
 
 	// Simulate shutdown: mark not-ready and cancel servingCtx. New RPCs must
 	// fail with Unavailable and open watch streams must terminate promptly
@@ -89,5 +106,8 @@ func TestReadinessInterceptorsAndServingCtxShutdown(t *testing.T) {
 	}
 	if _, err := recStream.Recv(); status.Code(err) != codes.Unavailable {
 		t.Errorf("WatchArbitratedRecommendations after servingCtx cancel code = %v, want Unavailable", status.Code(err))
+	}
+	if _, err := evStream.Recv(); status.Code(err) != codes.Unavailable {
+		t.Errorf("WatchEvents after servingCtx cancel code = %v, want Unavailable", status.Code(err))
 	}
 }

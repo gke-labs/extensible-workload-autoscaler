@@ -3,7 +3,9 @@ package internal
 import (
 	"fmt"
 	"log/slog"
+	"math"
 	"sort"
+	"sync"
 	"time"
 
 	dto "github.com/prometheus/client_model/go"
@@ -14,6 +16,8 @@ import (
 	xasv1 "github.com/gke-labs/extensible-workload-autoscaler/api/xas/v1"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 )
+
+const lastMemRetention = 5 * time.Minute
 
 type KubeletPodMetrics struct {
 	Containers map[string]*KubeletContainerMetrics
@@ -30,11 +34,17 @@ type sampleState struct {
 	value     float64
 }
 
+type memSampleState struct {
+	bytes  int64
+	seenAt time.Time
+}
+
 // kubeletExporter exports the CPU and memory usage of containers scraped
 // from the kubelet's /metrics/resource endpoint. Samples are labeled with the
 // node name when the nodeLabel param is set to kubernetes.io/hostname. It
 // keeps the previous CPU samples of the containers, from which CPU usage is
-// computed.
+// computed, and caches the latest memory working set per container so pod
+// lifecycle events (e.g. OOMKills) can report pre-OOM usage.
 type kubeletExporter struct {
 	// nodeName is the node of the kubelet, used when the nodeLabel param
 	// requests kubernetes.io/hostname.
@@ -42,14 +52,75 @@ type kubeletExporter struct {
 	lastSamples map[string]sampleState
 	// seen holds the keys of the samples used since the last forgetUnseen.
 	seen map[string]bool
+
+	memMu        sync.RWMutex
+	lastMemBytes map[string]memSampleState
 }
 
 func newKubeletExporter(nodeName string) *kubeletExporter {
 	return &kubeletExporter{
-		nodeName:    nodeName,
-		lastSamples: make(map[string]sampleState),
-		seen:        make(map[string]bool),
+		nodeName:     nodeName,
+		lastSamples:  make(map[string]sampleState),
+		seen:         make(map[string]bool),
+		lastMemBytes: make(map[string]memSampleState),
 	}
+}
+
+// recordMemoryWorkingSet caches the latest working-set bytes of every
+// container in families and prunes stale entries older than lastMemRetention.
+func (e *kubeletExporter) recordMemoryWorkingSet(families map[string]*dto.MetricFamily, now time.Time) {
+	e.memMu.Lock()
+	defer e.memMu.Unlock()
+	if fam, ok := families["container_memory_working_set_bytes"]; ok {
+		for _, m := range fam.Metric {
+			ns := getLabel(m, "namespace")
+			pod := getLabel(m, "pod")
+			container := getLabel(m, "container")
+			if ns == "" || pod == "" || container == "" || m.Gauge == nil {
+				continue
+			}
+			if v := m.Gauge.GetValue(); v > 0 && v < float64(math.MaxInt64) {
+				seenAt := now
+				if m.TimestampMs != nil && *m.TimestampMs > 0 {
+					if sampleTS := time.UnixMilli(*m.TimestampMs); !sampleTS.After(now) {
+						seenAt = sampleTS
+					}
+				}
+				e.lastMemBytes[ns+"/"+pod+"/"+container] = memSampleState{
+					bytes:  int64(v),
+					seenAt: seenAt,
+				}
+			}
+		}
+	}
+	cutoff := now.Add(-lastMemRetention)
+	for k, st := range e.lastMemBytes {
+		if st.seenAt.Before(cutoff) {
+			delete(e.lastMemBytes, k)
+		}
+	}
+}
+
+// lastMemoryUsage returns the last observed memory working set in bytes for
+// the given container captured before oomAt (allowing for Kubernetes' 1-second
+// FinishedAt truncation), or 0 if none was scraped within lastMemRetention.
+// Passing a zero oomAt checks freshness against now only.
+func (e *kubeletExporter) lastMemoryUsage(ns, pod, container string, oomAt, now time.Time) int64 {
+	e.memMu.RLock()
+	defer e.memMu.RUnlock()
+	st, ok := e.lastMemBytes[ns+"/"+pod+"/"+container]
+	if !ok || now.Sub(st.seenAt) > lastMemRetention {
+		return 0
+	}
+	if !oomAt.IsZero() {
+		// FinishedAt has 1-second resolution, so any sample captured at or
+		// after oomAt+1s belongs to a restarted container rather than the
+		// OOM-killed instance.
+		if !st.seenAt.Before(oomAt.Add(time.Second)) || oomAt.Sub(st.seenAt) > lastMemRetention {
+			return 0
+		}
+	}
+	return st.bytes
 }
 
 func (e *kubeletExporter) Export(families map[string]*dto.MetricFamily, pod corev1.Pod, m *pb.MetricDefinition, class *xasv1.MetricProviderClass) []*pb.MetricBatch {

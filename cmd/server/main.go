@@ -67,11 +67,12 @@ func run(ctx context.Context, conf *config.Provider) error {
 	initial := conf.Current()
 	port, metricsPort := initial.GetGrpcPort(), initial.GetMetricsPort()
 
-	var storeOpts []store.StoreOption
+	storeOpts := []store.StoreOption{
+		store.WithRetentionConfig(conf),
+	}
 	if initial.HasPersistence() {
 		storeOpts = append(storeOpts,
 			store.WithNumShards(initial.GetPersistence().GetNumShards()),
-			store.WithRetentionConfig(conf),
 		)
 	}
 	metricsStore := store.NewMemoryStore(storeOpts...)
@@ -186,7 +187,7 @@ func run(ctx context.Context, conf *config.Provider) error {
 			grpcServer.Stop()
 			return startupErr(ctx, srvErrCh, "hydrating durable state", err)
 		}
-		slog.Info("Hydrated durable state", "policies", stats.Policies, "histograms", stats.Histograms)
+		slog.Info("Hydrated durable state", "policies", stats.Policies, "histograms", stats.Histograms, "events", stats.Events)
 	}
 
 	if servingCtx.Err() == nil {

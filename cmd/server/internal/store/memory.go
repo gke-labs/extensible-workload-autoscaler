@@ -9,6 +9,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/protobuf/proto"
@@ -18,6 +19,7 @@ import (
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/metrics"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/clock"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/podevent"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 )
 
@@ -30,6 +32,7 @@ var (
 
 type ServerStore interface {
 	AddBatch(req *pb.IngestMetricsRequest) error
+	AddEvents(req *pb.IngestEventsRequest) (int32, error)
 	UpdateRecommenderState(req *pb.UpdateRecommenderStateRequest) error
 	CreatePolicy(clusterName string, p *pb.Policy) (*pb.Policy, error)
 	// UpdatePolicy replaces the stored policy with p and returns the stored
@@ -64,6 +67,14 @@ type ServerStore interface {
 	// recommendation of the policies of a cluster each time it changes. The
 	// returned function unwatches.
 	WatchArbitratedRecommendations(clusterName string) (<-chan RecommendationEvent, func())
+	// ListEvents returns active (non-expired) pod lifecycle events for a policy
+	// sorted by (timestamp, id), along with the server's active event retention
+	// window. false is returned if the policy is unknown.
+	ListEvents(id *pb.PolicyId) ([]*pb.PodEvent, time.Duration, bool)
+	// WatchEvents registers a live diff watcher for pod lifecycle events in a
+	// cluster and returns the initial chunked snapshot (ending with Synced),
+	// the live delta channel, and an unwatch function.
+	WatchEvents(clusterName string) ([]PodEventWatchMsg, <-chan PodEventWatchMsg, func())
 	// DumpJSON returns a race-free JSON encoding of all policy states,
 	// marshaled per shard under each shard's read lock.
 	DumpJSON() ([]byte, error)
@@ -74,6 +85,7 @@ type PolicyState struct {
 	// Workload maps a pod name to its state.
 	Workload                 map[string]*pb.PodState
 	Metrics                  *MetricStore
+	Events                   *EventStore
 	ArbitratedRecommendation *pb.Recommendation
 	Explanation              []*pb.RecommenderStatus
 	RecommenderStatuses      map[string]*pb.RecommenderStatus
@@ -92,6 +104,7 @@ type PolicyState struct {
 // push the policy or for a recommender to register its owned metrics).
 type hydratedPolicy struct {
 	metrics       map[metricID]DurableMetricSnapshot
+	events        *EventStore
 	orphanedSince time.Time
 }
 
@@ -108,11 +121,13 @@ type MemoryStore struct {
 	numShards uint32
 	shards    []*shard
 
-	retention RetentionConfig
+	retention          RetentionConfig
+	lastEventRetention atomic.Int64
 
-	watchersMu  sync.RWMutex
-	cmWatchers  map[string]*Watchers[ControlMetricEvent]
-	recWatchers map[string]*Watchers[RecommendationEvent]
+	watchersMu    sync.RWMutex
+	cmWatchers    map[string]*Watchers[ControlMetricEvent]
+	recWatchers   map[string]*Watchers[RecommendationEvent]
+	eventWatchers map[string]*EventWatchers
 }
 
 // StoreOption configures a MemoryStore at construction time.
@@ -142,15 +157,17 @@ func NewMemoryStore(opts ...StoreOption) *MemoryStore {
 
 func NewMemoryStoreWithClock(c clock.Clock, opts ...StoreOption) *MemoryStore {
 	s := &MemoryStore{
-		clock:       c,
-		numShards:   DefaultNumShards,
-		retention:   defaultRetentionConfig{},
-		cmWatchers:  make(map[string]*Watchers[ControlMetricEvent]),
-		recWatchers: make(map[string]*Watchers[RecommendationEvent]),
+		clock:         c,
+		numShards:     DefaultNumShards,
+		retention:     defaultRetentionConfig{},
+		cmWatchers:    make(map[string]*Watchers[ControlMetricEvent]),
+		recWatchers:   make(map[string]*Watchers[RecommendationEvent]),
+		eventWatchers: make(map[string]*EventWatchers),
 	}
 	for _, opt := range opts {
 		opt(s)
 	}
+	s.lastEventRetention.Store(int64(s.eventRetention()))
 	s.shards = make([]*shard, s.numShards)
 	for i := range s.numShards {
 		s.shards[i] = &shard{
@@ -168,6 +185,27 @@ func (s *MemoryStore) NumShards() uint32 {
 
 func (s *MemoryStore) shardFor(id policy.ID) *shard {
 	return s.shards[VShard(id, s.numShards)]
+}
+
+func (s *MemoryStore) orphanRetention() time.Duration {
+	if d := s.retention.OrphanRetention(); d > 0 {
+		return d
+	}
+	return DefaultOrphanRetention
+}
+
+func (s *MemoryStore) histogramIdleRetention() time.Duration {
+	if d := s.retention.HistogramIdleRetention(); d > 0 {
+		return d
+	}
+	return DefaultHistogramIdleRetention
+}
+
+func (s *MemoryStore) eventRetention() time.Duration {
+	if d := s.retention.EventRetention(); d > 0 {
+		return d
+	}
+	return DefaultEventRetention
 }
 
 // WatchControlMetrics implements ServerStore.
@@ -232,6 +270,117 @@ func (s *MemoryStore) getRecWatchers(clusterName string) (*Watchers[Recommendati
 	return w, ok
 }
 
+func (s *MemoryStore) getEventWatchers(clusterName string) (*EventWatchers, bool) {
+	s.watchersMu.RLock()
+	w, ok := s.eventWatchers[clusterName]
+	s.watchersMu.RUnlock()
+	return w, ok
+}
+
+// ListEvents implements ServerStore.
+func (s *MemoryStore) ListEvents(id *pb.PolicyId) ([]*pb.PodEvent, time.Duration, bool) {
+	key := policy.IDFromProto(id)
+	sh := s.shardFor(key)
+	sh.mu.RLock()
+	defer sh.mu.RUnlock()
+
+	ps, ok := sh.state[key]
+	if !ok || ps.Policy == nil {
+		return nil, 0, false
+	}
+	ret := s.eventRetention()
+	return ps.Events.Snapshot(s.clock.Now(), ret), ret, true
+}
+
+// WatchEvents implements ServerStore.
+func (s *MemoryStore) WatchEvents(clusterName string) ([]PodEventWatchMsg, <-chan PodEventWatchMsg, func()) {
+	s.watchersMu.Lock()
+	watchers, ok := s.eventWatchers[clusterName]
+	if !ok {
+		watchers = NewEventWatchers()
+		s.eventWatchers[clusterName] = watchers
+	}
+	s.watchersMu.Unlock()
+
+	// Subscribe before scanning shards so no concurrent AddEvents or
+	// DeletePolicy can be missed between the initial snapshot and live deltas.
+	live, unwatch := watchers.Subscribe()
+
+	now := s.clock.Now()
+	ret := s.eventRetention()
+	var initial []PodEventWatchMsg
+	for _, sh := range s.shards {
+		sh.mu.RLock()
+		keySet := make(map[policy.ID]struct{}, len(sh.state)+len(sh.hydrated))
+		for key, ps := range sh.state {
+			if ps.Policy != nil && key.Cluster == clusterName {
+				keySet[key] = struct{}{}
+			}
+		}
+		// Include staged hydrated events that have not yet attached to sh.state
+		// so reconnecting watchers during server restart do not receive an
+		// empty Synced that wipes persisted active OOM floors.
+		for key, hp := range sh.hydrated {
+			if hp != nil && hp.events.Len() > 0 && key.Cluster == clusterName {
+				keySet[key] = struct{}{}
+			}
+		}
+		keys := slices.Collect(maps.Keys(keySet))
+		slices.SortFunc(keys, comparePolicyID)
+		for _, key := range keys {
+			var snap []*pb.PodEvent
+			if ps, ok := sh.state[key]; ok && ps.Policy != nil {
+				snap = ps.Events.Snapshot(now, ret)
+			} else if hp, ok := sh.hydrated[key]; ok && hp != nil {
+				snap = hp.events.Snapshot(now, ret)
+			}
+			if len(snap) > 0 {
+				initial = append(initial, chunkPodEventMsgs(key.Proto(), snap, ret)...)
+			}
+		}
+		sh.mu.RUnlock()
+	}
+	initial = append(initial, PodEventWatchMsg{
+		Retention: ret,
+		Synced:    true,
+	})
+	return initial, live, unwatch
+}
+
+func (s *MemoryStore) notifyEventsAddedLocked(key policy.ID, events []*pb.PodEvent, retention time.Duration) {
+	watchers, ok := s.getEventWatchers(key.Cluster)
+	if !ok || len(events) == 0 {
+		return
+	}
+	for _, msg := range chunkPodEventMsgs(key.Proto(), events, retention) {
+		watchers.Publish(msg)
+	}
+}
+
+func (s *MemoryStore) notifyEventPolicyDeletedLocked(key policy.ID, retention time.Duration) {
+	watchers, ok := s.getEventWatchers(key.Cluster)
+	if !ok {
+		return
+	}
+	watchers.Publish(PodEventWatchMsg{
+		Retention:     retention,
+		PolicyDeleted: key.Proto(),
+	})
+}
+
+func (s *MemoryStore) publishEventRetentionIfChanged(eventRet time.Duration) {
+	if time.Duration(s.lastEventRetention.Swap(int64(eventRet))) == eventRet {
+		return
+	}
+	s.watchersMu.RLock()
+	watchers := slices.Collect(maps.Values(s.eventWatchers))
+	s.watchersMu.RUnlock()
+	msg := PodEventWatchMsg{Retention: eventRet}
+	for _, w := range watchers {
+		w.Publish(msg)
+	}
+}
+
 func (s *MemoryStore) CreatePolicy(clusterName string, p *pb.Policy) (*pb.Policy, error) {
 	key := policy.ID{Cluster: clusterName, Namespace: p.GetId().GetNamespace(), Name: p.GetId().GetName()}
 	sh := s.shardFor(key)
@@ -266,28 +415,39 @@ func (s *MemoryStore) setPolicyStateLocked(sh *shard, p *pb.Policy, ps *PolicySt
 		ps = &PolicyState{
 			Workload:            make(map[string]*pb.PodState),
 			Metrics:             NewMetricStore(),
+			Events:              NewEventStore(),
 			RecommenderStatuses: make(map[string]*pb.RecommenderStatus),
 		}
 		sh.state[key] = ps
+	}
+	if ps.Events == nil {
+		ps.Events = NewEventStore()
 	}
 	ps.Policy = created
 	ps.ArbitratedRecommendation = nil
 	ps.Explanation = nil
 	ps.ControlMetrics = nil
 
-	// Attach matching hydrated metrics BEFORE CleanupOrphaned so both
-	// policy-wide and asynchronously-registered recommender-owned metrics are
-	// preserved across restarts.
+	// Attach matching hydrated metrics and events BEFORE CleanupOrphaned so
+	// both policy-wide and asynchronously-registered recommender-owned metrics
+	// (plus lifecycle events) are preserved across restarts.
 	now := s.clock.Now()
-	hydratedChanged := s.attachHydratedLocked(sh, key, ps, now)
+	maxIdle := s.histogramIdleRetention()
+	eventRet := s.eventRetention()
+	hydratedChanged, attachedEvents := s.attachHydratedLocked(sh, key, ps, now, maxIdle, eventRet)
 
 	durableOrphaned := ps.Metrics.CleanupOrphaned(ps.Policy)
 	s.cleanupOrphanedRecommenderStatuses(ps)
 	if hydratedChanged || durableOrphaned {
 		sh.dirtyVersion++
 	}
+	// Publish attached hydrated events BEFORE ControlMetrics so watchers
+	// receive active OOM floors prior to metric recalculation notifications.
+	if len(attachedEvents) > 0 {
+		s.notifyEventsAddedLocked(key, attachedEvents, eventRet)
+	}
 	if ps.Metrics.hasData() {
-		cm, durableDeleted := calculatePolicyControlMetrics(ps, now, s.retention.HistogramIdleRetention())
+		cm, durableDeleted := calculatePolicyControlMetrics(ps, now, maxIdle, eventRet)
 		if ps.Metrics.hasData() {
 			ps.ControlMetrics = cm
 			s.notifyControlMetricsLocked(key, cm)
@@ -305,25 +465,37 @@ func (s *MemoryStore) setPolicyStateLocked(sh *shard, p *pb.Policy, ps *PolicySt
 	return created, nil
 }
 
-// attachHydratedLocked incrementally attaches staged hydrated metrics for key
-// into ps and reports whether durable checkpoint state changed (e.g. a staged
-// metric was discarded or an orphaned_since stamp was cleared). Metrics
-// belonging to a recommender in Policy.Scaling whose RecommenderMetrics have
-// not yet been registered remain staged in sh.hydrated[key] until the
+// attachHydratedLocked incrementally attaches staged hydrated metrics and
+// events for key into ps and reports whether durable checkpoint state changed
+// (e.g. a staged metric was discarded, expired events were dropped, or an
+// orphaned_since stamp was cleared), along with any newly attached events.
+// Metrics belonging to a recommender in Policy.Scaling whose RecommenderMetrics
+// have not yet been registered remain staged in sh.hydrated[key] until the
 // recommender pushes its UpdatePolicy or orphan_retention expires.
-func (s *MemoryStore) attachHydratedLocked(sh *shard, key policy.ID, ps *PolicyState, now time.Time) bool {
+func (s *MemoryStore) attachHydratedLocked(sh *shard, key policy.ID, ps *PolicyState, now time.Time, maxIdle, eventRet time.Duration) (bool, []*pb.PodEvent) {
 	hp, ok := sh.hydrated[key]
 	if !ok {
-		return false
+		return false, nil
 	}
 
 	changed := !hp.orphanedSince.IsZero()
 	hp.orphanedSince = time.Time{}
 
+	var attachedEvents []*pb.PodEvent
+	if hp.events != nil {
+		for _, evt := range hp.events.Snapshot(now, 0) {
+			if ps.Events.Add(evt, now, eventRet) {
+				attachedEvents = append(attachedEvents, evt)
+			} else {
+				changed = true
+			}
+		}
+		hp.events = nil
+	}
+
 	recNames := recommenderNames(ps.Policy)
 	defs := definedMetrics(ps.Policy)
 	registeredOwners := ps.Policy.GetRecommenderMetrics()
-	maxIdle := s.retention.HistogramIdleRetention()
 	restoredAny := false
 
 	for mid, mSnap := range hp.metrics {
@@ -383,7 +555,7 @@ func (s *MemoryStore) attachHydratedLocked(sh *shard, key policy.ID, ps *PolicyS
 	if len(hp.metrics) == 0 {
 		delete(sh.hydrated, key)
 	}
-	return changed
+	return changed, attachedEvents
 }
 
 func (s *MemoryStore) UpdatePolicy(clusterName string, allowMissing bool, p *pb.Policy) (*pb.Policy, error) {
@@ -418,8 +590,9 @@ func (s *MemoryStore) DeletePolicy(id *pb.PolicyId) error {
 	defer sh.mu.Unlock()
 
 	ps := sh.state[key]
-	hadDurable := ps != nil && ps.Metrics.HasDurable()
-	_, hadHydrated := sh.hydrated[key]
+	hadDurable := ps != nil && (ps.Metrics.HasDurable() || ps.Events.Len() > 0)
+	hp, hadHydrated := sh.hydrated[key]
+	hadHydratedEvents := hp != nil && hp.events.Len() > 0
 	delete(sh.state, key)
 	delete(sh.hydrated, key)
 	if hadDurable || hadHydrated {
@@ -430,6 +603,9 @@ func (s *MemoryStore) DeletePolicy(id *pb.PolicyId) error {
 	}
 	if watchers, ok := s.getRecWatchers(key.Cluster); ok {
 		watchers.Forget(key)
+	}
+	if ps != nil || hadHydratedEvents {
+		s.notifyEventPolicyDeletedLocked(key, s.eventRetention())
 	}
 	return nil
 }
@@ -501,9 +677,9 @@ func (s *MemoryStore) UpdateWorkload(req *pb.UpdateWorkloadRequest) error {
 	wasSynced := ps.workloadSynced
 	ps.workloadSynced = true
 	now := s.clock.Now()
-	maxIdle := s.retention.HistogramIdleRetention()
+	maxIdle := s.histogramIdleRetention()
 	if !wasSynced && ps.Metrics.hasData() {
-		cm, durableDeleted := calculatePolicyControlMetrics(ps, now, maxIdle)
+		cm, durableDeleted := calculatePolicyControlMetrics(ps, now, maxIdle, s.eventRetention())
 		if ps.Metrics.hasData() || ps.ControlMetrics != nil {
 			ps.ControlMetrics = cm
 			s.notifyControlMetricsLocked(key, cm)
@@ -527,19 +703,20 @@ func (s *MemoryStore) UpdateWorkload(req *pb.UpdateWorkloadRequest) error {
 
 func (s *MemoryStore) AddBatch(req *pb.IngestMetricsRequest) error {
 	now := s.clock.Now()
-	maxIdle := s.retention.HistogramIdleRetention()
+	maxIdle := s.histogramIdleRetention()
+	eventRet := s.eventRetention()
 
 	for _, pBatch := range req.GetPolicyMetrics() {
 		key := policy.ID{Cluster: req.GetClusterName(), Namespace: pBatch.GetNamespace(), Name: pBatch.GetName()}
 		sh := s.shardFor(key)
-		if err := s.addPolicyBatch(sh, key, pBatch, req.GetTimestamp().AsTime(), now, maxIdle); err != nil {
+		if err := s.addPolicyBatch(sh, key, pBatch, req.GetTimestamp().AsTime(), now, maxIdle, eventRet); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-func (s *MemoryStore) addPolicyBatch(sh *shard, key policy.ID, pBatch *pb.PolicyMetricBatch, ingestTime, now time.Time, maxIdle time.Duration) error {
+func (s *MemoryStore) addPolicyBatch(sh *shard, key policy.ID, pBatch *pb.PolicyMetricBatch, ingestTime, now time.Time, maxIdle, eventRet time.Duration) error {
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
 
@@ -555,7 +732,7 @@ func (s *MemoryStore) addPolicyBatch(sh *shard, key policy.ID, pBatch *pb.Policy
 		}
 		return err
 	}
-	cm, durableDeleted := calculatePolicyControlMetrics(ps, now, maxIdle)
+	cm, durableDeleted := calculatePolicyControlMetrics(ps, now, maxIdle, eventRet)
 	ps.ControlMetrics = cm
 	if durableDirty || durableDeleted {
 		sh.dirtyVersion++
@@ -563,6 +740,86 @@ func (s *MemoryStore) addPolicyBatch(sh *shard, key policy.ID, pBatch *pb.Policy
 
 	s.notifyControlMetricsLocked(key, cm)
 	return nil
+}
+
+// AddEvents records pod lifecycle events for each policy batch, coalescing to
+// the latest event per (pod_name, container_name, event_type), bumping
+// dirtyVersion when stored events change, and publishing newly accepted deltas
+// to WatchEvents subscribers.
+//
+// All events are validated before mutating any shard. If one policy in a
+// multi-policy batch is unknown, remaining live policies are still processed
+// and ErrUnknownPolicy is returned alongside the accepted count.
+func (s *MemoryStore) AddEvents(req *pb.IngestEventsRequest) (int32, error) {
+	for _, pBatch := range req.GetPolicyEvents() {
+		for _, evt := range pBatch.GetEvents() {
+			if err := ValidatePodEvent(evt); err != nil {
+				return 0, err
+			}
+		}
+	}
+
+	now := s.clock.Now()
+	eventRet := s.eventRetention()
+
+	var totalAccepted int32
+	var errs []error
+	for _, pBatch := range req.GetPolicyEvents() {
+		key := policy.ID{Cluster: req.GetClusterName(), Namespace: pBatch.GetNamespace(), Name: pBatch.GetName()}
+		sh := s.shardFor(key)
+		accepted, err := s.addPolicyEvents(sh, key, pBatch.GetEvents(), now, eventRet)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		totalAccepted += accepted
+	}
+	return totalAccepted, errors.Join(errs...)
+}
+
+func (s *MemoryStore) addPolicyEvents(sh *shard, key policy.ID, events []*pb.PodEvent, now time.Time, eventRet time.Duration) (int32, error) {
+	sh.mu.Lock()
+	defer sh.mu.Unlock()
+
+	ps, ok := sh.state[key]
+	if !ok || ps.Policy == nil {
+		return 0, fmt.Errorf("%w: %v", ErrUnknownPolicy, key)
+	}
+	if ps.Events == nil {
+		ps.Events = NewEventStore()
+	}
+
+	// Prune expired events upfront so incoming additions never pay overflow
+	// scans against expired entries.
+	eventsExpired := ps.Events.GC(now, eventRet)
+
+	var acceptedBySlot map[podevent.SlotKey]*pb.PodEvent
+	for _, evt := range events {
+		if ps.Events.Add(evt, now, eventRet) {
+			if acceptedBySlot == nil {
+				acceptedBySlot = make(map[podevent.SlotKey]*pb.PodEvent)
+			}
+			acceptedBySlot[podevent.SlotKeyFor(evt)] = proto.CloneOf(evt)
+		}
+	}
+	if len(acceptedBySlot) == 0 && !eventsExpired {
+		return 0, nil
+	}
+
+	sh.dirtyVersion++
+	// Filter out any event accepted early in the batch that was later evicted
+	// by overflow within the same batch so accepted count and watchers match store state.
+	var liveAccepted []*pb.PodEvent
+	for slot, evt := range acceptedBySlot {
+		if stored := ps.Events.get(slot); stored != nil && stored.GetId() == evt.GetId() {
+			liveAccepted = append(liveAccepted, evt)
+		}
+	}
+	if len(liveAccepted) > 0 {
+		podevent.Sort(liveAccepted)
+		s.notifyEventsAddedLocked(key, liveAccepted, eventRet)
+	}
+	return int32(len(liveAccepted)), nil
 }
 
 func controlMetricEvent(key policy.ID, res *pb.GetControlMetricsResponse) ControlMetricEvent {
@@ -794,12 +1051,17 @@ func (s *MemoryStore) CalculatePolicy(id *pb.PolicyId) {
 
 func (s *MemoryStore) CalculateAll() {
 	now := s.clock.Now()
-	maxIdle := s.retention.HistogramIdleRetention()
+	maxIdle := s.histogramIdleRetention()
+	eventRet := s.eventRetention()
+	s.publishEventRetentionIfChanged(eventRet)
 	for _, sh := range s.shards {
 		sh.mu.Lock()
 		for key, ps := range sh.state {
 			if ps.Policy == nil {
 				continue
+			}
+			if ps.Events.GC(now, eventRet) {
+				sh.dirtyVersion++
 			}
 			anyDeleted, durableDeleted := ps.Metrics.gcSeriesDetailed(now, ps.Workload, ps.workloadSynced, ps.hydratedAt, maxIdle)
 			if durableDeleted {
@@ -817,14 +1079,17 @@ func (s *MemoryStore) CalculateAll() {
 	}
 }
 
-// calculatePolicyControlMetrics garbage-collects expired series in ps.Metrics
-// and aggregates the policy's metrics as of now. It returns the policy-wide
+// calculatePolicyControlMetrics garbage-collects expired series and events in
+// ps and aggregates the policy's metrics as of now. It returns the policy-wide
 // control metrics, per-recommender control metrics (none if the policy defines
 // none), workload state (calculation time and ready replicas), and whether any
-// durable decaying histogram with data was deleted during GC. The caller must
+// durable decaying histogram or event was deleted during GC. The caller must
 // hold the owning shard's write lock.
-func calculatePolicyControlMetrics(ps *PolicyState, now time.Time, maxHistogramIdle time.Duration) (*pb.GetControlMetricsResponse, bool) {
+func calculatePolicyControlMetrics(ps *PolicyState, now time.Time, maxHistogramIdle, eventRetention time.Duration) (*pb.GetControlMetricsResponse, bool) {
 	durableDeleted := ps.Metrics.gcSeriesWithContext(now, ps.Workload, ps.workloadSynced, ps.hydratedAt, maxHistogramIdle)
+	if ps.Events.GC(now, eventRetention) {
+		durableDeleted = true
+	}
 	return computePolicyControlMetrics(ps, now), durableDeleted
 }
 
@@ -1237,14 +1502,23 @@ func durableMetricExpired(m DurableMetricSnapshot, now time.Time, maxIdle time.D
 	return true
 }
 
-func hydratedNeedsMaintenanceLocked(sh *shard, now time.Time, orphanRetention, maxHistogramIdle time.Duration) bool {
+func shardNeedsMaintenanceLocked(sh *shard, now time.Time, orphanRetention, maxHistogramIdle, eventRetention time.Duration) bool {
+	for _, ps := range sh.state {
+		if ps != nil && ps.Events.HasExpired(now, eventRetention) {
+			return true
+		}
+	}
 	for key, hp := range sh.hydrated {
 		if _, isLive := sh.state[key]; !isLive {
 			if hp.orphanedSince.IsZero() || now.Sub(hp.orphanedSince) > orphanRetention {
 				return true
 			}
 		}
-		if len(hp.metrics) == 0 {
+		hasEvents := hp.events.Len() > 0
+		if len(hp.metrics) == 0 && !hasEvents {
+			return true
+		}
+		if hp.events.HasExpired(now, eventRetention) {
 			return true
 		}
 		for _, mSnap := range hp.metrics {
@@ -1256,17 +1530,29 @@ func hydratedNeedsMaintenanceLocked(sh *shard, now time.Time, orphanRetention, m
 	return false
 }
 
-func maintainHydratedLocked(sh *shard, now time.Time, orphanRetention, maxHistogramIdle time.Duration) {
+func (s *MemoryStore) maintainShardLocked(sh *shard, now time.Time, orphanRetention, maxHistogramIdle, eventRetention time.Duration) {
+	for _, ps := range sh.state {
+		if ps != nil && ps.Events.GC(now, eventRetention) {
+			sh.dirtyVersion++
+		}
+	}
 	for key, hp := range sh.hydrated {
 		if _, isLive := sh.state[key]; !isLive {
 			if hp.orphanedSince.IsZero() {
 				hp.orphanedSince = now
 				sh.dirtyVersion++
 			} else if now.Sub(hp.orphanedSince) > orphanRetention {
+				hadEvents := hp.events.Len() > 0
 				delete(sh.hydrated, key)
 				sh.dirtyVersion++
+				if hadEvents {
+					s.notifyEventPolicyDeletedLocked(key, eventRetention)
+				}
 				continue
 			}
+		}
+		if hp.events != nil && hp.events.GC(now, eventRetention) {
+			sh.dirtyVersion++
 		}
 		for mid, mSnap := range hp.metrics {
 			if (!mSnap.OrphanedSince.IsZero() && now.Sub(mSnap.OrphanedSince) > orphanRetention) || durableMetricExpired(mSnap, now, maxHistogramIdle) {
@@ -1280,7 +1566,7 @@ func maintainHydratedLocked(sh *shard, now time.Time, orphanRetention, maxHistog
 				sh.dirtyVersion++
 			}
 		}
-		if len(hp.metrics) == 0 {
+		if len(hp.metrics) == 0 && hp.events.Len() == 0 {
 			delete(sh.hydrated, key)
 			sh.dirtyVersion++
 		}
@@ -1288,36 +1574,38 @@ func maintainHydratedLocked(sh *shard, now time.Time, orphanRetention, maxHistog
 }
 
 // ShouldCheckpoint reports whether vshardID has uncheckpointed durable
-// mutations or unattached hydrated entries needing orphan stamping or expiry
-// pruning.
+// mutations, expired live events, or unattached hydrated entries needing
+// orphan stamping or expiry pruning.
 func (s *MemoryStore) ShouldCheckpoint(vshardID uint32) bool {
 	sh := s.shards[vshardID]
 	now := s.clock.Now()
-	orphanRetention := s.retention.OrphanRetention()
-	maxHistogramIdle := s.retention.HistogramIdleRetention()
+	orphanRetention := s.orphanRetention()
+	maxHistogramIdle := s.histogramIdleRetention()
+	eventRetention := s.eventRetention()
 
 	sh.mu.RLock()
 	defer sh.mu.RUnlock()
 	if sh.dirtyVersion > sh.lastCheckpointedVersion {
 		return true
 	}
-	return hydratedNeedsMaintenanceLocked(sh, now, orphanRetention, maxHistogramIdle)
+	return shardNeedsMaintenanceLocked(sh, now, orphanRetention, maxHistogramIdle, eventRetention)
 }
 
 // SnapshotShard produces a deep-copied durable snapshot of vshardID for
-// off-lock serialization and upload. It stamps orphanedSince on unattached
-// hydrated entries and prunes expired hydrated entries atomically under the
+// off-lock serialization and upload. It prunes expired live/hydrated events
+// and stamps orphanedSince on unattached hydrated entries atomically under the
 // shard write lock only when maintenance is needed; steady-state snapshots run
 // purely under the read lock.
 func (s *MemoryStore) SnapshotShard(vshardID uint32) *DurableVShardSnapshot {
 	sh := s.shards[vshardID]
 	now := s.clock.Now()
-	orphanRetention := s.retention.OrphanRetention()
-	maxHistogramIdle := s.retention.HistogramIdleRetention()
+	orphanRetention := s.orphanRetention()
+	maxHistogramIdle := s.histogramIdleRetention()
+	eventRetention := s.eventRetention()
 
 	sh.mu.RLock()
-	if !hydratedNeedsMaintenanceLocked(sh, now, orphanRetention, maxHistogramIdle) {
-		snap := snapshotShardLocked(sh, vshardID, now, maxHistogramIdle)
+	if !shardNeedsMaintenanceLocked(sh, now, orphanRetention, maxHistogramIdle, eventRetention) {
+		snap := snapshotShardLocked(sh, vshardID, now, maxHistogramIdle, eventRetention)
 		sh.mu.RUnlock()
 		return snap
 	}
@@ -1326,11 +1614,11 @@ func (s *MemoryStore) SnapshotShard(vshardID uint32) *DurableVShardSnapshot {
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
 	now = s.clock.Now()
-	maintainHydratedLocked(sh, now, orphanRetention, maxHistogramIdle)
-	return snapshotShardLocked(sh, vshardID, now, maxHistogramIdle)
+	s.maintainShardLocked(sh, now, orphanRetention, maxHistogramIdle, eventRetention)
+	return snapshotShardLocked(sh, vshardID, now, maxHistogramIdle, eventRetention)
 }
 
-func snapshotShardLocked(sh *shard, vshardID uint32, now time.Time, maxHistogramIdle time.Duration) *DurableVShardSnapshot {
+func snapshotShardLocked(sh *shard, vshardID uint32, now time.Time, maxHistogramIdle, eventRetention time.Duration) *DurableVShardSnapshot {
 	snap := &DurableVShardSnapshot{
 		VShardID:     vshardID,
 		DirtyVersion: sh.dirtyVersion,
@@ -1357,6 +1645,7 @@ func snapshotShardLocked(sh *shard, vshardID uint32, now time.Time, maxHistogram
 
 		if isLive && ps != nil {
 			polSnap.Metrics = ps.Metrics.SnapshotDurable(now, ps.Workload, ps.workloadSynced, ps.hydratedAt, maxHistogramIdle)
+			polSnap.Events = ps.Events.Snapshot(now, eventRetention)
 			if hasHP {
 				// Merge still-staged recommender-owned metrics so a double
 				// restart before recommenders reconnect preserves them.
@@ -1371,9 +1660,10 @@ func snapshotShardLocked(sh *shard, vshardID uint32, now time.Time, maxHistogram
 		} else if hasHP {
 			polSnap.OrphanedSince = hp.orphanedSince
 			polSnap.Metrics = cloneHydratedMetrics(hp.metrics, now, maxHistogramIdle)
+			polSnap.Events = hp.events.Snapshot(now, eventRetention)
 		}
 
-		if len(polSnap.Metrics) > 0 {
+		if len(polSnap.Metrics) > 0 || len(polSnap.Events) > 0 {
 			snap.Policies = append(snap.Policies, polSnap)
 		}
 	}
@@ -1438,8 +1728,9 @@ func (s *MemoryStore) MarkCheckpointed(vshardID uint32, dirtyVersion uint64) {
 func (s *MemoryStore) RestoreShard(vshardID uint32, policies []DurablePolicySnapshot) RestoreStats {
 	sh := s.shards[vshardID]
 	now := s.clock.Now()
-	orphanRetention := s.retention.OrphanRetention()
-	maxIdle := s.retention.HistogramIdleRetention()
+	orphanRetention := s.orphanRetention()
+	maxIdle := s.histogramIdleRetention()
+	eventRet := s.eventRetention()
 
 	sh.mu.Lock()
 	defer sh.mu.Unlock()
@@ -1484,8 +1775,19 @@ func (s *MemoryStore) RestoreShard(vshardID uint32, policies []DurablePolicySnap
 				dropped = true
 			}
 		}
+		if len(pol.Events) > 0 {
+			es := NewEventStore()
+			restored, evDropped := es.Restore(pol.Events, now, eventRet)
+			if evDropped {
+				dropped = true
+			}
+			if restored > 0 {
+				hp.events = es
+				stats.Events += restored
+			}
+		}
 
-		if len(hp.metrics) > 0 {
+		if len(hp.metrics) > 0 || hp.events.Len() > 0 {
 			sh.hydrated[pol.ID] = hp
 			stats.Policies++
 		} else {

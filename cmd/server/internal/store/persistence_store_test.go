@@ -1995,6 +1995,7 @@ type shortIdleRetentionConfig struct {
 
 func (c shortIdleRetentionConfig) OrphanRetention() time.Duration        { return DefaultOrphanRetention }
 func (c shortIdleRetentionConfig) HistogramIdleRetention() time.Duration { return c.histIdle }
+func (c shortIdleRetentionConfig) EventRetention() time.Duration         { return DefaultEventRetention }
 
 func TestExpiredHistogramsClearControlMetricsAndNotifyWatchers(t *testing.T) {
 	t0 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)

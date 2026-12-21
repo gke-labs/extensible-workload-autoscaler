@@ -21,6 +21,7 @@ const (
 type RetentionConfig interface {
 	OrphanRetention() time.Duration
 	HistogramIdleRetention() time.Duration
+	EventRetention() time.Duration
 }
 
 type defaultRetentionConfig struct{}
@@ -29,6 +30,7 @@ func (defaultRetentionConfig) OrphanRetention() time.Duration { return DefaultOr
 func (defaultRetentionConfig) HistogramIdleRetention() time.Duration {
 	return DefaultHistogramIdleRetention
 }
+func (defaultRetentionConfig) EventRetention() time.Duration { return DefaultEventRetention }
 
 // DurableVShardSnapshot is a deep-copied, off-lock snapshot of all durable
 // state owned by a single virtual shard.
@@ -39,11 +41,13 @@ type DurableVShardSnapshot struct {
 	Policies     []DurablePolicySnapshot
 }
 
-// DurablePolicySnapshot holds the durable histograms of a single policy (live,
-// unattached hydrated, or live with staged recommender metrics).
+// DurablePolicySnapshot holds the durable histograms and pod lifecycle events
+// of a single policy (live, unattached hydrated, or live with staged
+// recommender metrics).
 type DurablePolicySnapshot struct {
 	ID            policy.ID
 	Metrics       []DurableMetricSnapshot
+	Events        []*pb.PodEvent
 	OrphanedSince time.Time
 }
 
@@ -73,4 +77,5 @@ type DurableSeriesSnapshot struct {
 type RestoreStats struct {
 	Policies   int
 	Histograms int
+	Events     int
 }

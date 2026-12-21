@@ -662,3 +662,435 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 		}
 	})
 }
+
+func oomPodEvent(id, pod, node, container string, containerLimit, podLimit, usage int64) *pb.PodEvent {
+	return pb.PodEvent_builder{
+		Id:       new(id),
+		PodName:  new(pod),
+		NodeName: new(node),
+		OomKilled: pb.OOMKilledEvent_builder{
+			ContainerName:             new(container),
+			ContainerMemoryLimitBytes: new(containerLimit),
+			PodMemoryLimitBytes:       new(podLimit),
+			MemoryUsageBytes:          new(usage),
+			ExitCode:                  new(int32(137)),
+		}.Build(),
+	}.Build()
+}
+
+func TestPerPodVerticalOOMConfigValidation(t *testing.T) {
+	rec := &PerPodVerticalRecommender{}
+
+	tests := []struct {
+		name    string
+		params  map[string]string
+		wantMsg string
+	}{
+		{
+			name:    "oom_bump_ratio_below_1",
+			params:  map[string]string{"container": "app", "oomBumpUpRatio": "0.9"},
+			wantMsg: "oomBumpUpRatio must be >= 1",
+		},
+		{
+			name:    "oom_bump_ratio_nan",
+			params:  map[string]string{"container": "app", "oom-bump-up-ratio": "NaN"},
+			wantMsg: "invalid oom-bump-up-ratio format",
+		},
+		{
+			name:    "oom_bump_ratio_inf",
+			params:  map[string]string{"container": "app", "oom_bump_up_ratio": "+Inf"},
+			wantMsg: "invalid oom_bump_up_ratio format",
+		},
+		{
+			name:    "oom_min_bump_invalid_quantity",
+			params:  map[string]string{"container": "app", "oomMinBumpUp": "not-a-qty"},
+			wantMsg: "invalid oomMinBumpUp quantity",
+		},
+		{
+			name:    "oom_min_bump_negative",
+			params:  map[string]string{"container": "app", "oom-min-bump-up": "-10Mi"},
+			wantMsg: "oom-min-bump-up must be >= 0",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := rec.Recommend(pb.RecommenderDefinition_builder{Params: tc.params}.Build(), nil, nil, 0, nil, nil)
+			if !strings.Contains(got.GetMessage(), tc.wantMsg) {
+				t.Errorf("Recommend() message = %q, want substring %q", got.GetMessage(), tc.wantMsg)
+			}
+		})
+	}
+}
+
+func TestPerPodVerticalLifecycleEvents(t *testing.T) {
+	rec := &PerPodVerticalRecommender{}
+	const MiB = 1024 * 1024
+
+	opts := []cmp.Option{
+		protocmp.Transform(), protocmp.IgnoreDefaultScalars(),
+		protocmp.SortRepeated(func(a, b *pb.LabelledContainerResource) bool {
+			if c := stdcmp.Compare(a.GetLabel().GetKey(), b.GetLabel().GetKey()); c != 0 {
+				return c < 0
+			}
+			if c := stdcmp.Compare(a.GetLabel().GetValue(), b.GetLabel().GetValue()); c != 0 {
+				return c < 0
+			}
+			return a.GetContainerResources().GetContainerName() < b.GetContainerResources().GetContainerName()
+		}),
+	}
+
+	tests := []struct {
+		name         string
+		def          *pb.RecommenderDefinition
+		ownedMetrics *pb.ControlMetrics
+		workload     *pb.Workload
+		workloadRef  *pb.WorkloadRef
+		events       []*pb.PodEvent
+		want         *pb.Recommendation
+	}{
+		{
+			name: "statefulset_oom_bumps_only_affected_pod_using_min_bump",
+			def: pb.RecommenderDefinition_builder{
+				Params: map[string]string{
+					"controlled-resources": "memory",
+					"mem-safety-margin":    "1",
+					"container":            "redis",
+				},
+			}.Build(),
+			ownedMetrics: pb.ControlMetrics_builder{
+				LabelledMetrics: []*pb.LabelledControlMetrics{
+					sliceMetric("memory", label.Pod, "cache-0", "redis", 150*MiB),
+					sliceMetric("memory", label.Pod, "cache-1", "redis", 150*MiB),
+				},
+			}.Build(),
+			workloadRef: pb.WorkloadRef_builder{Kind: new("StatefulSet"), Name: new("cache")}.Build(),
+			// cache-0 OOMKilled at 200Mi: max(200Mi*1.2=240Mi, 200Mi+100Mi=300Mi) = 300Mi.
+			events: []*pb.PodEvent{
+				oomPodEvent("e1", "cache-0", "node-1", "redis", 200*MiB, 0, 195*MiB),
+			},
+			want: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("redis", map[string]string{"memory": "314572800"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "cache-0", "redis", map[string]string{"memory": "314572800"}, nil),
+					labelledRes(label.Pod, "cache-1", "redis", map[string]string{"memory": "157286400"}, nil),
+				},
+			}.Build(),
+		},
+		{
+			name: "daemonset_oom_survives_pod_recreation_on_same_node_using_ratio",
+			def: pb.RecommenderDefinition_builder{
+				Params: map[string]string{
+					"controlled-resources": "memory",
+					"mem-safety-margin":    "1",
+					"container":            "fluentbit",
+				},
+			}.Build(),
+			ownedMetrics: pb.ControlMetrics_builder{
+				LabelledMetrics: []*pb.LabelledControlMetrics{
+					sliceMetric("memory", label.Hostname, "node-east", "fluentbit", 400*MiB),
+					sliceMetric("memory", label.Hostname, "node-west", "fluentbit", 100*MiB),
+				},
+			}.Build(),
+			workloadRef: pb.WorkloadRef_builder{Kind: new("DaemonSet"), Name: new("log-agent")}.Build(),
+			// Old pod name on node-east OOMKilled at 1000Mi: max(1000Mi*1.2=1200Mi, 1000Mi+100Mi=1100Mi) = 1200Mi.
+			events: []*pb.PodEvent{
+				oomPodEvent("e1", "log-agent-old99", "node-east", "fluentbit", 1000*MiB, 0, 0),
+			},
+			want: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("fluentbit", map[string]string{"memory": "1258291200"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Hostname, "node-east", "fluentbit", map[string]string{"memory": "1258291200"}, nil),
+					labelledRes(label.Hostname, "node-west", "fluentbit", map[string]string{"memory": "104857600"}, nil),
+				},
+			}.Build(),
+		},
+		{
+			name: "oom_before_first_histogram_scrape_still_emits_recommendation",
+			def: pb.RecommenderDefinition_builder{
+				Params: map[string]string{
+					"container": "app",
+				},
+			}.Build(),
+			ownedMetrics: &pb.ControlMetrics{},
+			workloadRef:  pb.WorkloadRef_builder{Kind: new("StatefulSet"), Name: new("worker")}.Build(),
+			events: []*pb.PodEvent{
+				oomPodEvent("e1", "worker-0", "node-1", "app", 128*MiB, 0, 0),
+			},
+			// 128Mi + 100Mi = 228Mi = 239075328 bytes.
+			want: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("app", map[string]string{"memory": "239075328"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "worker-0", "app", map[string]string{"memory": "239075328"}, nil),
+				},
+			}.Build(),
+		},
+		{
+			name: "container_level_ignores_other_container_oom",
+			def: pb.RecommenderDefinition_builder{
+				Params: map[string]string{
+					"controlled-resources": "memory",
+					"mem-safety-margin":    "1",
+					"container":            "app",
+				},
+			}.Build(),
+			ownedMetrics: pb.ControlMetrics_builder{
+				LabelledMetrics: []*pb.LabelledControlMetrics{
+					sliceMetric("memory", label.Pod, "web-0", "app", 100*MiB),
+				},
+			}.Build(),
+			events: []*pb.PodEvent{
+				oomPodEvent("e1", "web-0", "node-1", "sidecar", 512*MiB, 0, 0),
+			},
+			want: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("app", map[string]string{"memory": "104857600"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "web-0", "app", map[string]string{"memory": "104857600"}, nil),
+				},
+			}.Build(),
+		},
+		{
+			name: "pod_level_applies_any_container_oom_using_pod_limit",
+			def: pb.RecommenderDefinition_builder{
+				Params: map[string]string{
+					"resourceLevel":        "Pod",
+					"controlled-resources": "memory",
+					"mem-safety-margin":    "1",
+				},
+			}.Build(),
+			ownedMetrics: pb.ControlMetrics_builder{
+				LabelledMetrics: []*pb.LabelledControlMetrics{
+					sliceMetric("memory", label.Pod, "pod-0", "", 200*MiB),
+				},
+			}.Build(),
+			events: []*pb.PodEvent{
+				// Pod memory limit 500Mi -> 500Mi*1.2 = 600Mi = 629145600 bytes.
+				oomPodEvent("e1", "pod-0", "node-1", "sidecar", 0, 500*MiB, 250*MiB),
+			},
+			want: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("", map[string]string{"memory": "629145600"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "pod-0", "", map[string]string{"memory": "629145600"}, nil),
+				},
+			}.Build(),
+		},
+		{
+			name: "custom_bump_params_max_memory_clamp_and_limit_ratio",
+			def: pb.RecommenderDefinition_builder{
+				Params: map[string]string{
+					"controlled-resources": "memory",
+					"mem-safety-margin":    "1",
+					"container":            "app",
+					"oomBumpUpRatio":       "1.5",
+					"oomMinBumpUp":         "50Mi",
+					"maxMemory":            "400Mi",
+					"mem-limit-ratio":      "1.25",
+				},
+			}.Build(),
+			ownedMetrics: &pb.ControlMetrics{},
+			events: []*pb.PodEvent{
+				// Two OOMs: 200Mi*1.5=300Mi and 300Mi*1.5=450Mi -> clamped to maxMemory 400Mi (419430400); limit = 500Mi (524288000).
+				oomPodEvent("e1", "web-0", "node-1", "app", 200*MiB, 0, 0),
+				oomPodEvent("e2", "web-0", "node-1", "app", 300*MiB, 0, 0),
+			},
+			want: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("app", map[string]string{"memory": "419430400"}, map[string]string{"memory": "524288000"}),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "web-0", "app", map[string]string{"memory": "419430400"}, map[string]string{"memory": "524288000"}),
+				},
+			}.Build(),
+		},
+		{
+			name: "custom_label_key_resolved_via_workload_and_immutable_event_request_baseline",
+			def: pb.RecommenderDefinition_builder{
+				Params: map[string]string{
+					"controlled-resources": "memory",
+					"mem-safety-margin":    "1",
+					"container":            "server",
+					"labelKey":             "gpu-tier",
+				},
+			}.Build(),
+			ownedMetrics: pb.ControlMetrics_builder{
+				LabelledMetrics: []*pb.LabelledControlMetrics{
+					sliceMetric("memory", "gpu-tier", "a100", "server", 100*MiB),
+				},
+			}.Build(),
+			workload: pb.Workload_builder{
+				Pods: []*pb.PodState{
+					pb.PodState_builder{
+						Name:   new("infer-abc"),
+						Labels: map[string]string{"gpu-tier": "a100"},
+						Containers: []*pb.ContainerState{
+							pb.ContainerState_builder{
+								Name:     new("server"),
+								Requests: map[string]string{"memory": "900Mi"},
+							}.Build(),
+						},
+					}.Build(),
+				},
+			}.Build(),
+			// Event has no limits/usage but recorded immutable request 256Mi at OOM time -> 256Mi+100Mi = 356Mi (373293056).
+			// The mutable 900Mi request currently in Workload must NOT be used.
+			events: []*pb.PodEvent{
+				pb.PodEvent_builder{
+					Id:       new("e1"),
+					PodName:  new("infer-abc"),
+					NodeName: new("gpu-node-1"),
+					OomKilled: pb.OOMKilledEvent_builder{
+						ContainerName:               new("server"),
+						ContainerMemoryRequestBytes: new(int64(256 * MiB)),
+						ExitCode:                    new(int32(137)),
+					}.Build(),
+				}.Build(),
+			},
+			want: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("server", map[string]string{"memory": "373293056"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes("gpu-tier", "a100", "server", map[string]string{"memory": "373293056"}, nil),
+				},
+			}.Build(),
+		},
+		{
+			name: "pod_level_uses_immutable_pod_memory_request_baseline",
+			def: pb.RecommenderDefinition_builder{
+				Params: map[string]string{
+					"resourceLevel":        "Pod",
+					"controlled-resources": "memory",
+					"mem-safety-margin":    "1",
+				},
+			}.Build(),
+			ownedMetrics: &pb.ControlMetrics{},
+			events: []*pb.PodEvent{
+				pb.PodEvent_builder{
+					Id:       new("e1"),
+					PodName:  new("pod-0"),
+					NodeName: new("node-1"),
+					OomKilled: pb.OOMKilledEvent_builder{
+						ContainerName:         new("app"),
+						PodMemoryRequestBytes: new(int64(500 * MiB)),
+						ExitCode:              new(int32(137)),
+					}.Build(),
+				}.Build(),
+			},
+			// 500Mi * 1.2 = 600Mi = 629145600 bytes.
+			want: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("", map[string]string{"memory": "629145600"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "pod-0", "", map[string]string{"memory": "629145600"}, nil),
+				},
+			}.Build(),
+		},
+		{
+			name: "cpu_only_policy_ignores_memory_oom",
+			def: pb.RecommenderDefinition_builder{
+				Params: map[string]string{
+					"controlled-resources": "cpu",
+					"cpu-safety-margin":    "1",
+					"container":            "app",
+				},
+			}.Build(),
+			ownedMetrics: pb.ControlMetrics_builder{
+				LabelledMetrics: []*pb.LabelledControlMetrics{
+					sliceMetric("cpu", label.Pod, "web-0", "app", 0.5),
+				},
+			}.Build(),
+			events: []*pb.PodEvent{
+				oomPodEvent("e1", "web-0", "node-1", "app", 256*MiB, 0, 0),
+			},
+			want: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					workloadRes("app", map[string]string{"cpu": "500m"}, nil),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledRes(label.Pod, "web-0", "app", map[string]string{"cpu": "500m"}, nil),
+				},
+			}.Build(),
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			got := rec.RecommendWithEvents(tc.def, nil, tc.ownedMetrics, 0, tc.workload, tc.workloadRef, tc.events)
+			if diff := cmp.Diff(tc.want, got, opts...); diff != "" {
+				t.Errorf("RecommendWithEvents() mismatch (-want +got):\n%s", diff)
+			}
+		})
+	}
+
+	t.Run("repeated_evaluations_after_workload_resize_do_not_escalate", func(t *testing.T) {
+		def := pb.RecommenderDefinition_builder{
+			Params: map[string]string{
+				"controlled-resources": "memory",
+				"mem-safety-margin":    "1",
+				"container":            "app",
+			},
+		}.Build()
+		// Event with zero limits/usage and 256Mi request (or all zeros) must be
+		// idempotent even as Workload requests/limits grow after resize.
+		evWithReq := pb.PodEvent_builder{
+			Id:       new("e1"),
+			PodName:  new("web-0"),
+			NodeName: new("node-1"),
+			OomKilled: pb.OOMKilledEvent_builder{
+				ContainerName:               new("app"),
+				ContainerMemoryRequestBytes: new(int64(256 * MiB)),
+			}.Build(),
+		}.Build()
+		wlBefore := pb.Workload_builder{
+			Pods: []*pb.PodState{
+				pb.PodState_builder{
+					Name: new("web-0"),
+					Containers: []*pb.ContainerState{
+						pb.ContainerState_builder{
+							Name:     new("app"),
+							Requests: map[string]string{"memory": "256Mi"},
+						}.Build(),
+					},
+				}.Build(),
+			},
+		}.Build()
+		wlAfterResize := pb.Workload_builder{
+			Pods: []*pb.PodState{
+				pb.PodState_builder{
+					Name: new("web-0"),
+					Containers: []*pb.ContainerState{
+						pb.ContainerState_builder{
+							Name:     new("app"),
+							Requests: map[string]string{"memory": "356Mi"},
+							Limits:   map[string]string{"memory": "356Mi"},
+						}.Build(),
+					},
+				}.Build(),
+			},
+		}.Build()
+
+		first := rec.RecommendWithEvents(def, nil, nil, 0, wlBefore, nil, []*pb.PodEvent{evWithReq})
+		second := rec.RecommendWithEvents(def, nil, nil, 0, wlAfterResize, nil, []*pb.PodEvent{evWithReq})
+		if diff := cmp.Diff(first, second, opts...); diff != "" {
+			t.Errorf("RecommendWithEvents() escalated after Workload resize (-first +second):\n%s", diff)
+		}
+
+		// All-zero OOM event must not fall back to mutable Workload memory.
+		evAllZero := oomPodEvent("e0", "web-0", "node-1", "app", 0, 0, 0)
+		gotZero := rec.RecommendWithEvents(def, nil, nil, 0, wlAfterResize, nil, []*pb.PodEvent{evAllZero})
+		if gotZero.GetMessage() != "no slice control metrics available" {
+			t.Errorf("RecommendWithEvents(all-zero OOM) = %v, want no slice control metrics available", gotZero)
+		}
+	})
+}

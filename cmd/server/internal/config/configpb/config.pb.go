@@ -83,6 +83,7 @@ type Config struct {
 	xxx_hidden_MetricsPort       int32                  `protobuf:"varint,3,opt,name=metrics_port,json=metricsPort"`
 	xxx_hidden_CalculateInterval *durationpb.Duration   `protobuf:"bytes,4,opt,name=calculate_interval,json=calculateInterval"`
 	xxx_hidden_Persistence       *Persistence           `protobuf:"bytes,5,opt,name=persistence"`
+	xxx_hidden_EventRetention    *durationpb.Duration   `protobuf:"bytes,6,opt,name=event_retention,json=eventRetention"`
 	XXX_raceDetectHookData       protoimpl.RaceDetectHookData
 	XXX_presence                 [1]uint32
 	unknownFields                protoimpl.UnknownFields
@@ -151,19 +152,26 @@ func (x *Config) GetPersistence() *Persistence {
 	return nil
 }
 
+func (x *Config) GetEventRetention() *durationpb.Duration {
+	if x != nil {
+		return x.xxx_hidden_EventRetention
+	}
+	return nil
+}
+
 func (x *Config) SetLogLevel(v LogLevel) {
 	x.xxx_hidden_LogLevel = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 6)
 }
 
 func (x *Config) SetGrpcPort(v int32) {
 	x.xxx_hidden_GrpcPort = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 6)
 }
 
 func (x *Config) SetMetricsPort(v int32) {
 	x.xxx_hidden_MetricsPort = v
-	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 5)
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 6)
 }
 
 func (x *Config) SetCalculateInterval(v *durationpb.Duration) {
@@ -172,6 +180,10 @@ func (x *Config) SetCalculateInterval(v *durationpb.Duration) {
 
 func (x *Config) SetPersistence(v *Persistence) {
 	x.xxx_hidden_Persistence = v
+}
+
+func (x *Config) SetEventRetention(v *durationpb.Duration) {
+	x.xxx_hidden_EventRetention = v
 }
 
 func (x *Config) HasLogLevel() bool {
@@ -209,6 +221,13 @@ func (x *Config) HasPersistence() bool {
 	return x.xxx_hidden_Persistence != nil
 }
 
+func (x *Config) HasEventRetention() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_EventRetention != nil
+}
+
 func (x *Config) ClearLogLevel() {
 	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
 	x.xxx_hidden_LogLevel = LogLevel_LOG_LEVEL_UNSPECIFIED
@@ -232,6 +251,10 @@ func (x *Config) ClearPersistence() {
 	x.xxx_hidden_Persistence = nil
 }
 
+func (x *Config) ClearEventRetention() {
+	x.xxx_hidden_EventRetention = nil
+}
+
 type Config_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
@@ -250,6 +273,9 @@ type Config_builder struct {
 	// backend are startup-only; checkpoint_interval and retention limits are
 	// reloadable.
 	Persistence *Persistence
+	// How long pod lifecycle events are retained in memory and checkpoints.
+	// Optional (defaults to 24h when omitted). Reloadable.
+	EventRetention *durationpb.Duration
 }
 
 func (b0 Config_builder) Build() *Config {
@@ -257,24 +283,25 @@ func (b0 Config_builder) Build() *Config {
 	b, x := &b0, m0
 	_, _ = b, x
 	if b.LogLevel != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 6)
 		x.xxx_hidden_LogLevel = *b.LogLevel
 	}
 	if b.GrpcPort != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 6)
 		x.xxx_hidden_GrpcPort = *b.GrpcPort
 	}
 	if b.MetricsPort != nil {
-		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 5)
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 6)
 		x.xxx_hidden_MetricsPort = *b.MetricsPort
 	}
 	x.xxx_hidden_CalculateInterval = b.CalculateInterval
 	x.xxx_hidden_Persistence = b.Persistence
+	x.xxx_hidden_EventRetention = b.EventRetention
 	return m0
 }
 
 // Persistence configures periodic whole-object checkpointing of durable
-// decaying histograms per virtual shard.
+// decaying histograms and active pod lifecycle events per virtual shard.
 type Persistence struct {
 	state                             protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_NumShards              uint32                 `protobuf:"varint,1,opt,name=num_shards,json=numShards"`
@@ -798,13 +825,14 @@ var File_config_proto protoreflect.FileDescriptor
 
 const file_config_proto_rawDesc = "" +
 	"\n" +
-	"\fconfig.proto\x12\x11xas.server.config\x1a\x1egoogle/protobuf/duration.proto\"\x8e\x02\n" +
+	"\fconfig.proto\x12\x11xas.server.config\x1a\x1egoogle/protobuf/duration.proto\"\xd2\x02\n" +
 	"\x06Config\x128\n" +
 	"\tlog_level\x18\x01 \x01(\x0e2\x1b.xas.server.config.LogLevelR\blogLevel\x12\x1b\n" +
 	"\tgrpc_port\x18\x02 \x01(\x05R\bgrpcPort\x12!\n" +
 	"\fmetrics_port\x18\x03 \x01(\x05R\vmetricsPort\x12H\n" +
 	"\x12calculate_interval\x18\x04 \x01(\v2\x19.google.protobuf.DurationR\x11calculateInterval\x12@\n" +
-	"\vpersistence\x18\x05 \x01(\v2\x1e.xas.server.config.PersistenceR\vpersistence\"\x99\x03\n" +
+	"\vpersistence\x18\x05 \x01(\v2\x1e.xas.server.config.PersistenceR\vpersistence\x12B\n" +
+	"\x0fevent_retention\x18\x06 \x01(\v2\x19.google.protobuf.DurationR\x0eeventRetention\"\x99\x03\n" +
 	"\vPersistence\x12\x1d\n" +
 	"\n" +
 	"num_shards\x18\x01 \x01(\rR\tnumShards\x12J\n" +
@@ -844,16 +872,17 @@ var file_config_proto_depIdxs = []int32{
 	0, // 0: xas.server.config.Config.log_level:type_name -> xas.server.config.LogLevel
 	5, // 1: xas.server.config.Config.calculate_interval:type_name -> google.protobuf.Duration
 	2, // 2: xas.server.config.Config.persistence:type_name -> xas.server.config.Persistence
-	5, // 3: xas.server.config.Persistence.checkpoint_interval:type_name -> google.protobuf.Duration
-	5, // 4: xas.server.config.Persistence.orphan_retention:type_name -> google.protobuf.Duration
-	5, // 5: xas.server.config.Persistence.histogram_idle_retention:type_name -> google.protobuf.Duration
-	3, // 6: xas.server.config.Persistence.filesystem:type_name -> xas.server.config.FilesystemBackend
-	4, // 7: xas.server.config.Persistence.gcs:type_name -> xas.server.config.GCSBackend
-	8, // [8:8] is the sub-list for method output_type
-	8, // [8:8] is the sub-list for method input_type
-	8, // [8:8] is the sub-list for extension type_name
-	8, // [8:8] is the sub-list for extension extendee
-	0, // [0:8] is the sub-list for field type_name
+	5, // 3: xas.server.config.Config.event_retention:type_name -> google.protobuf.Duration
+	5, // 4: xas.server.config.Persistence.checkpoint_interval:type_name -> google.protobuf.Duration
+	5, // 5: xas.server.config.Persistence.orphan_retention:type_name -> google.protobuf.Duration
+	5, // 6: xas.server.config.Persistence.histogram_idle_retention:type_name -> google.protobuf.Duration
+	3, // 7: xas.server.config.Persistence.filesystem:type_name -> xas.server.config.FilesystemBackend
+	4, // 8: xas.server.config.Persistence.gcs:type_name -> xas.server.config.GCSBackend
+	9, // [9:9] is the sub-list for method output_type
+	9, // [9:9] is the sub-list for method input_type
+	9, // [9:9] is the sub-list for extension type_name
+	9, // [9:9] is the sub-list for extension extendee
+	0, // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_config_proto_init() }

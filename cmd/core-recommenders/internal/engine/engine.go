@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"log/slog"
@@ -22,6 +21,7 @@ import (
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/linear"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/perpodvertical"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/vpa"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/clock"
 	xasgrpc "github.com/gke-labs/extensible-workload-autoscaler/internal/grpc"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 	listers "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/listers/xas/v1"
@@ -37,6 +37,13 @@ type Recommender interface {
 	Recommend(def *pb.RecommenderDefinition, metrics, ownedMetrics *pb.ControlMetrics, readyReplicas int32, workload *pb.Workload, workloadRef *pb.WorkloadRef) *pb.Recommendation
 }
 
+// EventRecommender is an optional interface for recommenders that consume pod
+// lifecycle events (e.g. OOMKills) in addition to control metrics.
+// Recommenders that do not implement it are unaffected by WatchEvents updates.
+type EventRecommender interface {
+	RecommendWithEvents(def *pb.RecommenderDefinition, metrics, ownedMetrics *pb.ControlMetrics, readyReplicas int32, workload *pb.Workload, workloadRef *pb.WorkloadRef, events []*pb.PodEvent) *pb.Recommendation
+}
+
 // PeriodicRecommender as an interface for recommenders that need to periodically
 // provide recommendations, even in the absence of new control metrics.
 type PeriodicRecommender interface {
@@ -48,6 +55,9 @@ type PeriodicRecommender interface {
 // Both VPA and PerPodVertical own the metrics the user doesn't configure.
 var _ MetricsOwner = (*vpa.VPARecommender)(nil)
 var _ MetricsOwner = (*perpodvertical.PerPodVerticalRecommender)(nil)
+
+// PerPodVertical consumes pod lifecycle events (OOMKills).
+var _ EventRecommender = (*perpodvertical.PerPodVerticalRecommender)(nil)
 
 // The Cron recommender runs periodically without needing control metrics.
 var _ PeriodicRecommender = (*cron.Recommender)(nil)
@@ -69,10 +79,15 @@ const (
 
 type Engine struct {
 	cfg                 Config
+	clock               clock.Clock
 	grpcConn            *grpc.ClientConn
 	client              pb.XASServerClient
 	state               State
 	lastMetrics         map[policy.ID]*pb.ControlMetricsEvent
+	events              *eventCache
+	eventsWatching      bool
+	pendingEventSync    map[policy.ID]struct{}
+	pendingEventReeval  map[policy.ID]struct{}
 	pendingMetricReeval map[policy.ID]struct{}
 	// lastPolicies remembers the last synced Policy per listed ID across
 	// transient fetchWorkload failures so policy/metric edits are never lost.
@@ -100,10 +115,12 @@ func NewEngine(cfg Config, recommenderClassLister listers.RecommenderClassLister
 
 	return &Engine{
 		cfg:                    cfg,
+		clock:                  clock.RealClock{},
 		grpcConn:               conn,
 		client:                 client,
 		state:                  make(State),
 		lastMetrics:            make(map[policy.ID]*pb.ControlMetricsEvent),
+		events:                 newEventCache(),
 		recommenderClassLister: recommenderClassLister,
 		recommenders: map[string]Recommender{
 			"Linear":         &linear.LinearRecommender{},
@@ -115,6 +132,29 @@ func NewEngine(cfg Config, recommenderClassLister listers.RecommenderClassLister
 	}
 }
 
+func (e *Engine) now() time.Time {
+	if e.clock != nil {
+		return e.clock.Now()
+	}
+	return time.Now()
+}
+
+func (e *Engine) eventCache() *eventCache {
+	if e.events == nil {
+		e.events = newEventCache()
+	}
+	return e.events
+}
+
+func (e *Engine) hasEventRecommenders() bool {
+	for _, rec := range e.recommenders {
+		if _, ok := rec.(EventRecommender); ok {
+			return true
+		}
+	}
+	return false
+}
+
 func (e *Engine) Run(ctx context.Context) {
 	defer e.grpcConn.Close()
 	// A timer re-armed after each tick, rather than a ticker, so that a
@@ -122,17 +162,33 @@ func (e *Engine) Run(ctx context.Context) {
 	timer := time.NewTimer(e.cfg.TickInterval())
 	defer timer.Stop()
 
-	// Learn the policies before watching their metrics.
+	// Mark eventsWatching before the initial Tick so hydrated metrics fetched
+	// during startup defer EventRecommenders until WatchEvents Synced arrives.
+	watchingEvents := e.hasEventRecommenders()
+	if watchingEvents {
+		e.eventsWatching = true
+	}
+
+	// Learn the policies before watching their metrics and events.
 	e.Tick(ctx)
 
 	ch := make(chan *pb.ControlMetricsEvent, 100)
 	cmc := watchclient.NewControlMetricsClient(e.grpcConn, e.clusterName)
 	go cmc.Run(ctx, ch)
 
+	var evCh chan watchclient.EventWatchMessage
+	if watchingEvents {
+		evCh = make(chan watchclient.EventWatchMessage, 100)
+		ec := watchclient.NewEventsClient(e.grpcConn, e.clusterName)
+		go ec.Run(ctx, evCh)
+	}
+
 	for {
 		select {
 		case metric := <-ch:
 			e.handleControlMetricsUpdate(ctx, metric)
+		case evMsg := <-evCh:
+			e.handleEventsUpdate(ctx, evMsg)
 		case <-timer.C:
 			e.Tick(ctx)
 			timer.Reset(e.cfg.TickInterval())
@@ -160,7 +216,10 @@ func (e *Engine) handleControlMetricsUpdate(ctx context.Context, metric *pb.Cont
 		e.lastMetrics = make(map[policy.ID]*pb.ControlMetricsEvent)
 	}
 	e.lastMetrics[id] = metric
+
 	pol, workload := ps.policy, ps.workload
+	var events []*pb.PodEvent
+	eventsLoaded := false
 
 	// Call each recommender to get their recommendation.
 	var recommendations []namedRecommendation
@@ -176,14 +235,36 @@ func (e *Engine) handleControlMetricsUpdate(ctx context.Context, metric *pb.Cont
 		}
 		// Recommenders that own no metric have no entry: ownedMetrics is nil.
 		ownedMetrics := metric.GetRecommenderControlMetrics()[recName]
-		if v := rec.Recommend(def, metric.GetControlMetrics(), ownedMetrics, metric.GetReadyReplicas(), workload, pol.GetWorkload()); v != nil {
+		var v *pb.Recommendation
+		if er, ok := rec.(EventRecommender); ok {
+			if e.eventsWatching && !e.eventCache().SyncedOnce() {
+				// Defer EventRecommenders until initial WatchEvents Synced
+				// completes so startup metrics cannot overwrite persisted OOM
+				// floors before active events arrive.
+				if e.pendingEventSync == nil {
+					e.pendingEventSync = make(map[policy.ID]struct{})
+				}
+				e.pendingEventSync[id] = struct{}{}
+				continue
+			}
+			if !eventsLoaded {
+				events = e.eventCache().ActiveEvents(id, e.now())
+				eventsLoaded = true
+			}
+			v = er.RecommendWithEvents(def, metric.GetControlMetrics(), ownedMetrics, metric.GetReadyReplicas(), workload, pol.GetWorkload(), events)
+		} else {
+			v = rec.Recommend(def, metric.GetControlMetrics(), ownedMetrics, metric.GetReadyReplicas(), workload, pol.GetWorkload())
+		}
+		if v != nil {
 			recommendations = append(recommendations, namedRecommendation{name: recName, recommendation: v})
 		}
 	}
 
 	slog.Debug("Recommendations generated", "policy", pol.GetId().GetName(), "count", len(recommendations))
+	okPush := true
 	if len(recommendations) > 0 {
-		if e.pushRecommendations(ctx, pol, recommendations) {
+		okPush = e.pushRecommendations(ctx, pol, recommendations)
+		if okPush {
 			delete(e.pendingMetricReeval, id)
 		} else if ctx.Err() == nil {
 			e.markPendingMetricReeval(id)
@@ -191,6 +272,20 @@ func (e *Engine) handleControlMetricsUpdate(ctx context.Context, metric *pb.Cont
 	} else {
 		delete(e.pendingMetricReeval, id)
 	}
+	if eventsLoaded {
+		if okPush {
+			delete(e.pendingEventReeval, id)
+		} else if ctx.Err() == nil {
+			e.markPendingEventReeval(id)
+		}
+	}
+}
+
+func (e *Engine) markPendingEventReeval(id policy.ID) {
+	if e.pendingEventReeval == nil {
+		e.pendingEventReeval = make(map[policy.ID]struct{})
+	}
+	e.pendingEventReeval[id] = struct{}{}
 }
 
 func (e *Engine) markPendingMetricReeval(id policy.ID) {
@@ -198,6 +293,109 @@ func (e *Engine) markPendingMetricReeval(id policy.ID) {
 		e.pendingMetricReeval = make(map[policy.ID]struct{})
 	}
 	e.pendingMetricReeval[id] = struct{}{}
+}
+
+// handleEventsUpdate applies a WatchEvents message to the local cache and
+// re-runs only EventRecommenders for policies whose active events changed (or
+// whose startup metric evaluation was deferred pending initial Synced).
+func (e *Engine) handleEventsUpdate(ctx context.Context, msg watchclient.EventWatchMessage) {
+	changed := e.eventCache().Apply(e.clusterName, msg, e.now())
+	if e.eventCache().SyncedOnce() && len(e.pendingEventSync) > 0 {
+		merged := make(map[policy.ID]struct{}, len(changed)+len(e.pendingEventSync))
+		for _, id := range changed {
+			merged[id] = struct{}{}
+		}
+		for id := range e.pendingEventSync {
+			merged[id] = struct{}{}
+		}
+		e.pendingEventSync = nil
+		changed = slices.Collect(maps.Keys(merged))
+		slices.SortFunc(changed, comparePolicyID)
+	}
+	for _, id := range changed {
+		if _, ok := e.state[id]; !ok {
+			e.markPendingEventReeval(id)
+			continue
+		}
+		e.recommendEventsForPolicy(ctx, id)
+	}
+}
+
+func (e *Engine) recommendEventsForPolicy(ctx context.Context, id policy.ID) {
+	ps, ok := e.state[id]
+	if !ok {
+		return
+	}
+	pol, workload := ps.policy, ps.workload
+
+	type eventRecEntry struct {
+		def *pb.RecommenderDefinition
+		rec EventRecommender
+	}
+	var eventRecs []eventRecEntry
+	for _, def := range pol.GetScaling() {
+		if ps.invalidRecommenders[def.GetName()] {
+			continue
+		}
+		rec, err := e.recommenderFor(def.GetRecommender())
+		if err != nil {
+			slog.Warn("RecommenderClass not found for policy", "recommender", def.GetRecommender(), "policy", pol.GetId().GetName(), "error", err)
+			continue
+		}
+		if er, ok := rec.(EventRecommender); ok {
+			eventRecs = append(eventRecs, eventRecEntry{def: def, rec: er})
+		}
+	}
+	if len(eventRecs) == 0 {
+		delete(e.pendingEventReeval, id)
+		return
+	}
+
+	lastMetric := e.lastMetrics[id]
+	if lastMetric == nil && e.client != nil {
+		// Fetch existing ControlMetrics if WatchControlMetrics has not yet
+		// delivered this policy (e.g. WatchEvents Synced won the startup race).
+		cmResp, err := e.fetchControlMetrics(ctx, id)
+		if err == nil {
+			lastMetric = pb.ControlMetricsEvent_builder{
+				Id:                        id.Proto(),
+				ControlMetrics:            cmResp.GetControlMetrics(),
+				RecommenderControlMetrics: cmResp.GetRecommenderControlMetrics(),
+				ReadyReplicas:             new(cmResp.GetReadyReplicas()),
+			}.Build()
+			if e.lastMetrics == nil {
+				e.lastMetrics = make(map[policy.ID]*pb.ControlMetricsEvent)
+			}
+			e.lastMetrics[id] = lastMetric
+		} else if status.Code(err) != codes.NotFound {
+			if ctx.Err() == nil {
+				slog.Error("Failed to fetch control metrics for event evaluation", "policy", pol.GetId().GetName(), "error", err)
+				e.markPendingEventReeval(id)
+			}
+			return
+		}
+	}
+
+	events := e.eventCache().ActiveEvents(id, e.now())
+	var recommendations []namedRecommendation
+	for _, entry := range eventRecs {
+		recName := entry.def.GetName()
+		ownedMetrics := lastMetric.GetRecommenderControlMetrics()[recName]
+		if v := entry.rec.RecommendWithEvents(entry.def, lastMetric.GetControlMetrics(), ownedMetrics, lastMetric.GetReadyReplicas(), workload, pol.GetWorkload(), events); v != nil {
+			recommendations = append(recommendations, namedRecommendation{name: recName, recommendation: v})
+		}
+	}
+
+	if len(recommendations) > 0 {
+		slog.Debug("Event-triggered recommendations generated", "policy", pol.GetId().GetName(), "count", len(recommendations))
+		if !e.pushRecommendations(ctx, pol, recommendations) {
+			if ctx.Err() == nil {
+				e.markPendingEventReeval(id)
+			}
+			return
+		}
+	}
+	delete(e.pendingEventReeval, id)
 }
 
 func (e *Engine) fetchControlMetrics(ctx context.Context, id policy.ID) (*pb.GetControlMetricsResponse, error) {
@@ -238,8 +436,9 @@ func (e *Engine) Tick(ctx context.Context) {
 		}
 	}
 	e.state = state
-	// Prune cached metrics, policies, and pending clears only for policies
-	// actually removed from ListPolicies (not transient processPolicy errors).
+	// Prune cached metrics, policies, deferred syncs, and pending clears only
+	// for policies actually removed from ListPolicies (not transient
+	// processPolicy errors).
 	for id := range e.lastMetrics {
 		if _, ok := listedPolicies[id]; !ok {
 			delete(e.lastMetrics, id)
@@ -248,6 +447,16 @@ func (e *Engine) Tick(ctx context.Context) {
 	for id := range e.lastPolicies {
 		if _, ok := listedPolicies[id]; !ok {
 			delete(e.lastPolicies, id)
+		}
+	}
+	for id := range e.pendingEventSync {
+		if _, ok := listedPolicies[id]; !ok {
+			delete(e.pendingEventSync, id)
+		}
+	}
+	for id := range e.pendingEventReeval {
+		if _, ok := listedPolicies[id]; !ok {
+			delete(e.pendingEventReeval, id)
 		}
 	}
 	for id := range e.pendingMetricReeval {
@@ -285,6 +494,8 @@ func (e *Engine) Tick(ctx context.Context) {
 		e.lastPolicies[id] = curPol
 	}
 
+	now := e.now()
+	evaluatedMetrics := make(map[policy.ID]struct{})
 	stateIDs := slices.Collect(maps.Keys(e.state))
 	slices.SortFunc(stateIDs, comparePolicyID)
 	for _, id := range stateIDs {
@@ -306,6 +517,7 @@ func (e *Engine) Tick(ctx context.Context) {
 			}
 			if cm != nil {
 				e.handleControlMetricsUpdate(ctx, cm)
+				evaluatedMetrics[id] = struct{}{}
 			} else if retryable {
 				e.markPendingMetricReeval(id)
 			} else {
@@ -313,17 +525,53 @@ func (e *Engine) Tick(ctx context.Context) {
 			}
 		case !proto.Equal(prev.policy, ps.policy):
 			if policyMetricDefsChanged(prev.policy, ps.policy) || (e.lastMetrics[id] == nil && needsMetricRetry) {
-				e.fetchAndHandleControlMetrics(ctx, id)
+				if e.fetchAndHandleControlMetrics(ctx, id) {
+					evaluatedMetrics[id] = struct{}{}
+				}
 			} else if cm := e.lastMetrics[id]; cm != nil {
 				e.handleControlMetricsUpdate(ctx, cm)
+				evaluatedMetrics[id] = struct{}{}
 			}
 		case !proto.Equal(prev.workload, ps.workload) || needsMetricRetry:
 			if cm := e.lastMetrics[id]; cm != nil {
 				e.handleControlMetricsUpdate(ctx, cm)
+				evaluatedMetrics[id] = struct{}{}
 			} else if needsMetricRetry {
-				e.fetchAndHandleControlMetrics(ctx, id)
+				if e.fetchAndHandleControlMetrics(ctx, id) {
+					evaluatedMetrics[id] = struct{}{}
+				}
 			}
 		}
+	}
+
+	reeval := make(map[policy.ID]struct{})
+	for _, id := range e.eventCache().PruneExpired(now) {
+		if _, ok := e.state[id]; ok {
+			reeval[id] = struct{}{}
+		} else if _, listed := listedPolicies[id]; listed {
+			e.markPendingEventReeval(id)
+		}
+	}
+	if !e.eventsWatching || e.eventCache().SyncedOnce() {
+		for id := range e.pendingEventReeval {
+			if _, ok := e.state[id]; ok {
+				reeval[id] = struct{}{}
+			}
+		}
+	}
+	for id, ps := range e.state {
+		if _, already := evaluatedMetrics[id]; already {
+			continue
+		}
+		prev, existed := prevState[id]
+		if e.eventCache().HasActive(id, now) && (!existed || !proto.Equal(prev.policy, ps.policy) || !proto.Equal(prev.workload, ps.workload)) {
+			reeval[id] = struct{}{}
+		}
+	}
+	reevalIDs := slices.Collect(maps.Keys(reeval))
+	slices.SortFunc(reevalIDs, comparePolicyID)
+	for _, id := range reevalIDs {
+		e.recommendEventsForPolicy(ctx, id)
 	}
 
 	e.periodicRun(ctx)
@@ -337,6 +585,8 @@ func (e *Engine) markPendingStatusClear(id policy.ID, recName string, reason cle
 	if e.pendingStatusClears[id] == nil {
 		e.pendingStatusClears[id] = make(map[string]clearReason)
 	}
+	// Preserve clearReasonError over clearReasonPolicyEdit since xas-server
+	// only holds our validation error (not a persisted OOM floor).
 	if e.pendingStatusClears[id][recName] == clearReasonError {
 		return
 	}
@@ -390,8 +640,8 @@ func (e *Engine) markChangedRecommendersForClear(id policy.ID, prevPol, curPol *
 // clearPendingStatuses removes stale RecommenderStatuses from xas-server for
 // recommenders that recovered from OwnedMetrics errors or had their policy or
 // metric definitions changed, whenever no fresh recommendation has already
-// replaced their status and no metric evaluation or fetchWorkload retry is
-// pending for the policy.
+// replaced their status and no metric/event evaluation or fetchWorkload retry
+// is pending for the policy.
 func (e *Engine) clearPendingStatuses(ctx context.Context, listedPolicies map[policy.ID]*pb.Policy, currentInvalid map[policy.ID]map[string]bool) {
 	if len(e.pendingStatusClears) == 0 {
 		return
@@ -433,14 +683,30 @@ func (e *Engine) clearPendingStatuses(ctx context.Context, listedPolicies map[po
 			continue
 		}
 		// Never push Recommendation: nil while fetchWorkload transiently failed
-		// or while a metric fetch or recommendation push retry is pending for id.
+		// or while a metric/event fetch or recommendation push retry is pending
+		// for id: doing so could wipe active OOM floors or still-valid metrics.
 		if _, inState := e.state[id]; !inState {
 			continue
 		}
 		if _, metricRetrying := e.pendingMetricReeval[id]; metricRetrying {
 			continue
 		}
+		if _, eventRetrying := e.pendingEventReeval[id]; eventRetrying {
+			continue
+		}
 		for _, recName := range activeNames {
+			def := defByName[recName]
+			rec, err := e.recommenderFor(def.GetRecommender())
+			if err != nil {
+				e.deletePendingStatusClear(id, recName)
+				continue
+			}
+			reason := e.pendingStatusClears[id][recName]
+			if _, isER := rec.(EventRecommender); isER && reason == clearReasonPolicyEdit && e.eventsWatching && !e.eventCache().SyncedOnce() {
+				// Respect WatchEvents initial sync deferral so policy edits
+				// before initial Synced cannot wipe persisted OOM floors.
+				continue
+			}
 			e.pushRecommendations(ctx, pol, []namedRecommendation{{name: recName}})
 		}
 	}
@@ -488,16 +754,6 @@ func policyMetricDefsChanged(prev, cur *pb.Policy) bool {
 		return true
 	}
 	return !maps.EqualFunc(prev.GetRecommenderMetrics(), cur.GetRecommenderMetrics(), func(a, b *pb.MetricDefinitionList) bool { return proto.Equal(a, b) })
-}
-
-func comparePolicyID(a, b policy.ID) int {
-	if c := cmp.Compare(a.Cluster, b.Cluster); c != 0 {
-		return c
-	}
-	if c := cmp.Compare(a.Namespace, b.Namespace); c != 0 {
-		return c
-	}
-	return cmp.Compare(a.Name, b.Name)
 }
 
 // periodicRun calls [PeriodicRecommender.PeriodicRecommend] on every

@@ -448,6 +448,7 @@ func TestDump(t *testing.T) {
         }
       }
     },
+    "Events": [],
     "ArbitratedRecommendation": {
       "replicas": 2
     },

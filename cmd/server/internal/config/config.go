@@ -1,12 +1,13 @@
 // Package config holds the configuration of the xAS Server: its validation
 // and the getters of the reloadable fields.
 //
-// Core server fields are required; the config file is the whole configuration,
-// with no defaults in the code. The optional persistence block enables durable
-// checkpoints when present (with optional gcs.prefix and gcs.endpoint fields).
-// Consumers depend on small interfaces they define themselves that Provider
-// satisfies: a value read through a getter on each use picks up reloads. The
-// values read once at startup, from Current, don't.
+// Core server fields are required; the config file is the whole configuration.
+// The optional persistence block enables durable checkpoints when present (with
+// optional gcs.prefix and gcs.endpoint fields), and optional event_retention
+// overrides the 24h default pod lifecycle event retention window. Consumers
+// depend on small interfaces they define themselves that Provider satisfies: a
+// value read through a getter on each use picks up reloads. The values read
+// once at startup, from Current, don't.
 package config
 
 import (
@@ -90,6 +91,11 @@ func validate(cfg *configpb.Config) error {
 	}
 	if cfg.HasPersistence() {
 		errs = append(errs, validatePersistence(cfg.GetPersistence())...)
+	}
+	if cfg.HasEventRetention() {
+		if err := configfile.CheckPositiveDuration(cfg.GetEventRetention()); err != nil {
+			errs = append(errs, fmt.Errorf("event_retention: %w", err))
+		}
 	}
 	return errors.Join(errs...)
 }
@@ -261,6 +267,15 @@ func (p *Provider) OrphanRetention() time.Duration {
 func (p *Provider) HistogramIdleRetention() time.Duration {
 	if pr := p.syncPersistenceCache(); pr != nil {
 		return pr.histogramIdleRetention
+	}
+	return 0
+}
+
+// EventRetention returns the reloadable retention window for pod lifecycle
+// events, or 0 when unset (consumers apply their default).
+func (p *Provider) EventRetention() time.Duration {
+	if cur := p.Current(); cur.HasEventRetention() {
+		return cur.GetEventRetention().AsDuration()
 	}
 	return 0
 }

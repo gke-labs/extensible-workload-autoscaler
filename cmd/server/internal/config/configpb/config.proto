@@ -30,10 +30,14 @@ message Config {
   // backend are startup-only; checkpoint_interval and retention limits are
   // reloadable.
   Persistence persistence = 5;
+
+  // How long pod lifecycle events are retained in memory and checkpoints.
+  // Optional (defaults to 24h when omitted). Reloadable.
+  google.protobuf.Duration event_retention = 6;
 }
 
 // Persistence configures periodic whole-object checkpointing of durable
-// decaying histograms per virtual shard.
+// decaying histograms and active pod lifecycle events per virtual shard.
 message Persistence {
   // Number of virtual shards partitioning the policy keyspace (1..1024).
   // Immutable for a given store (verified against metadata.pb). Required. Startup only.

@@ -6295,6 +6295,1618 @@ func (b0 IngestMetricsResponse_builder) Build() *IngestMetricsResponse {
 	return m0
 }
 
+// IngestEventsRequest pushes a batch of pod lifecycle events to the Server.
+type IngestEventsRequest struct {
+	state                   protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_ClusterName  *string                `protobuf:"bytes,1,opt,name=cluster_name,json=clusterName"`
+	xxx_hidden_PolicyEvents *[]*PolicyEventBatch   `protobuf:"bytes,2,rep,name=policy_events,json=policyEvents"`
+	XXX_raceDetectHookData  protoimpl.RaceDetectHookData
+	XXX_presence            [1]uint32
+	unknownFields           protoimpl.UnknownFields
+	sizeCache               protoimpl.SizeCache
+}
+
+func (x *IngestEventsRequest) Reset() {
+	*x = IngestEventsRequest{}
+	mi := &file_server_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IngestEventsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IngestEventsRequest) ProtoMessage() {}
+
+func (x *IngestEventsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_server_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *IngestEventsRequest) GetClusterName() string {
+	if x != nil {
+		if x.xxx_hidden_ClusterName != nil {
+			return *x.xxx_hidden_ClusterName
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *IngestEventsRequest) GetPolicyEvents() []*PolicyEventBatch {
+	if x != nil {
+		if x.xxx_hidden_PolicyEvents != nil {
+			return *x.xxx_hidden_PolicyEvents
+		}
+	}
+	return nil
+}
+
+func (x *IngestEventsRequest) SetClusterName(v string) {
+	x.xxx_hidden_ClusterName = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 2)
+}
+
+func (x *IngestEventsRequest) SetPolicyEvents(v []*PolicyEventBatch) {
+	x.xxx_hidden_PolicyEvents = &v
+}
+
+func (x *IngestEventsRequest) HasClusterName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *IngestEventsRequest) ClearClusterName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_ClusterName = nil
+}
+
+type IngestEventsRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The cluster name where the events originated.
+	ClusterName *string
+	// Events grouped by policy.
+	PolicyEvents []*PolicyEventBatch
+}
+
+func (b0 IngestEventsRequest_builder) Build() *IngestEventsRequest {
+	m0 := &IngestEventsRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.ClusterName != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 2)
+		x.xxx_hidden_ClusterName = b.ClusterName
+	}
+	x.xxx_hidden_PolicyEvents = &b.PolicyEvents
+	return m0
+}
+
+// PolicyEventBatch groups lifecycle events belonging to a single policy.
+type PolicyEventBatch struct {
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Namespace   *string                `protobuf:"bytes,1,opt,name=namespace"`
+	xxx_hidden_Name        *string                `protobuf:"bytes,2,opt,name=name"`
+	xxx_hidden_Events      *[]*PodEvent           `protobuf:"bytes,3,rep,name=events"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *PolicyEventBatch) Reset() {
+	*x = PolicyEventBatch{}
+	mi := &file_server_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PolicyEventBatch) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PolicyEventBatch) ProtoMessage() {}
+
+func (x *PolicyEventBatch) ProtoReflect() protoreflect.Message {
+	mi := &file_server_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *PolicyEventBatch) GetNamespace() string {
+	if x != nil {
+		if x.xxx_hidden_Namespace != nil {
+			return *x.xxx_hidden_Namespace
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *PolicyEventBatch) GetName() string {
+	if x != nil {
+		if x.xxx_hidden_Name != nil {
+			return *x.xxx_hidden_Name
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *PolicyEventBatch) GetEvents() []*PodEvent {
+	if x != nil {
+		if x.xxx_hidden_Events != nil {
+			return *x.xxx_hidden_Events
+		}
+	}
+	return nil
+}
+
+func (x *PolicyEventBatch) SetNamespace(v string) {
+	x.xxx_hidden_Namespace = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 3)
+}
+
+func (x *PolicyEventBatch) SetName(v string) {
+	x.xxx_hidden_Name = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 3)
+}
+
+func (x *PolicyEventBatch) SetEvents(v []*PodEvent) {
+	x.xxx_hidden_Events = &v
+}
+
+func (x *PolicyEventBatch) HasNamespace() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *PolicyEventBatch) HasName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+}
+
+func (x *PolicyEventBatch) ClearNamespace() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_Namespace = nil
+}
+
+func (x *PolicyEventBatch) ClearName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_Name = nil
+}
+
+type PolicyEventBatch_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The namespace of the policy.
+	Namespace *string
+	// The name of the policy.
+	Name *string
+	// Lifecycle events observed for pods of this policy.
+	Events []*PodEvent
+}
+
+func (b0 PolicyEventBatch_builder) Build() *PolicyEventBatch {
+	m0 := &PolicyEventBatch{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.Namespace != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 3)
+		x.xxx_hidden_Namespace = b.Namespace
+	}
+	if b.Name != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 3)
+		x.xxx_hidden_Name = b.Name
+	}
+	x.xxx_hidden_Events = &b.Events
+	return m0
+}
+
+// IngestEventsResponse acknowledges event ingestion.
+type IngestEventsResponse struct {
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Accepted    int32                  `protobuf:"varint,1,opt,name=accepted"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *IngestEventsResponse) Reset() {
+	*x = IngestEventsResponse{}
+	mi := &file_server_proto_msgTypes[50]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *IngestEventsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*IngestEventsResponse) ProtoMessage() {}
+
+func (x *IngestEventsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_server_proto_msgTypes[50]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *IngestEventsResponse) GetAccepted() int32 {
+	if x != nil {
+		return x.xxx_hidden_Accepted
+	}
+	return 0
+}
+
+func (x *IngestEventsResponse) SetAccepted(v int32) {
+	x.xxx_hidden_Accepted = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 1)
+}
+
+func (x *IngestEventsResponse) HasAccepted() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *IngestEventsResponse) ClearAccepted() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_Accepted = 0
+}
+
+type IngestEventsResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// Number of new (non-duplicate) events accepted.
+	Accepted *int32
+}
+
+func (b0 IngestEventsResponse_builder) Build() *IngestEventsResponse {
+	m0 := &IngestEventsResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.Accepted != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 1)
+		x.xxx_hidden_Accepted = *b.Accepted
+	}
+	return m0
+}
+
+// ListEventsRequest retrieves active pod lifecycle events for a single policy
+// using cursor pagination.
+type ListEventsRequest struct {
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Id          *PolicyId              `protobuf:"bytes,1,opt,name=id"`
+	xxx_hidden_PageSize    int32                  `protobuf:"varint,2,opt,name=page_size,json=pageSize"`
+	xxx_hidden_PageToken   *string                `protobuf:"bytes,3,opt,name=page_token,json=pageToken"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *ListEventsRequest) Reset() {
+	*x = ListEventsRequest{}
+	mi := &file_server_proto_msgTypes[51]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListEventsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListEventsRequest) ProtoMessage() {}
+
+func (x *ListEventsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_server_proto_msgTypes[51]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *ListEventsRequest) GetId() *PolicyId {
+	if x != nil {
+		return x.xxx_hidden_Id
+	}
+	return nil
+}
+
+func (x *ListEventsRequest) GetPageSize() int32 {
+	if x != nil {
+		return x.xxx_hidden_PageSize
+	}
+	return 0
+}
+
+func (x *ListEventsRequest) GetPageToken() string {
+	if x != nil {
+		if x.xxx_hidden_PageToken != nil {
+			return *x.xxx_hidden_PageToken
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *ListEventsRequest) SetId(v *PolicyId) {
+	x.xxx_hidden_Id = v
+}
+
+func (x *ListEventsRequest) SetPageSize(v int32) {
+	x.xxx_hidden_PageSize = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 3)
+}
+
+func (x *ListEventsRequest) SetPageToken(v string) {
+	x.xxx_hidden_PageToken = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 3)
+}
+
+func (x *ListEventsRequest) HasId() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Id != nil
+}
+
+func (x *ListEventsRequest) HasPageSize() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+}
+
+func (x *ListEventsRequest) HasPageToken() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
+}
+
+func (x *ListEventsRequest) ClearId() {
+	x.xxx_hidden_Id = nil
+}
+
+func (x *ListEventsRequest) ClearPageSize() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_PageSize = 0
+}
+
+func (x *ListEventsRequest) ClearPageToken() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	x.xxx_hidden_PageToken = nil
+}
+
+type ListEventsRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// The policy to list events for.
+	Id *PolicyId
+	// Maximum number of events to return. Unset or 0 uses the server default.
+	PageSize *int32
+	// Opaque cursor returned by a previous ListEventsResponse.
+	PageToken *string
+}
+
+func (b0 ListEventsRequest_builder) Build() *ListEventsRequest {
+	m0 := &ListEventsRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Id = b.Id
+	if b.PageSize != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 3)
+		x.xxx_hidden_PageSize = *b.PageSize
+	}
+	if b.PageToken != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 3)
+		x.xxx_hidden_PageToken = b.PageToken
+	}
+	return m0
+}
+
+// ListEventsResponse contains one page of active pod lifecycle events.
+type ListEventsResponse struct {
+	state                     protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Events         *[]*PodEvent           `protobuf:"bytes,1,rep,name=events"`
+	xxx_hidden_EventRetention *durationpb.Duration   `protobuf:"bytes,2,opt,name=event_retention,json=eventRetention"`
+	xxx_hidden_NextPageToken  *string                `protobuf:"bytes,3,opt,name=next_page_token,json=nextPageToken"`
+	XXX_raceDetectHookData    protoimpl.RaceDetectHookData
+	XXX_presence              [1]uint32
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
+}
+
+func (x *ListEventsResponse) Reset() {
+	*x = ListEventsResponse{}
+	mi := &file_server_proto_msgTypes[52]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListEventsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListEventsResponse) ProtoMessage() {}
+
+func (x *ListEventsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_server_proto_msgTypes[52]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *ListEventsResponse) GetEvents() []*PodEvent {
+	if x != nil {
+		if x.xxx_hidden_Events != nil {
+			return *x.xxx_hidden_Events
+		}
+	}
+	return nil
+}
+
+func (x *ListEventsResponse) GetEventRetention() *durationpb.Duration {
+	if x != nil {
+		return x.xxx_hidden_EventRetention
+	}
+	return nil
+}
+
+func (x *ListEventsResponse) GetNextPageToken() string {
+	if x != nil {
+		if x.xxx_hidden_NextPageToken != nil {
+			return *x.xxx_hidden_NextPageToken
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *ListEventsResponse) SetEvents(v []*PodEvent) {
+	x.xxx_hidden_Events = &v
+}
+
+func (x *ListEventsResponse) SetEventRetention(v *durationpb.Duration) {
+	x.xxx_hidden_EventRetention = v
+}
+
+func (x *ListEventsResponse) SetNextPageToken(v string) {
+	x.xxx_hidden_NextPageToken = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 3)
+}
+
+func (x *ListEventsResponse) HasEventRetention() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_EventRetention != nil
+}
+
+func (x *ListEventsResponse) HasNextPageToken() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
+}
+
+func (x *ListEventsResponse) ClearEventRetention() {
+	x.xxx_hidden_EventRetention = nil
+}
+
+func (x *ListEventsResponse) ClearNextPageToken() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	x.xxx_hidden_NextPageToken = nil
+}
+
+type ListEventsResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// Active (non-expired) pod lifecycle events, ordered by (timestamp, id).
+	Events []*PodEvent
+	// Server's current retention window for pod lifecycle events.
+	EventRetention *durationpb.Duration
+	// Token for the next page; empty on the last page.
+	NextPageToken *string
+}
+
+func (b0 ListEventsResponse_builder) Build() *ListEventsResponse {
+	m0 := &ListEventsResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Events = &b.Events
+	x.xxx_hidden_EventRetention = b.EventRetention
+	if b.NextPageToken != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 3)
+		x.xxx_hidden_NextPageToken = b.NextPageToken
+	}
+	return m0
+}
+
+// WatchEventsRequest subscribes to pod lifecycle events for all policies in
+// the requested cluster.
+type WatchEventsRequest struct {
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_ClusterName *string                `protobuf:"bytes,1,opt,name=cluster_name,json=clusterName"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *WatchEventsRequest) Reset() {
+	*x = WatchEventsRequest{}
+	mi := &file_server_proto_msgTypes[53]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchEventsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchEventsRequest) ProtoMessage() {}
+
+func (x *WatchEventsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_server_proto_msgTypes[53]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *WatchEventsRequest) GetClusterName() string {
+	if x != nil {
+		if x.xxx_hidden_ClusterName != nil {
+			return *x.xxx_hidden_ClusterName
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *WatchEventsRequest) SetClusterName(v string) {
+	x.xxx_hidden_ClusterName = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 1)
+}
+
+func (x *WatchEventsRequest) HasClusterName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *WatchEventsRequest) ClearClusterName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_ClusterName = nil
+}
+
+type WatchEventsRequest_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	ClusterName *string
+}
+
+func (b0 WatchEventsRequest_builder) Build() *WatchEventsRequest {
+	m0 := &WatchEventsRequest{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.ClusterName != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 1)
+		x.xxx_hidden_ClusterName = b.ClusterName
+	}
+	return m0
+}
+
+// WatchEventsResponse is streamed by WatchEvents.
+//
+// Protocol:
+//  1. Upon opening a stream, the server sends zero or more `added` batches
+//     covering all active events in the cluster (chunked per policy to stay
+//     bounded under gRPC message size limits), followed by a `synced` marker.
+//  2. Thereafter, the server sends `added` deltas whenever newer events are
+//     accepted (or hydrated events attach to a newly created policy), and
+//     `policy_deleted` when a policy is deleted.
+//  3. Clients should coalesce events by (pod_name, container_name, event_type)
+//     keeping the latest timestamp (ignoring duplicate `id`s and breaking
+//     timestamp ties deterministically by higher `id`), expire cached events
+//     locally using `event_retention`, and replace their cache on reconnect
+//     once `synced` is received.
+//  4. When the server reloads `event_retention` live, it may send a
+//     WatchEventsResponse with only `event_retention` populated (no `event`
+//     oneof); clients should update their local retention and expire stale
+//     entries immediately.
+type WatchEventsResponse struct {
+	state                     protoimpl.MessageState      `protogen:"opaque.v1"`
+	xxx_hidden_EventRetention *durationpb.Duration        `protobuf:"bytes,1,opt,name=event_retention,json=eventRetention"`
+	xxx_hidden_Event          isWatchEventsResponse_Event `protobuf_oneof:"event"`
+	unknownFields             protoimpl.UnknownFields
+	sizeCache                 protoimpl.SizeCache
+}
+
+func (x *WatchEventsResponse) Reset() {
+	*x = WatchEventsResponse{}
+	mi := &file_server_proto_msgTypes[54]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchEventsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchEventsResponse) ProtoMessage() {}
+
+func (x *WatchEventsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_server_proto_msgTypes[54]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *WatchEventsResponse) GetEventRetention() *durationpb.Duration {
+	if x != nil {
+		return x.xxx_hidden_EventRetention
+	}
+	return nil
+}
+
+func (x *WatchEventsResponse) GetAdded() *PolicyEventsAdded {
+	if x != nil {
+		if x, ok := x.xxx_hidden_Event.(*watchEventsResponse_Added); ok {
+			return x.Added
+		}
+	}
+	return nil
+}
+
+func (x *WatchEventsResponse) GetSynced() *WatchEventsSynced {
+	if x != nil {
+		if x, ok := x.xxx_hidden_Event.(*watchEventsResponse_Synced); ok {
+			return x.Synced
+		}
+	}
+	return nil
+}
+
+func (x *WatchEventsResponse) GetPolicyDeleted() *PolicyId {
+	if x != nil {
+		if x, ok := x.xxx_hidden_Event.(*watchEventsResponse_PolicyDeleted); ok {
+			return x.PolicyDeleted
+		}
+	}
+	return nil
+}
+
+func (x *WatchEventsResponse) SetEventRetention(v *durationpb.Duration) {
+	x.xxx_hidden_EventRetention = v
+}
+
+func (x *WatchEventsResponse) SetAdded(v *PolicyEventsAdded) {
+	if v == nil {
+		x.xxx_hidden_Event = nil
+		return
+	}
+	x.xxx_hidden_Event = &watchEventsResponse_Added{v}
+}
+
+func (x *WatchEventsResponse) SetSynced(v *WatchEventsSynced) {
+	if v == nil {
+		x.xxx_hidden_Event = nil
+		return
+	}
+	x.xxx_hidden_Event = &watchEventsResponse_Synced{v}
+}
+
+func (x *WatchEventsResponse) SetPolicyDeleted(v *PolicyId) {
+	if v == nil {
+		x.xxx_hidden_Event = nil
+		return
+	}
+	x.xxx_hidden_Event = &watchEventsResponse_PolicyDeleted{v}
+}
+
+func (x *WatchEventsResponse) HasEventRetention() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_EventRetention != nil
+}
+
+func (x *WatchEventsResponse) HasEvent() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Event != nil
+}
+
+func (x *WatchEventsResponse) HasAdded() bool {
+	if x == nil {
+		return false
+	}
+	_, ok := x.xxx_hidden_Event.(*watchEventsResponse_Added)
+	return ok
+}
+
+func (x *WatchEventsResponse) HasSynced() bool {
+	if x == nil {
+		return false
+	}
+	_, ok := x.xxx_hidden_Event.(*watchEventsResponse_Synced)
+	return ok
+}
+
+func (x *WatchEventsResponse) HasPolicyDeleted() bool {
+	if x == nil {
+		return false
+	}
+	_, ok := x.xxx_hidden_Event.(*watchEventsResponse_PolicyDeleted)
+	return ok
+}
+
+func (x *WatchEventsResponse) ClearEventRetention() {
+	x.xxx_hidden_EventRetention = nil
+}
+
+func (x *WatchEventsResponse) ClearEvent() {
+	x.xxx_hidden_Event = nil
+}
+
+func (x *WatchEventsResponse) ClearAdded() {
+	if _, ok := x.xxx_hidden_Event.(*watchEventsResponse_Added); ok {
+		x.xxx_hidden_Event = nil
+	}
+}
+
+func (x *WatchEventsResponse) ClearSynced() {
+	if _, ok := x.xxx_hidden_Event.(*watchEventsResponse_Synced); ok {
+		x.xxx_hidden_Event = nil
+	}
+}
+
+func (x *WatchEventsResponse) ClearPolicyDeleted() {
+	if _, ok := x.xxx_hidden_Event.(*watchEventsResponse_PolicyDeleted); ok {
+		x.xxx_hidden_Event = nil
+	}
+}
+
+const WatchEventsResponse_Event_not_set_case case_WatchEventsResponse_Event = 0
+const WatchEventsResponse_Added_case case_WatchEventsResponse_Event = 2
+const WatchEventsResponse_Synced_case case_WatchEventsResponse_Event = 3
+const WatchEventsResponse_PolicyDeleted_case case_WatchEventsResponse_Event = 4
+
+func (x *WatchEventsResponse) WhichEvent() case_WatchEventsResponse_Event {
+	if x == nil {
+		return WatchEventsResponse_Event_not_set_case
+	}
+	switch x.xxx_hidden_Event.(type) {
+	case *watchEventsResponse_Added:
+		return WatchEventsResponse_Added_case
+	case *watchEventsResponse_Synced:
+		return WatchEventsResponse_Synced_case
+	case *watchEventsResponse_PolicyDeleted:
+		return WatchEventsResponse_PolicyDeleted_case
+	default:
+		return WatchEventsResponse_Event_not_set_case
+	}
+}
+
+type WatchEventsResponse_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// Server's current retention window for pod lifecycle events so clients can
+	// expire cached events locally.
+	EventRetention *durationpb.Duration
+	// Fields of oneof xxx_hidden_Event:
+	// One or more active events for a single policy (initial sync chunk or
+	// incremental delta).
+	Added *PolicyEventsAdded
+	// Marks the end of the initial snapshot on a newly opened stream.
+	Synced *WatchEventsSynced
+	// Reports that a policy was deleted and its cached events should be dropped.
+	PolicyDeleted *PolicyId
+	// -- end of xxx_hidden_Event
+}
+
+func (b0 WatchEventsResponse_builder) Build() *WatchEventsResponse {
+	m0 := &WatchEventsResponse{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_EventRetention = b.EventRetention
+	if b.Added != nil {
+		x.xxx_hidden_Event = &watchEventsResponse_Added{b.Added}
+	}
+	if b.Synced != nil {
+		x.xxx_hidden_Event = &watchEventsResponse_Synced{b.Synced}
+	}
+	if b.PolicyDeleted != nil {
+		x.xxx_hidden_Event = &watchEventsResponse_PolicyDeleted{b.PolicyDeleted}
+	}
+	return m0
+}
+
+type case_WatchEventsResponse_Event protoreflect.FieldNumber
+
+func (x case_WatchEventsResponse_Event) String() string {
+	md := file_server_proto_msgTypes[54].Descriptor()
+	if x == 0 {
+		return "not set"
+	}
+	return protoimpl.X.MessageFieldStringOf(md, protoreflect.FieldNumber(x))
+}
+
+type isWatchEventsResponse_Event interface {
+	isWatchEventsResponse_Event()
+}
+
+type watchEventsResponse_Added struct {
+	// One or more active events for a single policy (initial sync chunk or
+	// incremental delta).
+	Added *PolicyEventsAdded `protobuf:"bytes,2,opt,name=added,oneof"`
+}
+
+type watchEventsResponse_Synced struct {
+	// Marks the end of the initial snapshot on a newly opened stream.
+	Synced *WatchEventsSynced `protobuf:"bytes,3,opt,name=synced,oneof"`
+}
+
+type watchEventsResponse_PolicyDeleted struct {
+	// Reports that a policy was deleted and its cached events should be dropped.
+	PolicyDeleted *PolicyId `protobuf:"bytes,4,opt,name=policy_deleted,json=policyDeleted,oneof"`
+}
+
+func (*watchEventsResponse_Added) isWatchEventsResponse_Event() {}
+
+func (*watchEventsResponse_Synced) isWatchEventsResponse_Event() {}
+
+func (*watchEventsResponse_PolicyDeleted) isWatchEventsResponse_Event() {}
+
+// PolicyEventsAdded carries a batch of pod lifecycle events for one policy.
+type PolicyEventsAdded struct {
+	state             protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Id     *PolicyId              `protobuf:"bytes,1,opt,name=id"`
+	xxx_hidden_Events *[]*PodEvent           `protobuf:"bytes,2,rep,name=events"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *PolicyEventsAdded) Reset() {
+	*x = PolicyEventsAdded{}
+	mi := &file_server_proto_msgTypes[55]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PolicyEventsAdded) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PolicyEventsAdded) ProtoMessage() {}
+
+func (x *PolicyEventsAdded) ProtoReflect() protoreflect.Message {
+	mi := &file_server_proto_msgTypes[55]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *PolicyEventsAdded) GetId() *PolicyId {
+	if x != nil {
+		return x.xxx_hidden_Id
+	}
+	return nil
+}
+
+func (x *PolicyEventsAdded) GetEvents() []*PodEvent {
+	if x != nil {
+		if x.xxx_hidden_Events != nil {
+			return *x.xxx_hidden_Events
+		}
+	}
+	return nil
+}
+
+func (x *PolicyEventsAdded) SetId(v *PolicyId) {
+	x.xxx_hidden_Id = v
+}
+
+func (x *PolicyEventsAdded) SetEvents(v []*PodEvent) {
+	x.xxx_hidden_Events = &v
+}
+
+func (x *PolicyEventsAdded) HasId() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Id != nil
+}
+
+func (x *PolicyEventsAdded) ClearId() {
+	x.xxx_hidden_Id = nil
+}
+
+type PolicyEventsAdded_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	Id     *PolicyId
+	Events []*PodEvent
+}
+
+func (b0 PolicyEventsAdded_builder) Build() *PolicyEventsAdded {
+	m0 := &PolicyEventsAdded{}
+	b, x := &b0, m0
+	_, _ = b, x
+	x.xxx_hidden_Id = b.Id
+	x.xxx_hidden_Events = &b.Events
+	return m0
+}
+
+// WatchEventsSynced marks the completion of the initial WatchEvents snapshot.
+type WatchEventsSynced struct {
+	state         protoimpl.MessageState `protogen:"opaque.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *WatchEventsSynced) Reset() {
+	*x = WatchEventsSynced{}
+	mi := &file_server_proto_msgTypes[56]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *WatchEventsSynced) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*WatchEventsSynced) ProtoMessage() {}
+
+func (x *WatchEventsSynced) ProtoReflect() protoreflect.Message {
+	mi := &file_server_proto_msgTypes[56]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+type WatchEventsSynced_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+}
+
+func (b0 WatchEventsSynced_builder) Build() *WatchEventsSynced {
+	m0 := &WatchEventsSynced{}
+	b, x := &b0, m0
+	_, _ = b, x
+	return m0
+}
+
+// PodEvent represents a discrete, recommender-agnostic historical pod or
+// container lifecycle fact (currently OOMKills; extensible via `details` for
+// future historical events).
+//
+// For each policy, the server retains only the latest active event per
+// (pod_name, container_name, event_type) within `event_retention`.
+type PodEvent struct {
+	state                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_Id          *string                `protobuf:"bytes,1,opt,name=id"`
+	xxx_hidden_Timestamp   *timestamppb.Timestamp `protobuf:"bytes,2,opt,name=timestamp"`
+	xxx_hidden_PodName     *string                `protobuf:"bytes,3,opt,name=pod_name,json=podName"`
+	xxx_hidden_PodUid      *string                `protobuf:"bytes,4,opt,name=pod_uid,json=podUid"`
+	xxx_hidden_NodeName    *string                `protobuf:"bytes,5,opt,name=node_name,json=nodeName"`
+	xxx_hidden_Details     isPodEvent_Details     `protobuf_oneof:"details"`
+	XXX_raceDetectHookData protoimpl.RaceDetectHookData
+	XXX_presence           [1]uint32
+	unknownFields          protoimpl.UnknownFields
+	sizeCache              protoimpl.SizeCache
+}
+
+func (x *PodEvent) Reset() {
+	*x = PodEvent{}
+	mi := &file_server_proto_msgTypes[57]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PodEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PodEvent) ProtoMessage() {}
+
+func (x *PodEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_server_proto_msgTypes[57]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *PodEvent) GetId() string {
+	if x != nil {
+		if x.xxx_hidden_Id != nil {
+			return *x.xxx_hidden_Id
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *PodEvent) GetTimestamp() *timestamppb.Timestamp {
+	if x != nil {
+		return x.xxx_hidden_Timestamp
+	}
+	return nil
+}
+
+func (x *PodEvent) GetPodName() string {
+	if x != nil {
+		if x.xxx_hidden_PodName != nil {
+			return *x.xxx_hidden_PodName
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *PodEvent) GetPodUid() string {
+	if x != nil {
+		if x.xxx_hidden_PodUid != nil {
+			return *x.xxx_hidden_PodUid
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *PodEvent) GetNodeName() string {
+	if x != nil {
+		if x.xxx_hidden_NodeName != nil {
+			return *x.xxx_hidden_NodeName
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *PodEvent) GetOomKilled() *OOMKilledEvent {
+	if x != nil {
+		if x, ok := x.xxx_hidden_Details.(*podEvent_OomKilled); ok {
+			return x.OomKilled
+		}
+	}
+	return nil
+}
+
+func (x *PodEvent) SetId(v string) {
+	x.xxx_hidden_Id = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 6)
+}
+
+func (x *PodEvent) SetTimestamp(v *timestamppb.Timestamp) {
+	x.xxx_hidden_Timestamp = v
+}
+
+func (x *PodEvent) SetPodName(v string) {
+	x.xxx_hidden_PodName = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 6)
+}
+
+func (x *PodEvent) SetPodUid(v string) {
+	x.xxx_hidden_PodUid = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 6)
+}
+
+func (x *PodEvent) SetNodeName(v string) {
+	x.xxx_hidden_NodeName = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 6)
+}
+
+func (x *PodEvent) SetOomKilled(v *OOMKilledEvent) {
+	if v == nil {
+		x.xxx_hidden_Details = nil
+		return
+	}
+	x.xxx_hidden_Details = &podEvent_OomKilled{v}
+}
+
+func (x *PodEvent) HasId() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *PodEvent) HasTimestamp() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Timestamp != nil
+}
+
+func (x *PodEvent) HasPodName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
+}
+
+func (x *PodEvent) HasPodUid() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 3)
+}
+
+func (x *PodEvent) HasNodeName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 4)
+}
+
+func (x *PodEvent) HasDetails() bool {
+	if x == nil {
+		return false
+	}
+	return x.xxx_hidden_Details != nil
+}
+
+func (x *PodEvent) HasOomKilled() bool {
+	if x == nil {
+		return false
+	}
+	_, ok := x.xxx_hidden_Details.(*podEvent_OomKilled)
+	return ok
+}
+
+func (x *PodEvent) ClearId() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_Id = nil
+}
+
+func (x *PodEvent) ClearTimestamp() {
+	x.xxx_hidden_Timestamp = nil
+}
+
+func (x *PodEvent) ClearPodName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	x.xxx_hidden_PodName = nil
+}
+
+func (x *PodEvent) ClearPodUid() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 3)
+	x.xxx_hidden_PodUid = nil
+}
+
+func (x *PodEvent) ClearNodeName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 4)
+	x.xxx_hidden_NodeName = nil
+}
+
+func (x *PodEvent) ClearDetails() {
+	x.xxx_hidden_Details = nil
+}
+
+func (x *PodEvent) ClearOomKilled() {
+	if _, ok := x.xxx_hidden_Details.(*podEvent_OomKilled); ok {
+		x.xxx_hidden_Details = nil
+	}
+}
+
+const PodEvent_Details_not_set_case case_PodEvent_Details = 0
+const PodEvent_OomKilled_case case_PodEvent_Details = 10
+
+func (x *PodEvent) WhichDetails() case_PodEvent_Details {
+	if x == nil {
+		return PodEvent_Details_not_set_case
+	}
+	switch x.xxx_hidden_Details.(type) {
+	case *podEvent_OomKilled:
+		return PodEvent_OomKilled_case
+	default:
+		return PodEvent_Details_not_set_case
+	}
+}
+
+type PodEvent_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// Deterministic idempotency key used to deduplicate collector resyncs and
+	// retries (e.g. "<pod_uid>/<container>/oom/<container_id_or_finished_at>").
+	Id *string
+	// When the event occurred (e.g. Terminated.FinishedAt).
+	Timestamp *timestamppb.Timestamp
+	// Name of the pod.
+	PodName *string
+	// UID of the pod, if known.
+	PodUid *string
+	// Node where the pod was scheduled, if known.
+	NodeName *string
+	// Event-specific details; the scope (pod vs container) is defined by the
+	// concrete variant.
+
+	// Fields of oneof xxx_hidden_Details:
+	// Container-scoped: a container was terminated due to out-of-memory.
+	OomKilled *OOMKilledEvent
+	// -- end of xxx_hidden_Details
+}
+
+func (b0 PodEvent_builder) Build() *PodEvent {
+	m0 := &PodEvent{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.Id != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 6)
+		x.xxx_hidden_Id = b.Id
+	}
+	x.xxx_hidden_Timestamp = b.Timestamp
+	if b.PodName != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 6)
+		x.xxx_hidden_PodName = b.PodName
+	}
+	if b.PodUid != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 6)
+		x.xxx_hidden_PodUid = b.PodUid
+	}
+	if b.NodeName != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 6)
+		x.xxx_hidden_NodeName = b.NodeName
+	}
+	if b.OomKilled != nil {
+		x.xxx_hidden_Details = &podEvent_OomKilled{b.OomKilled}
+	}
+	return m0
+}
+
+type case_PodEvent_Details protoreflect.FieldNumber
+
+func (x case_PodEvent_Details) String() string {
+	md := file_server_proto_msgTypes[57].Descriptor()
+	if x == 0 {
+		return "not set"
+	}
+	return protoimpl.X.MessageFieldStringOf(md, protoreflect.FieldNumber(x))
+}
+
+type isPodEvent_Details interface {
+	isPodEvent_Details()
+}
+
+type podEvent_OomKilled struct {
+	// Container-scoped: a container was terminated due to out-of-memory.
+	OomKilled *OOMKilledEvent `protobuf:"bytes,10,opt,name=oom_killed,json=oomKilled,oneof"`
+}
+
+func (*podEvent_OomKilled) isPodEvent_Details() {}
+
+// OOMKilledEvent records a container termination caused by out-of-memory.
+type OOMKilledEvent struct {
+	state                                  protoimpl.MessageState `protogen:"opaque.v1"`
+	xxx_hidden_ContainerName               *string                `protobuf:"bytes,1,opt,name=container_name,json=containerName"`
+	xxx_hidden_ContainerMemoryLimitBytes   int64                  `protobuf:"varint,2,opt,name=container_memory_limit_bytes,json=containerMemoryLimitBytes"`
+	xxx_hidden_PodMemoryLimitBytes         int64                  `protobuf:"varint,3,opt,name=pod_memory_limit_bytes,json=podMemoryLimitBytes"`
+	xxx_hidden_MemoryUsageBytes            int64                  `protobuf:"varint,4,opt,name=memory_usage_bytes,json=memoryUsageBytes"`
+	xxx_hidden_ExitCode                    int32                  `protobuf:"varint,5,opt,name=exit_code,json=exitCode"`
+	xxx_hidden_ContainerMemoryRequestBytes int64                  `protobuf:"varint,6,opt,name=container_memory_request_bytes,json=containerMemoryRequestBytes"`
+	xxx_hidden_PodMemoryRequestBytes       int64                  `protobuf:"varint,7,opt,name=pod_memory_request_bytes,json=podMemoryRequestBytes"`
+	XXX_raceDetectHookData                 protoimpl.RaceDetectHookData
+	XXX_presence                           [1]uint32
+	unknownFields                          protoimpl.UnknownFields
+	sizeCache                              protoimpl.SizeCache
+}
+
+func (x *OOMKilledEvent) Reset() {
+	*x = OOMKilledEvent{}
+	mi := &file_server_proto_msgTypes[58]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OOMKilledEvent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OOMKilledEvent) ProtoMessage() {}
+
+func (x *OOMKilledEvent) ProtoReflect() protoreflect.Message {
+	mi := &file_server_proto_msgTypes[58]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+func (x *OOMKilledEvent) GetContainerName() string {
+	if x != nil {
+		if x.xxx_hidden_ContainerName != nil {
+			return *x.xxx_hidden_ContainerName
+		}
+		return ""
+	}
+	return ""
+}
+
+func (x *OOMKilledEvent) GetContainerMemoryLimitBytes() int64 {
+	if x != nil {
+		return x.xxx_hidden_ContainerMemoryLimitBytes
+	}
+	return 0
+}
+
+func (x *OOMKilledEvent) GetPodMemoryLimitBytes() int64 {
+	if x != nil {
+		return x.xxx_hidden_PodMemoryLimitBytes
+	}
+	return 0
+}
+
+func (x *OOMKilledEvent) GetMemoryUsageBytes() int64 {
+	if x != nil {
+		return x.xxx_hidden_MemoryUsageBytes
+	}
+	return 0
+}
+
+func (x *OOMKilledEvent) GetExitCode() int32 {
+	if x != nil {
+		return x.xxx_hidden_ExitCode
+	}
+	return 0
+}
+
+func (x *OOMKilledEvent) GetContainerMemoryRequestBytes() int64 {
+	if x != nil {
+		return x.xxx_hidden_ContainerMemoryRequestBytes
+	}
+	return 0
+}
+
+func (x *OOMKilledEvent) GetPodMemoryRequestBytes() int64 {
+	if x != nil {
+		return x.xxx_hidden_PodMemoryRequestBytes
+	}
+	return 0
+}
+
+func (x *OOMKilledEvent) SetContainerName(v string) {
+	x.xxx_hidden_ContainerName = &v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 0, 7)
+}
+
+func (x *OOMKilledEvent) SetContainerMemoryLimitBytes(v int64) {
+	x.xxx_hidden_ContainerMemoryLimitBytes = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 1, 7)
+}
+
+func (x *OOMKilledEvent) SetPodMemoryLimitBytes(v int64) {
+	x.xxx_hidden_PodMemoryLimitBytes = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 2, 7)
+}
+
+func (x *OOMKilledEvent) SetMemoryUsageBytes(v int64) {
+	x.xxx_hidden_MemoryUsageBytes = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 3, 7)
+}
+
+func (x *OOMKilledEvent) SetExitCode(v int32) {
+	x.xxx_hidden_ExitCode = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 4, 7)
+}
+
+func (x *OOMKilledEvent) SetContainerMemoryRequestBytes(v int64) {
+	x.xxx_hidden_ContainerMemoryRequestBytes = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 5, 7)
+}
+
+func (x *OOMKilledEvent) SetPodMemoryRequestBytes(v int64) {
+	x.xxx_hidden_PodMemoryRequestBytes = v
+	protoimpl.X.SetPresent(&(x.XXX_presence[0]), 6, 7)
+}
+
+func (x *OOMKilledEvent) HasContainerName() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 0)
+}
+
+func (x *OOMKilledEvent) HasContainerMemoryLimitBytes() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 1)
+}
+
+func (x *OOMKilledEvent) HasPodMemoryLimitBytes() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 2)
+}
+
+func (x *OOMKilledEvent) HasMemoryUsageBytes() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 3)
+}
+
+func (x *OOMKilledEvent) HasExitCode() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 4)
+}
+
+func (x *OOMKilledEvent) HasContainerMemoryRequestBytes() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 5)
+}
+
+func (x *OOMKilledEvent) HasPodMemoryRequestBytes() bool {
+	if x == nil {
+		return false
+	}
+	return protoimpl.X.Present(&(x.XXX_presence[0]), 6)
+}
+
+func (x *OOMKilledEvent) ClearContainerName() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 0)
+	x.xxx_hidden_ContainerName = nil
+}
+
+func (x *OOMKilledEvent) ClearContainerMemoryLimitBytes() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 1)
+	x.xxx_hidden_ContainerMemoryLimitBytes = 0
+}
+
+func (x *OOMKilledEvent) ClearPodMemoryLimitBytes() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 2)
+	x.xxx_hidden_PodMemoryLimitBytes = 0
+}
+
+func (x *OOMKilledEvent) ClearMemoryUsageBytes() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 3)
+	x.xxx_hidden_MemoryUsageBytes = 0
+}
+
+func (x *OOMKilledEvent) ClearExitCode() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 4)
+	x.xxx_hidden_ExitCode = 0
+}
+
+func (x *OOMKilledEvent) ClearContainerMemoryRequestBytes() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 5)
+	x.xxx_hidden_ContainerMemoryRequestBytes = 0
+}
+
+func (x *OOMKilledEvent) ClearPodMemoryRequestBytes() {
+	protoimpl.X.ClearPresent(&(x.XXX_presence[0]), 6)
+	x.xxx_hidden_PodMemoryRequestBytes = 0
+}
+
+type OOMKilledEvent_builder struct {
+	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
+
+	// Name of the OOM-killed container.
+	ContainerName *string
+	// Container memory limit at the time of OOM (0 if unset).
+	ContainerMemoryLimitBytes *int64
+	// Pod-level memory limit at the time of OOM (0 if unset).
+	PodMemoryLimitBytes *int64
+	// Last observed container memory working set on the node before OOM (0 if unknown).
+	MemoryUsageBytes *int64
+	// Container exit code (typically 137).
+	ExitCode *int32
+	// Container memory request at the time of OOM (0 if unset).
+	ContainerMemoryRequestBytes *int64
+	// Pod-level memory request at the time of OOM (0 if unset).
+	PodMemoryRequestBytes *int64
+}
+
+func (b0 OOMKilledEvent_builder) Build() *OOMKilledEvent {
+	m0 := &OOMKilledEvent{}
+	b, x := &b0, m0
+	_, _ = b, x
+	if b.ContainerName != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 0, 7)
+		x.xxx_hidden_ContainerName = b.ContainerName
+	}
+	if b.ContainerMemoryLimitBytes != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 1, 7)
+		x.xxx_hidden_ContainerMemoryLimitBytes = *b.ContainerMemoryLimitBytes
+	}
+	if b.PodMemoryLimitBytes != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 2, 7)
+		x.xxx_hidden_PodMemoryLimitBytes = *b.PodMemoryLimitBytes
+	}
+	if b.MemoryUsageBytes != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 3, 7)
+		x.xxx_hidden_MemoryUsageBytes = *b.MemoryUsageBytes
+	}
+	if b.ExitCode != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 4, 7)
+		x.xxx_hidden_ExitCode = *b.ExitCode
+	}
+	if b.ContainerMemoryRequestBytes != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 5, 7)
+		x.xxx_hidden_ContainerMemoryRequestBytes = *b.ContainerMemoryRequestBytes
+	}
+	if b.PodMemoryRequestBytes != nil {
+		protoimpl.X.SetPresentNonAtomic(&(x.XXX_presence[0]), 6, 7)
+		x.xxx_hidden_PodMemoryRequestBytes = *b.PodMemoryRequestBytes
+	}
+	return m0
+}
+
 // Eligibility defines which pod samples a metric considers.
 type MetricDefinition_Eligibility struct {
 	state                         protoimpl.MessageState `protogen:"opaque.v1"`
@@ -6308,7 +7920,7 @@ type MetricDefinition_Eligibility struct {
 
 func (x *MetricDefinition_Eligibility) Reset() {
 	*x = MetricDefinition_Eligibility{}
-	mi := &file_server_proto_msgTypes[50]
+	mi := &file_server_proto_msgTypes[61]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6320,7 +7932,7 @@ func (x *MetricDefinition_Eligibility) String() string {
 func (*MetricDefinition_Eligibility) ProtoMessage() {}
 
 func (x *MetricDefinition_Eligibility) ProtoReflect() protoreflect.Message {
-	mi := &file_server_proto_msgTypes[50]
+	mi := &file_server_proto_msgTypes[61]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6680,8 +8292,55 @@ const file_server_proto_rawDesc = "" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\x04R\x05value:\x028\x01\"1\n" +
 	"\x15IngestMetricsResponse\x12\x18\n" +
-	"\asuccess\x18\x01 \x01(\bR\asuccess2\xbf\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\"\x8f\x01\n" +
+	"\x13IngestEventsRequest\x12'\n" +
+	"\fcluster_name\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\vclusterName\x12O\n" +
+	"\rpolicy_events\x18\x02 \x03(\v2$.xas.server.v1alpha.PolicyEventBatchB\x04\xe2A\x01\x01R\fpolicyEvents\"\x8c\x01\n" +
+	"\x10PolicyEventBatch\x12\"\n" +
+	"\tnamespace\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\tnamespace\x12\x18\n" +
+	"\x04name\x18\x02 \x01(\tB\x04\xe2A\x01\x02R\x04name\x12:\n" +
+	"\x06events\x18\x03 \x03(\v2\x1c.xas.server.v1alpha.PodEventB\x04\xe2A\x01\x01R\x06events\"2\n" +
+	"\x14IngestEventsResponse\x12\x1a\n" +
+	"\baccepted\x18\x01 \x01(\x05R\baccepted\"\x8f\x01\n" +
+	"\x11ListEventsRequest\x122\n" +
+	"\x02id\x18\x01 \x01(\v2\x1c.xas.server.v1alpha.PolicyIdB\x04\xe2A\x01\x02R\x02id\x12!\n" +
+	"\tpage_size\x18\x02 \x01(\x05B\x04\xe2A\x01\x01R\bpageSize\x12#\n" +
 	"\n" +
+	"page_token\x18\x03 \x01(\tB\x04\xe2A\x01\x01R\tpageToken\"\xb6\x01\n" +
+	"\x12ListEventsResponse\x124\n" +
+	"\x06events\x18\x01 \x03(\v2\x1c.xas.server.v1alpha.PodEventR\x06events\x12B\n" +
+	"\x0fevent_retention\x18\x02 \x01(\v2\x19.google.protobuf.DurationR\x0eeventRetention\x12&\n" +
+	"\x0fnext_page_token\x18\x03 \x01(\tR\rnextPageToken\"=\n" +
+	"\x12WatchEventsRequest\x12'\n" +
+	"\fcluster_name\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\vclusterName\"\xa9\x02\n" +
+	"\x13WatchEventsResponse\x12B\n" +
+	"\x0fevent_retention\x18\x01 \x01(\v2\x19.google.protobuf.DurationR\x0eeventRetention\x12=\n" +
+	"\x05added\x18\x02 \x01(\v2%.xas.server.v1alpha.PolicyEventsAddedH\x00R\x05added\x12?\n" +
+	"\x06synced\x18\x03 \x01(\v2%.xas.server.v1alpha.WatchEventsSyncedH\x00R\x06synced\x12E\n" +
+	"\x0epolicy_deleted\x18\x04 \x01(\v2\x1c.xas.server.v1alpha.PolicyIdH\x00R\rpolicyDeletedB\a\n" +
+	"\x05event\"w\n" +
+	"\x11PolicyEventsAdded\x12,\n" +
+	"\x02id\x18\x01 \x01(\v2\x1c.xas.server.v1alpha.PolicyIdR\x02id\x124\n" +
+	"\x06events\x18\x02 \x03(\v2\x1c.xas.server.v1alpha.PodEventR\x06events\"\x13\n" +
+	"\x11WatchEventsSynced\"\x93\x02\n" +
+	"\bPodEvent\x12\x14\n" +
+	"\x02id\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\x02id\x12>\n" +
+	"\ttimestamp\x18\x02 \x01(\v2\x1a.google.protobuf.TimestampB\x04\xe2A\x01\x02R\ttimestamp\x12\x1f\n" +
+	"\bpod_name\x18\x03 \x01(\tB\x04\xe2A\x01\x02R\apodName\x12\x1d\n" +
+	"\apod_uid\x18\x04 \x01(\tB\x04\xe2A\x01\x01R\x06podUid\x12!\n" +
+	"\tnode_name\x18\x05 \x01(\tB\x04\xe2A\x01\x01R\bnodeName\x12C\n" +
+	"\n" +
+	"oom_killed\x18\n" +
+	" \x01(\v2\".xas.server.v1alpha.OOMKilledEventH\x00R\toomKilledB\t\n" +
+	"\adetails\"\xa0\x03\n" +
+	"\x0eOOMKilledEvent\x12+\n" +
+	"\x0econtainer_name\x18\x01 \x01(\tB\x04\xe2A\x01\x02R\rcontainerName\x12E\n" +
+	"\x1ccontainer_memory_limit_bytes\x18\x02 \x01(\x03B\x04\xe2A\x01\x01R\x19containerMemoryLimitBytes\x129\n" +
+	"\x16pod_memory_limit_bytes\x18\x03 \x01(\x03B\x04\xe2A\x01\x01R\x13podMemoryLimitBytes\x122\n" +
+	"\x12memory_usage_bytes\x18\x04 \x01(\x03B\x04\xe2A\x01\x01R\x10memoryUsageBytes\x12!\n" +
+	"\texit_code\x18\x05 \x01(\x05B\x04\xe2A\x01\x01R\bexitCode\x12I\n" +
+	"\x1econtainer_memory_request_bytes\x18\x06 \x01(\x03B\x04\xe2A\x01\x01R\x1bcontainerMemoryRequestBytes\x12=\n" +
+	"\x18pod_memory_request_bytes\x18\a \x01(\x03B\x04\xe2A\x01\x01R\x15podMemoryRequestBytes2\xe1\f\n" +
 	"\tXASServer\x12M\n" +
 	"\tGetPolicy\x12$.xas.server.v1alpha.GetPolicyRequest\x1a\x1a.xas.server.v1alpha.Policy\x12S\n" +
 	"\fCreatePolicy\x12'.xas.server.v1alpha.CreatePolicyRequest\x1a\x1a.xas.server.v1alpha.Policy\x12S\n" +
@@ -6695,9 +8354,13 @@ const file_server_proto_rawDesc = "" +
 	"\x16UpdateRecommenderState\x121.xas.server.v1alpha.UpdateRecommenderStateRequest\x1a$.xas.server.v1alpha.RecommenderState\x12\x83\x01\n" +
 	"\x1bGetArbitratedRecommendation\x126.xas.server.v1alpha.GetArbitratedRecommendationRequest\x1a,.xas.server.v1alpha.ArbitratedRecommendation\x12\x91\x01\n" +
 	"\x1eWatchArbitratedRecommendations\x129.xas.server.v1alpha.WatchArbitratedRecommendationsRequest\x1a2.xas.server.v1alpha.ArbitratedRecommendationsEvent0\x01\x12d\n" +
-	"\rIngestMetrics\x12(.xas.server.v1alpha.IngestMetricsRequest\x1a).xas.server.v1alpha.IngestMetricsResponseBGZEgithub.com/gke-labs/extensible-workload-autoscaler/api/server/v1alphab\beditionsp\xe9\a"
+	"\rIngestMetrics\x12(.xas.server.v1alpha.IngestMetricsRequest\x1a).xas.server.v1alpha.IngestMetricsResponse\x12a\n" +
+	"\fIngestEvents\x12'.xas.server.v1alpha.IngestEventsRequest\x1a(.xas.server.v1alpha.IngestEventsResponse\x12[\n" +
+	"\n" +
+	"ListEvents\x12%.xas.server.v1alpha.ListEventsRequest\x1a&.xas.server.v1alpha.ListEventsResponse\x12`\n" +
+	"\vWatchEvents\x12&.xas.server.v1alpha.WatchEventsRequest\x1a'.xas.server.v1alpha.WatchEventsResponse0\x01BGZEgithub.com/gke-labs/extensible-workload-autoscaler/api/server/v1alphab\beditionsp\xe9\a"
 
-var file_server_proto_msgTypes = make([]protoimpl.MessageInfo, 70)
+var file_server_proto_msgTypes = make([]protoimpl.MessageInfo, 81)
 var file_server_proto_goTypes = []any{
 	(*PolicyId)(nil),                              // 0: xas.server.v1alpha.PolicyId
 	(*CreatePolicyRequest)(nil),                   // 1: xas.server.v1alpha.CreatePolicyRequest
@@ -6747,31 +8410,42 @@ var file_server_proto_goTypes = []any{
 	(*MetricSample)(nil),                          // 45: xas.server.v1alpha.MetricSample
 	(*Histogram)(nil),                             // 46: xas.server.v1alpha.Histogram
 	(*IngestMetricsResponse)(nil),                 // 47: xas.server.v1alpha.IngestMetricsResponse
-	nil,                                           // 48: xas.server.v1alpha.Policy.RecommenderMetricsEntry
-	nil,                                           // 49: xas.server.v1alpha.MetricDefinition.ParamsEntry
-	(*MetricDefinition_Eligibility)(nil),          // 50: xas.server.v1alpha.MetricDefinition.Eligibility
-	nil,                                           // 51: xas.server.v1alpha.LabelFiltering.FilterEntry
-	nil,                                           // 52: xas.server.v1alpha.RecommenderDefinition.ParamsEntry
-	nil,                                           // 53: xas.server.v1alpha.PodState.LabelsEntry
-	nil,                                           // 54: xas.server.v1alpha.PodState.RequestsEntry
-	nil,                                           // 55: xas.server.v1alpha.PodState.LimitsEntry
-	nil,                                           // 56: xas.server.v1alpha.ContainerState.RequestsEntry
-	nil,                                           // 57: xas.server.v1alpha.ContainerState.LimitsEntry
-	nil,                                           // 58: xas.server.v1alpha.GetControlMetricsResponse.RecommenderControlMetricsEntry
-	nil,                                           // 59: xas.server.v1alpha.MetricValues.ValuesEntry
-	nil,                                           // 60: xas.server.v1alpha.ContainerMetrics.ContainerMetricsEntry
-	nil,                                           // 61: xas.server.v1alpha.ControlMetrics.ValuesEntry
-	nil,                                           // 62: xas.server.v1alpha.ControlMetrics.PodMetricsEntry
-	nil,                                           // 63: xas.server.v1alpha.ControlMetrics.PodContainerMetricsEntry
-	nil,                                           // 64: xas.server.v1alpha.ControlMetricsEvent.RecommenderControlMetricsEntry
-	nil,                                           // 65: xas.server.v1alpha.ContainerResource.RequestsEntry
-	nil,                                           // 66: xas.server.v1alpha.ContainerResource.LimitsEntry
-	nil,                                           // 67: xas.server.v1alpha.RecommenderState.ConfigEntry
-	nil,                                           // 68: xas.server.v1alpha.MetricSample.LabelsEntry
-	nil,                                           // 69: xas.server.v1alpha.Histogram.BucketsEntry
-	(*durationpb.Duration)(nil),                   // 70: google.protobuf.Duration
-	(*timestamppb.Timestamp)(nil),                 // 71: google.protobuf.Timestamp
-	(*emptypb.Empty)(nil),                         // 72: google.protobuf.Empty
+	(*IngestEventsRequest)(nil),                   // 48: xas.server.v1alpha.IngestEventsRequest
+	(*PolicyEventBatch)(nil),                      // 49: xas.server.v1alpha.PolicyEventBatch
+	(*IngestEventsResponse)(nil),                  // 50: xas.server.v1alpha.IngestEventsResponse
+	(*ListEventsRequest)(nil),                     // 51: xas.server.v1alpha.ListEventsRequest
+	(*ListEventsResponse)(nil),                    // 52: xas.server.v1alpha.ListEventsResponse
+	(*WatchEventsRequest)(nil),                    // 53: xas.server.v1alpha.WatchEventsRequest
+	(*WatchEventsResponse)(nil),                   // 54: xas.server.v1alpha.WatchEventsResponse
+	(*PolicyEventsAdded)(nil),                     // 55: xas.server.v1alpha.PolicyEventsAdded
+	(*WatchEventsSynced)(nil),                     // 56: xas.server.v1alpha.WatchEventsSynced
+	(*PodEvent)(nil),                              // 57: xas.server.v1alpha.PodEvent
+	(*OOMKilledEvent)(nil),                        // 58: xas.server.v1alpha.OOMKilledEvent
+	nil,                                           // 59: xas.server.v1alpha.Policy.RecommenderMetricsEntry
+	nil,                                           // 60: xas.server.v1alpha.MetricDefinition.ParamsEntry
+	(*MetricDefinition_Eligibility)(nil),          // 61: xas.server.v1alpha.MetricDefinition.Eligibility
+	nil,                                           // 62: xas.server.v1alpha.LabelFiltering.FilterEntry
+	nil,                                           // 63: xas.server.v1alpha.RecommenderDefinition.ParamsEntry
+	nil,                                           // 64: xas.server.v1alpha.PodState.LabelsEntry
+	nil,                                           // 65: xas.server.v1alpha.PodState.RequestsEntry
+	nil,                                           // 66: xas.server.v1alpha.PodState.LimitsEntry
+	nil,                                           // 67: xas.server.v1alpha.ContainerState.RequestsEntry
+	nil,                                           // 68: xas.server.v1alpha.ContainerState.LimitsEntry
+	nil,                                           // 69: xas.server.v1alpha.GetControlMetricsResponse.RecommenderControlMetricsEntry
+	nil,                                           // 70: xas.server.v1alpha.MetricValues.ValuesEntry
+	nil,                                           // 71: xas.server.v1alpha.ContainerMetrics.ContainerMetricsEntry
+	nil,                                           // 72: xas.server.v1alpha.ControlMetrics.ValuesEntry
+	nil,                                           // 73: xas.server.v1alpha.ControlMetrics.PodMetricsEntry
+	nil,                                           // 74: xas.server.v1alpha.ControlMetrics.PodContainerMetricsEntry
+	nil,                                           // 75: xas.server.v1alpha.ControlMetricsEvent.RecommenderControlMetricsEntry
+	nil,                                           // 76: xas.server.v1alpha.ContainerResource.RequestsEntry
+	nil,                                           // 77: xas.server.v1alpha.ContainerResource.LimitsEntry
+	nil,                                           // 78: xas.server.v1alpha.RecommenderState.ConfigEntry
+	nil,                                           // 79: xas.server.v1alpha.MetricSample.LabelsEntry
+	nil,                                           // 80: xas.server.v1alpha.Histogram.BucketsEntry
+	(*durationpb.Duration)(nil),                   // 81: google.protobuf.Duration
+	(*timestamppb.Timestamp)(nil),                 // 82: google.protobuf.Timestamp
+	(*emptypb.Empty)(nil),                         // 83: google.protobuf.Empty
 }
 var file_server_proto_depIdxs = []int32{
 	7,   // 0: xas.server.v1alpha.CreatePolicyRequest.policy:type_name -> xas.server.v1alpha.Policy
@@ -6783,58 +8457,58 @@ var file_server_proto_depIdxs = []int32{
 	9,   // 6: xas.server.v1alpha.Policy.workload:type_name -> xas.server.v1alpha.WorkloadRef
 	10,  // 7: xas.server.v1alpha.Policy.metrics:type_name -> xas.server.v1alpha.MetricDefinition
 	15,  // 8: xas.server.v1alpha.Policy.scaling:type_name -> xas.server.v1alpha.RecommenderDefinition
-	48,  // 9: xas.server.v1alpha.Policy.recommender_metrics:type_name -> xas.server.v1alpha.Policy.RecommenderMetricsEntry
+	59,  // 9: xas.server.v1alpha.Policy.recommender_metrics:type_name -> xas.server.v1alpha.Policy.RecommenderMetricsEntry
 	10,  // 10: xas.server.v1alpha.MetricDefinitionList.definitions:type_name -> xas.server.v1alpha.MetricDefinition
-	49,  // 11: xas.server.v1alpha.MetricDefinition.params:type_name -> xas.server.v1alpha.MetricDefinition.ParamsEntry
+	60,  // 11: xas.server.v1alpha.MetricDefinition.params:type_name -> xas.server.v1alpha.MetricDefinition.ParamsEntry
 	11,  // 12: xas.server.v1alpha.MetricDefinition.label:type_name -> xas.server.v1alpha.LabelFiltering
 	12,  // 13: xas.server.v1alpha.MetricDefinition.aggregation:type_name -> xas.server.v1alpha.Aggregation
-	50,  // 14: xas.server.v1alpha.MetricDefinition.eligibility:type_name -> xas.server.v1alpha.MetricDefinition.Eligibility
-	51,  // 15: xas.server.v1alpha.LabelFiltering.filter:type_name -> xas.server.v1alpha.LabelFiltering.FilterEntry
+	61,  // 14: xas.server.v1alpha.MetricDefinition.eligibility:type_name -> xas.server.v1alpha.MetricDefinition.Eligibility
+	62,  // 15: xas.server.v1alpha.LabelFiltering.filter:type_name -> xas.server.v1alpha.LabelFiltering.FilterEntry
 	13,  // 16: xas.server.v1alpha.Aggregation.temporal:type_name -> xas.server.v1alpha.TemporalAggregation
 	14,  // 17: xas.server.v1alpha.Aggregation.series:type_name -> xas.server.v1alpha.SeriesAggregation
-	70,  // 18: xas.server.v1alpha.TemporalAggregation.window:type_name -> google.protobuf.Duration
-	52,  // 19: xas.server.v1alpha.RecommenderDefinition.params:type_name -> xas.server.v1alpha.RecommenderDefinition.ParamsEntry
+	81,  // 18: xas.server.v1alpha.TemporalAggregation.window:type_name -> google.protobuf.Duration
+	63,  // 19: xas.server.v1alpha.RecommenderDefinition.params:type_name -> xas.server.v1alpha.RecommenderDefinition.ParamsEntry
 	0,   // 20: xas.server.v1alpha.UpdateWorkloadRequest.id:type_name -> xas.server.v1alpha.PolicyId
 	18,  // 21: xas.server.v1alpha.UpdateWorkloadRequest.workload:type_name -> xas.server.v1alpha.Workload
 	0,   // 22: xas.server.v1alpha.GetWorkloadRequest.id:type_name -> xas.server.v1alpha.PolicyId
 	19,  // 23: xas.server.v1alpha.Workload.pods:type_name -> xas.server.v1alpha.PodState
 	20,  // 24: xas.server.v1alpha.PodState.containers:type_name -> xas.server.v1alpha.ContainerState
-	71,  // 25: xas.server.v1alpha.PodState.start_time:type_name -> google.protobuf.Timestamp
-	71,  // 26: xas.server.v1alpha.PodState.ready_last_transition_time:type_name -> google.protobuf.Timestamp
-	71,  // 27: xas.server.v1alpha.PodState.deletion_timestamp:type_name -> google.protobuf.Timestamp
-	53,  // 28: xas.server.v1alpha.PodState.labels:type_name -> xas.server.v1alpha.PodState.LabelsEntry
-	54,  // 29: xas.server.v1alpha.PodState.requests:type_name -> xas.server.v1alpha.PodState.RequestsEntry
-	55,  // 30: xas.server.v1alpha.PodState.limits:type_name -> xas.server.v1alpha.PodState.LimitsEntry
-	56,  // 31: xas.server.v1alpha.ContainerState.requests:type_name -> xas.server.v1alpha.ContainerState.RequestsEntry
-	57,  // 32: xas.server.v1alpha.ContainerState.limits:type_name -> xas.server.v1alpha.ContainerState.LimitsEntry
+	82,  // 25: xas.server.v1alpha.PodState.start_time:type_name -> google.protobuf.Timestamp
+	82,  // 26: xas.server.v1alpha.PodState.ready_last_transition_time:type_name -> google.protobuf.Timestamp
+	82,  // 27: xas.server.v1alpha.PodState.deletion_timestamp:type_name -> google.protobuf.Timestamp
+	64,  // 28: xas.server.v1alpha.PodState.labels:type_name -> xas.server.v1alpha.PodState.LabelsEntry
+	65,  // 29: xas.server.v1alpha.PodState.requests:type_name -> xas.server.v1alpha.PodState.RequestsEntry
+	66,  // 30: xas.server.v1alpha.PodState.limits:type_name -> xas.server.v1alpha.PodState.LimitsEntry
+	67,  // 31: xas.server.v1alpha.ContainerState.requests:type_name -> xas.server.v1alpha.ContainerState.RequestsEntry
+	68,  // 32: xas.server.v1alpha.ContainerState.limits:type_name -> xas.server.v1alpha.ContainerState.LimitsEntry
 	0,   // 33: xas.server.v1alpha.GetControlMetricsRequest.id:type_name -> xas.server.v1alpha.PolicyId
-	71,  // 34: xas.server.v1alpha.GetControlMetricsResponse.timestamp:type_name -> google.protobuf.Timestamp
+	82,  // 34: xas.server.v1alpha.GetControlMetricsResponse.timestamp:type_name -> google.protobuf.Timestamp
 	27,  // 35: xas.server.v1alpha.GetControlMetricsResponse.control_metrics:type_name -> xas.server.v1alpha.ControlMetrics
-	58,  // 36: xas.server.v1alpha.GetControlMetricsResponse.recommender_control_metrics:type_name -> xas.server.v1alpha.GetControlMetricsResponse.RecommenderControlMetricsEntry
-	59,  // 37: xas.server.v1alpha.MetricValues.values:type_name -> xas.server.v1alpha.MetricValues.ValuesEntry
-	60,  // 38: xas.server.v1alpha.ContainerMetrics.container_metrics:type_name -> xas.server.v1alpha.ContainerMetrics.ContainerMetricsEntry
+	69,  // 36: xas.server.v1alpha.GetControlMetricsResponse.recommender_control_metrics:type_name -> xas.server.v1alpha.GetControlMetricsResponse.RecommenderControlMetricsEntry
+	70,  // 37: xas.server.v1alpha.MetricValues.values:type_name -> xas.server.v1alpha.MetricValues.ValuesEntry
+	71,  // 38: xas.server.v1alpha.ContainerMetrics.container_metrics:type_name -> xas.server.v1alpha.ContainerMetrics.ContainerMetricsEntry
 	25,  // 39: xas.server.v1alpha.LabelledControlMetrics.labels:type_name -> xas.server.v1alpha.MetricLabel
-	61,  // 40: xas.server.v1alpha.ControlMetrics.values:type_name -> xas.server.v1alpha.ControlMetrics.ValuesEntry
-	62,  // 41: xas.server.v1alpha.ControlMetrics.pod_metrics:type_name -> xas.server.v1alpha.ControlMetrics.PodMetricsEntry
-	63,  // 42: xas.server.v1alpha.ControlMetrics.pod_container_metrics:type_name -> xas.server.v1alpha.ControlMetrics.PodContainerMetricsEntry
+	72,  // 40: xas.server.v1alpha.ControlMetrics.values:type_name -> xas.server.v1alpha.ControlMetrics.ValuesEntry
+	73,  // 41: xas.server.v1alpha.ControlMetrics.pod_metrics:type_name -> xas.server.v1alpha.ControlMetrics.PodMetricsEntry
+	74,  // 42: xas.server.v1alpha.ControlMetrics.pod_container_metrics:type_name -> xas.server.v1alpha.ControlMetrics.PodContainerMetricsEntry
 	24,  // 43: xas.server.v1alpha.ControlMetrics.container_metrics:type_name -> xas.server.v1alpha.ContainerMetrics
 	26,  // 44: xas.server.v1alpha.ControlMetrics.labelled_metrics:type_name -> xas.server.v1alpha.LabelledControlMetrics
 	0,   // 45: xas.server.v1alpha.ControlMetricsEvent.id:type_name -> xas.server.v1alpha.PolicyId
 	27,  // 46: xas.server.v1alpha.ControlMetricsEvent.control_metrics:type_name -> xas.server.v1alpha.ControlMetrics
-	64,  // 47: xas.server.v1alpha.ControlMetricsEvent.recommender_control_metrics:type_name -> xas.server.v1alpha.ControlMetricsEvent.RecommenderControlMetricsEntry
+	75,  // 47: xas.server.v1alpha.ControlMetricsEvent.recommender_control_metrics:type_name -> xas.server.v1alpha.ControlMetricsEvent.RecommenderControlMetricsEntry
 	0,   // 48: xas.server.v1alpha.UpdateRecommenderStateRequest.id:type_name -> xas.server.v1alpha.PolicyId
 	34,  // 49: xas.server.v1alpha.UpdateRecommenderStateRequest.recommendation:type_name -> xas.server.v1alpha.Recommendation
-	65,  // 50: xas.server.v1alpha.ContainerResource.requests:type_name -> xas.server.v1alpha.ContainerResource.RequestsEntry
-	66,  // 51: xas.server.v1alpha.ContainerResource.limits:type_name -> xas.server.v1alpha.ContainerResource.LimitsEntry
+	76,  // 50: xas.server.v1alpha.ContainerResource.requests:type_name -> xas.server.v1alpha.ContainerResource.RequestsEntry
+	77,  // 51: xas.server.v1alpha.ContainerResource.limits:type_name -> xas.server.v1alpha.ContainerResource.LimitsEntry
 	31,  // 52: xas.server.v1alpha.PodContainerResource.container_resources:type_name -> xas.server.v1alpha.ContainerResource
 	25,  // 53: xas.server.v1alpha.LabelledContainerResource.label:type_name -> xas.server.v1alpha.MetricLabel
 	31,  // 54: xas.server.v1alpha.LabelledContainerResource.container_resources:type_name -> xas.server.v1alpha.ContainerResource
 	31,  // 55: xas.server.v1alpha.Recommendation.workload_resources:type_name -> xas.server.v1alpha.ContainerResource
 	32,  // 56: xas.server.v1alpha.Recommendation.pod_container_resources:type_name -> xas.server.v1alpha.PodContainerResource
 	33,  // 57: xas.server.v1alpha.Recommendation.labelled_container_resources:type_name -> xas.server.v1alpha.LabelledContainerResource
-	67,  // 58: xas.server.v1alpha.RecommenderState.config:type_name -> xas.server.v1alpha.RecommenderState.ConfigEntry
+	78,  // 58: xas.server.v1alpha.RecommenderState.config:type_name -> xas.server.v1alpha.RecommenderState.ConfigEntry
 	36,  // 59: xas.server.v1alpha.RecommenderState.status:type_name -> xas.server.v1alpha.RecommenderStatus
-	71,  // 60: xas.server.v1alpha.RecommenderStatus.last_updated:type_name -> google.protobuf.Timestamp
+	82,  // 60: xas.server.v1alpha.RecommenderStatus.last_updated:type_name -> google.protobuf.Timestamp
 	31,  // 61: xas.server.v1alpha.RecommenderStatus.workload_resources:type_name -> xas.server.v1alpha.ContainerResource
 	32,  // 62: xas.server.v1alpha.RecommenderStatus.pod_resources:type_name -> xas.server.v1alpha.PodContainerResource
 	33,  // 63: xas.server.v1alpha.RecommenderStatus.labelled_container_resources:type_name -> xas.server.v1alpha.LabelledContainerResource
@@ -6846,53 +8520,72 @@ var file_server_proto_depIdxs = []int32{
 	34,  // 69: xas.server.v1alpha.ArbitratedRecommendationsEvent.recommendation:type_name -> xas.server.v1alpha.Recommendation
 	36,  // 70: xas.server.v1alpha.ArbitratedRecommendationsEvent.explanation:type_name -> xas.server.v1alpha.RecommenderStatus
 	41,  // 71: xas.server.v1alpha.ArbitratedRecommendationsEvent.metric_statuses:type_name -> xas.server.v1alpha.MetricStatus
-	71,  // 72: xas.server.v1alpha.MetricStatus.timestamp:type_name -> google.protobuf.Timestamp
-	71,  // 73: xas.server.v1alpha.IngestMetricsRequest.timestamp:type_name -> google.protobuf.Timestamp
+	82,  // 72: xas.server.v1alpha.MetricStatus.timestamp:type_name -> google.protobuf.Timestamp
+	82,  // 73: xas.server.v1alpha.IngestMetricsRequest.timestamp:type_name -> google.protobuf.Timestamp
 	43,  // 74: xas.server.v1alpha.IngestMetricsRequest.policy_metrics:type_name -> xas.server.v1alpha.PolicyMetricBatch
 	44,  // 75: xas.server.v1alpha.PolicyMetricBatch.batches:type_name -> xas.server.v1alpha.MetricBatch
 	45,  // 76: xas.server.v1alpha.MetricBatch.samples:type_name -> xas.server.v1alpha.MetricSample
-	68,  // 77: xas.server.v1alpha.MetricSample.labels:type_name -> xas.server.v1alpha.MetricSample.LabelsEntry
-	71,  // 78: xas.server.v1alpha.MetricSample.timestamp:type_name -> google.protobuf.Timestamp
+	79,  // 77: xas.server.v1alpha.MetricSample.labels:type_name -> xas.server.v1alpha.MetricSample.LabelsEntry
+	82,  // 78: xas.server.v1alpha.MetricSample.timestamp:type_name -> google.protobuf.Timestamp
 	46,  // 79: xas.server.v1alpha.MetricSample.histogram:type_name -> xas.server.v1alpha.Histogram
-	69,  // 80: xas.server.v1alpha.Histogram.buckets:type_name -> xas.server.v1alpha.Histogram.BucketsEntry
-	8,   // 81: xas.server.v1alpha.Policy.RecommenderMetricsEntry.value:type_name -> xas.server.v1alpha.MetricDefinitionList
-	70,  // 82: xas.server.v1alpha.MetricDefinition.Eligibility.startup_grace_period:type_name -> google.protobuf.Duration
-	27,  // 83: xas.server.v1alpha.GetControlMetricsResponse.RecommenderControlMetricsEntry.value:type_name -> xas.server.v1alpha.ControlMetrics
-	23,  // 84: xas.server.v1alpha.ContainerMetrics.ContainerMetricsEntry.value:type_name -> xas.server.v1alpha.MetricValues
-	23,  // 85: xas.server.v1alpha.ControlMetrics.PodMetricsEntry.value:type_name -> xas.server.v1alpha.MetricValues
-	24,  // 86: xas.server.v1alpha.ControlMetrics.PodContainerMetricsEntry.value:type_name -> xas.server.v1alpha.ContainerMetrics
-	27,  // 87: xas.server.v1alpha.ControlMetricsEvent.RecommenderControlMetricsEntry.value:type_name -> xas.server.v1alpha.ControlMetrics
-	3,   // 88: xas.server.v1alpha.XASServer.GetPolicy:input_type -> xas.server.v1alpha.GetPolicyRequest
-	1,   // 89: xas.server.v1alpha.XASServer.CreatePolicy:input_type -> xas.server.v1alpha.CreatePolicyRequest
-	2,   // 90: xas.server.v1alpha.XASServer.UpdatePolicy:input_type -> xas.server.v1alpha.UpdatePolicyRequest
-	4,   // 91: xas.server.v1alpha.XASServer.DeletePolicy:input_type -> xas.server.v1alpha.DeletePolicyRequest
-	5,   // 92: xas.server.v1alpha.XASServer.ListPolicies:input_type -> xas.server.v1alpha.ListPoliciesRequest
-	16,  // 93: xas.server.v1alpha.XASServer.UpdateWorkload:input_type -> xas.server.v1alpha.UpdateWorkloadRequest
-	21,  // 94: xas.server.v1alpha.XASServer.GetControlMetrics:input_type -> xas.server.v1alpha.GetControlMetricsRequest
-	28,  // 95: xas.server.v1alpha.XASServer.WatchControlMetrics:input_type -> xas.server.v1alpha.WatchControlMetricsRequest
-	17,  // 96: xas.server.v1alpha.XASServer.GetWorkload:input_type -> xas.server.v1alpha.GetWorkloadRequest
-	30,  // 97: xas.server.v1alpha.XASServer.UpdateRecommenderState:input_type -> xas.server.v1alpha.UpdateRecommenderStateRequest
-	37,  // 98: xas.server.v1alpha.XASServer.GetArbitratedRecommendation:input_type -> xas.server.v1alpha.GetArbitratedRecommendationRequest
-	39,  // 99: xas.server.v1alpha.XASServer.WatchArbitratedRecommendations:input_type -> xas.server.v1alpha.WatchArbitratedRecommendationsRequest
-	42,  // 100: xas.server.v1alpha.XASServer.IngestMetrics:input_type -> xas.server.v1alpha.IngestMetricsRequest
-	7,   // 101: xas.server.v1alpha.XASServer.GetPolicy:output_type -> xas.server.v1alpha.Policy
-	7,   // 102: xas.server.v1alpha.XASServer.CreatePolicy:output_type -> xas.server.v1alpha.Policy
-	7,   // 103: xas.server.v1alpha.XASServer.UpdatePolicy:output_type -> xas.server.v1alpha.Policy
-	72,  // 104: xas.server.v1alpha.XASServer.DeletePolicy:output_type -> google.protobuf.Empty
-	6,   // 105: xas.server.v1alpha.XASServer.ListPolicies:output_type -> xas.server.v1alpha.ListPoliciesResponse
-	18,  // 106: xas.server.v1alpha.XASServer.UpdateWorkload:output_type -> xas.server.v1alpha.Workload
-	22,  // 107: xas.server.v1alpha.XASServer.GetControlMetrics:output_type -> xas.server.v1alpha.GetControlMetricsResponse
-	29,  // 108: xas.server.v1alpha.XASServer.WatchControlMetrics:output_type -> xas.server.v1alpha.ControlMetricsEvent
-	18,  // 109: xas.server.v1alpha.XASServer.GetWorkload:output_type -> xas.server.v1alpha.Workload
-	35,  // 110: xas.server.v1alpha.XASServer.UpdateRecommenderState:output_type -> xas.server.v1alpha.RecommenderState
-	38,  // 111: xas.server.v1alpha.XASServer.GetArbitratedRecommendation:output_type -> xas.server.v1alpha.ArbitratedRecommendation
-	40,  // 112: xas.server.v1alpha.XASServer.WatchArbitratedRecommendations:output_type -> xas.server.v1alpha.ArbitratedRecommendationsEvent
-	47,  // 113: xas.server.v1alpha.XASServer.IngestMetrics:output_type -> xas.server.v1alpha.IngestMetricsResponse
-	101, // [101:114] is the sub-list for method output_type
-	88,  // [88:101] is the sub-list for method input_type
-	88,  // [88:88] is the sub-list for extension type_name
-	88,  // [88:88] is the sub-list for extension extendee
-	0,   // [0:88] is the sub-list for field type_name
+	80,  // 80: xas.server.v1alpha.Histogram.buckets:type_name -> xas.server.v1alpha.Histogram.BucketsEntry
+	49,  // 81: xas.server.v1alpha.IngestEventsRequest.policy_events:type_name -> xas.server.v1alpha.PolicyEventBatch
+	57,  // 82: xas.server.v1alpha.PolicyEventBatch.events:type_name -> xas.server.v1alpha.PodEvent
+	0,   // 83: xas.server.v1alpha.ListEventsRequest.id:type_name -> xas.server.v1alpha.PolicyId
+	57,  // 84: xas.server.v1alpha.ListEventsResponse.events:type_name -> xas.server.v1alpha.PodEvent
+	81,  // 85: xas.server.v1alpha.ListEventsResponse.event_retention:type_name -> google.protobuf.Duration
+	81,  // 86: xas.server.v1alpha.WatchEventsResponse.event_retention:type_name -> google.protobuf.Duration
+	55,  // 87: xas.server.v1alpha.WatchEventsResponse.added:type_name -> xas.server.v1alpha.PolicyEventsAdded
+	56,  // 88: xas.server.v1alpha.WatchEventsResponse.synced:type_name -> xas.server.v1alpha.WatchEventsSynced
+	0,   // 89: xas.server.v1alpha.WatchEventsResponse.policy_deleted:type_name -> xas.server.v1alpha.PolicyId
+	0,   // 90: xas.server.v1alpha.PolicyEventsAdded.id:type_name -> xas.server.v1alpha.PolicyId
+	57,  // 91: xas.server.v1alpha.PolicyEventsAdded.events:type_name -> xas.server.v1alpha.PodEvent
+	82,  // 92: xas.server.v1alpha.PodEvent.timestamp:type_name -> google.protobuf.Timestamp
+	58,  // 93: xas.server.v1alpha.PodEvent.oom_killed:type_name -> xas.server.v1alpha.OOMKilledEvent
+	8,   // 94: xas.server.v1alpha.Policy.RecommenderMetricsEntry.value:type_name -> xas.server.v1alpha.MetricDefinitionList
+	81,  // 95: xas.server.v1alpha.MetricDefinition.Eligibility.startup_grace_period:type_name -> google.protobuf.Duration
+	27,  // 96: xas.server.v1alpha.GetControlMetricsResponse.RecommenderControlMetricsEntry.value:type_name -> xas.server.v1alpha.ControlMetrics
+	23,  // 97: xas.server.v1alpha.ContainerMetrics.ContainerMetricsEntry.value:type_name -> xas.server.v1alpha.MetricValues
+	23,  // 98: xas.server.v1alpha.ControlMetrics.PodMetricsEntry.value:type_name -> xas.server.v1alpha.MetricValues
+	24,  // 99: xas.server.v1alpha.ControlMetrics.PodContainerMetricsEntry.value:type_name -> xas.server.v1alpha.ContainerMetrics
+	27,  // 100: xas.server.v1alpha.ControlMetricsEvent.RecommenderControlMetricsEntry.value:type_name -> xas.server.v1alpha.ControlMetrics
+	3,   // 101: xas.server.v1alpha.XASServer.GetPolicy:input_type -> xas.server.v1alpha.GetPolicyRequest
+	1,   // 102: xas.server.v1alpha.XASServer.CreatePolicy:input_type -> xas.server.v1alpha.CreatePolicyRequest
+	2,   // 103: xas.server.v1alpha.XASServer.UpdatePolicy:input_type -> xas.server.v1alpha.UpdatePolicyRequest
+	4,   // 104: xas.server.v1alpha.XASServer.DeletePolicy:input_type -> xas.server.v1alpha.DeletePolicyRequest
+	5,   // 105: xas.server.v1alpha.XASServer.ListPolicies:input_type -> xas.server.v1alpha.ListPoliciesRequest
+	16,  // 106: xas.server.v1alpha.XASServer.UpdateWorkload:input_type -> xas.server.v1alpha.UpdateWorkloadRequest
+	21,  // 107: xas.server.v1alpha.XASServer.GetControlMetrics:input_type -> xas.server.v1alpha.GetControlMetricsRequest
+	28,  // 108: xas.server.v1alpha.XASServer.WatchControlMetrics:input_type -> xas.server.v1alpha.WatchControlMetricsRequest
+	17,  // 109: xas.server.v1alpha.XASServer.GetWorkload:input_type -> xas.server.v1alpha.GetWorkloadRequest
+	30,  // 110: xas.server.v1alpha.XASServer.UpdateRecommenderState:input_type -> xas.server.v1alpha.UpdateRecommenderStateRequest
+	37,  // 111: xas.server.v1alpha.XASServer.GetArbitratedRecommendation:input_type -> xas.server.v1alpha.GetArbitratedRecommendationRequest
+	39,  // 112: xas.server.v1alpha.XASServer.WatchArbitratedRecommendations:input_type -> xas.server.v1alpha.WatchArbitratedRecommendationsRequest
+	42,  // 113: xas.server.v1alpha.XASServer.IngestMetrics:input_type -> xas.server.v1alpha.IngestMetricsRequest
+	48,  // 114: xas.server.v1alpha.XASServer.IngestEvents:input_type -> xas.server.v1alpha.IngestEventsRequest
+	51,  // 115: xas.server.v1alpha.XASServer.ListEvents:input_type -> xas.server.v1alpha.ListEventsRequest
+	53,  // 116: xas.server.v1alpha.XASServer.WatchEvents:input_type -> xas.server.v1alpha.WatchEventsRequest
+	7,   // 117: xas.server.v1alpha.XASServer.GetPolicy:output_type -> xas.server.v1alpha.Policy
+	7,   // 118: xas.server.v1alpha.XASServer.CreatePolicy:output_type -> xas.server.v1alpha.Policy
+	7,   // 119: xas.server.v1alpha.XASServer.UpdatePolicy:output_type -> xas.server.v1alpha.Policy
+	83,  // 120: xas.server.v1alpha.XASServer.DeletePolicy:output_type -> google.protobuf.Empty
+	6,   // 121: xas.server.v1alpha.XASServer.ListPolicies:output_type -> xas.server.v1alpha.ListPoliciesResponse
+	18,  // 122: xas.server.v1alpha.XASServer.UpdateWorkload:output_type -> xas.server.v1alpha.Workload
+	22,  // 123: xas.server.v1alpha.XASServer.GetControlMetrics:output_type -> xas.server.v1alpha.GetControlMetricsResponse
+	29,  // 124: xas.server.v1alpha.XASServer.WatchControlMetrics:output_type -> xas.server.v1alpha.ControlMetricsEvent
+	18,  // 125: xas.server.v1alpha.XASServer.GetWorkload:output_type -> xas.server.v1alpha.Workload
+	35,  // 126: xas.server.v1alpha.XASServer.UpdateRecommenderState:output_type -> xas.server.v1alpha.RecommenderState
+	38,  // 127: xas.server.v1alpha.XASServer.GetArbitratedRecommendation:output_type -> xas.server.v1alpha.ArbitratedRecommendation
+	40,  // 128: xas.server.v1alpha.XASServer.WatchArbitratedRecommendations:output_type -> xas.server.v1alpha.ArbitratedRecommendationsEvent
+	47,  // 129: xas.server.v1alpha.XASServer.IngestMetrics:output_type -> xas.server.v1alpha.IngestMetricsResponse
+	50,  // 130: xas.server.v1alpha.XASServer.IngestEvents:output_type -> xas.server.v1alpha.IngestEventsResponse
+	52,  // 131: xas.server.v1alpha.XASServer.ListEvents:output_type -> xas.server.v1alpha.ListEventsResponse
+	54,  // 132: xas.server.v1alpha.XASServer.WatchEvents:output_type -> xas.server.v1alpha.WatchEventsResponse
+	117, // [117:133] is the sub-list for method output_type
+	101, // [101:117] is the sub-list for method input_type
+	101, // [101:101] is the sub-list for extension type_name
+	101, // [101:101] is the sub-list for extension extendee
+	0,   // [0:101] is the sub-list for field type_name
 }
 
 func init() { file_server_proto_init() }
@@ -6905,13 +8598,21 @@ func file_server_proto_init() {
 		(*metricSample_Counter)(nil),
 		(*metricSample_Histogram)(nil),
 	}
+	file_server_proto_msgTypes[54].OneofWrappers = []any{
+		(*watchEventsResponse_Added)(nil),
+		(*watchEventsResponse_Synced)(nil),
+		(*watchEventsResponse_PolicyDeleted)(nil),
+	}
+	file_server_proto_msgTypes[57].OneofWrappers = []any{
+		(*podEvent_OomKilled)(nil),
+	}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_server_proto_rawDesc), len(file_server_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   70,
+			NumMessages:   81,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

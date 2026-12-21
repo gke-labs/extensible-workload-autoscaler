@@ -8,6 +8,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store/aggregation"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 )
@@ -232,6 +233,46 @@ func validateIngestMetricsRequest(req *pb.IngestMetricsRequest) error {
 				}
 			}
 		}
+	}
+	return validateClusterName(req.GetClusterName())
+}
+
+func validateIngestEventsRequest(req *pb.IngestEventsRequest) error {
+	if req == nil {
+		return status.Errorf(codes.InvalidArgument, "request is nil")
+	}
+	if err := validateClusterName(req.GetClusterName()); err != nil {
+		return err
+	}
+	for i, batch := range req.GetPolicyEvents() {
+		if batch.GetNamespace() == "" {
+			return status.Errorf(codes.InvalidArgument, "policy_events[%d]: namespace is required", i)
+		}
+		if batch.GetName() == "" {
+			return status.Errorf(codes.InvalidArgument, "policy_events[%d]: name is required", i)
+		}
+		for j, evt := range batch.GetEvents() {
+			if err := store.ValidatePodEvent(evt); err != nil {
+				return status.Errorf(codes.InvalidArgument, "policy_events[%d].events[%d]: %v", i, j, err)
+			}
+		}
+	}
+	return nil
+}
+
+func validateListEventsRequest(req *pb.ListEventsRequest) error {
+	if req == nil {
+		return status.Errorf(codes.InvalidArgument, "request is nil")
+	}
+	if req.GetPageSize() < 0 {
+		return status.Errorf(codes.InvalidArgument, "page size must not be negative, got %d", req.GetPageSize())
+	}
+	return validatePolicyId(req.GetId())
+}
+
+func validateWatchEventsRequest(req *pb.WatchEventsRequest) error {
+	if req == nil {
+		return status.Errorf(codes.InvalidArgument, "request is nil")
 	}
 	return validateClusterName(req.GetClusterName())
 }

@@ -39,6 +39,9 @@ func TestValidate(t *testing.T) {
 		{name: "missing calculate_interval", data: "logLevel: \"INFO\"\ngrpcPort: 8080\nmetricsPort: 9090\n", wantErr: true},
 		{name: "zero calculate_interval", data: "logLevel: \"INFO\"\ngrpcPort: 8080\nmetricsPort: 9090\ncalculateInterval: \"0s\"\n", wantErr: true},
 		{name: "negative calculate_interval", data: "logLevel: \"INFO\"\ngrpcPort: 8080\nmetricsPort: 9090\ncalculateInterval: \"-1s\"\n", wantErr: true},
+		{name: "valid_event_retention", data: "logLevel: \"INFO\"\ngrpcPort: 8080\nmetricsPort: 9090\ncalculateInterval: \"10s\"\neventRetention: \"43200s\"\n"},
+		{name: "zero_event_retention", data: "logLevel: \"INFO\"\ngrpcPort: 8080\nmetricsPort: 9090\ncalculateInterval: \"10s\"\neventRetention: \"0s\"\n", wantErr: true},
+		{name: "negative_event_retention", data: "logLevel: \"INFO\"\ngrpcPort: 8080\nmetricsPort: 9090\ncalculateInterval: \"10s\"\neventRetention: \"-5s\"\n", wantErr: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := configfile.Parse([]byte(tc.data), validate)
@@ -312,8 +315,40 @@ func TestPersistenceGettersDoNotAllocate(t *testing.T) {
 		_ = p.CheckpointInterval()
 		_ = p.OrphanRetention()
 		_ = p.HistogramIdleRetention()
+		_ = p.EventRetention()
 	}); allocs != 0 {
 		t.Errorf("Hot-path persistence getters allocate %v times, want 0", allocs)
+	}
+}
+
+func TestEventRetentionReload(t *testing.T) {
+	base := "logLevel: \"INFO\"\ngrpcPort: 8080\nmetricsPort: 9090\ncalculateInterval: \"10s\"\n"
+	path := filepath.Join(t.TempDir(), "config.yaml")
+	if err := os.WriteFile(path, []byte(base), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load() error = %v", err)
+	}
+	if got := p.EventRetention(); got != 0 {
+		t.Errorf("EventRetention() unset = %v, want 0", got)
+	}
+
+	if err := os.WriteFile(path, []byte(base+"eventRetention: \"21600s\"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.Reload()
+	if got := p.EventRetention(); got != 6*time.Hour {
+		t.Errorf("EventRetention() after reload = %v, want 6h", got)
+	}
+
+	if err := os.WriteFile(path, []byte(base), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p.Reload()
+	if got := p.EventRetention(); got != 0 {
+		t.Errorf("EventRetention() after clearing = %v, want 0", got)
 	}
 }
 

@@ -25,13 +25,16 @@ message VShardCheckpoint {
   repeated PolicyCheckpoint policies = 4;
 }
 
-// PolicyCheckpoint persists the durable histograms of a single ScalingPolicy.
+// PolicyCheckpoint persists the durable histograms and pod lifecycle events of
+// a single ScalingPolicy.
 message PolicyCheckpoint {
   xas.server.v1alpha.PolicyId id = 1;
   repeated MetricCheckpoint metrics = 2;
   // Set when this policy was still unattached (hydrated-only) at checkpoint
   // time, so orphan_retention is not reset across repeated restarts.
   google.protobuf.Timestamp orphaned_since = 3;
+  // Active pod lifecycle events retained within event_retention.
+  repeated xas.server.v1alpha.PodEvent events = 4;
 }
 
 // MetricCheckpoint persists durable decaying histograms of a single metric

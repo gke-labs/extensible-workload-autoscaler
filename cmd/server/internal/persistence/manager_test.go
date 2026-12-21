@@ -47,10 +47,12 @@ func (d *dynamicInterval) Set(v time.Duration) {
 type testRetention struct {
 	orphanRetention  time.Duration
 	histogramMaxIdle time.Duration
+	eventRetention   time.Duration
 }
 
 func (r testRetention) OrphanRetention() time.Duration        { return r.orphanRetention }
 func (r testRetention) HistogramIdleRetention() time.Duration { return r.histogramMaxIdle }
+func (r testRetention) EventRetention() time.Duration         { return r.eventRetention }
 
 type testClock struct {
 	mu  sync.Mutex
@@ -818,4 +820,199 @@ func TestRunCheckpointerReloadsInterval(t *testing.T) {
 		cancel()
 		<-done
 	})
+}
+
+func TestRestartHydratesEventsAndRejectsCorruptEvents(t *testing.T) {
+	t0 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	clk := newTestClock(t0)
+	blob := NewMemoryBlobStore()
+
+	s1 := store.NewMemoryStoreWithClock(clk, store.WithNumShards(4))
+	m1 := NewManager(blob, s1, newDynamicInterval(time.Minute), clk)
+	if _, err := m1.Hydrate(t.Context()); err != nil {
+		t.Fatalf("Hydrate(empty) error = %v", err)
+	}
+
+	id := policy.ID{Cluster: "c1", Namespace: "ns", Name: "crashloop-app"}
+	pol := newSimpleDurablePolicy(id)
+	if _, err := s1.CreatePolicy("c1", pol); err != nil {
+		t.Fatalf("CreatePolicy() error = %v", err)
+	}
+
+	oomEvt := pb.PodEvent_builder{
+		Id:        new("uid-1/app/oom/1"),
+		Timestamp: timestamppb.New(t0.Add(-time.Minute)),
+		PodName:   new("crashloop-0"),
+		PodUid:    new("uid-1"),
+		NodeName:  new("node-1"),
+		OomKilled: pb.OOMKilledEvent_builder{
+			ContainerName:             new("app"),
+			ContainerMemoryLimitBytes: new(int64(256 << 20)),
+			ExitCode:                  new(int32(137)),
+		}.Build(),
+	}.Build()
+	if _, err := s1.AddEvents(pb.IngestEventsRequest_builder{
+		ClusterName: new("c1"),
+		PolicyEvents: []*pb.PolicyEventBatch{
+			pb.PolicyEventBatch_builder{
+				Namespace: new("ns"),
+				Name:      new("crashloop-app"),
+				Events:    []*pb.PodEvent{oomEvt},
+			}.Build(),
+		},
+	}.Build()); err != nil {
+		t.Fatalf("AddEvents() error = %v", err)
+	}
+	if err := m1.CheckpointAll(t.Context()); err != nil {
+		t.Fatalf("CheckpointAll() error = %v", err)
+	}
+
+	// Simulate restart: hydrate into fresh store and verify event recovers.
+	s2 := store.NewMemoryStoreWithClock(clk, store.WithNumShards(4))
+	m2 := NewManager(blob, s2, newDynamicInterval(time.Minute), clk)
+	stats, err := m2.Hydrate(t.Context())
+	if err != nil {
+		t.Fatalf("Hydrate() error = %v", err)
+	}
+	if stats.Events != 1 || stats.Policies != 1 {
+		t.Fatalf("Hydrate() stats = %+v, want {Policies:1 Events:1}", stats)
+	}
+	if _, err := s2.CreatePolicy("c1", pol); err != nil {
+		t.Fatalf("CreatePolicy(s2) error = %v", err)
+	}
+	events, _, ok := s2.ListEvents(id.Proto())
+	if !ok || len(events) != 1 || events[0].GetId() != oomEvt.GetId() {
+		t.Fatalf("ListEvents(s2) = (%v, ok=%v), want [%s]", events, ok, oomEvt.GetId())
+	}
+
+	// Corrupt persisted event must fail Hydrate with ErrCorruptBlob.
+	corruptBlob := NewMemoryBlobStore()
+	vshard := store.VShard(id, 4)
+	cp := checkpointpb.VShardCheckpoint_builder{
+		SchemaVersion: new(SchemaVersion),
+		VshardId:      new(vshard),
+		Policies: []*checkpointpb.PolicyCheckpoint{
+			checkpointpb.PolicyCheckpoint_builder{
+				Id: id.Proto(),
+				Events: []*pb.PodEvent{
+					pb.PodEvent_builder{Id: new("bad-event")}.Build(),
+				},
+			}.Build(),
+		},
+	}.Build()
+	gz, err := encodeGzipProto(cp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := corruptBlob.Put(t.Context(), vshardKey(vshard), gz); err != nil {
+		t.Fatal(err)
+	}
+	metaRaw, err := proto.Marshal(checkpointpb.StoreMetadata_builder{
+		SchemaVersion: new(SchemaVersion),
+		HashVersion:   new(HashVersion),
+		NumShards:     new(uint32(4)),
+	}.Build())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := corruptBlob.Put(t.Context(), metadataKey, metaRaw); err != nil {
+		t.Fatal(err)
+	}
+
+	s3 := store.NewMemoryStoreWithClock(clk, store.WithNumShards(4))
+	m3 := NewManager(corruptBlob, s3, newDynamicInterval(time.Minute), clk)
+	if _, err := m3.Hydrate(t.Context()); !errors.Is(err, ErrCorruptBlob) {
+		t.Errorf("Hydrate(corrupt event) error = %v, want ErrCorruptBlob", err)
+	}
+}
+
+func TestHydratedEventOnlyOrphanAndEventExpiryDeletesShardBlob(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		orphanRet      time.Duration
+		eventRet       time.Duration
+		advanceFirst   time.Duration
+		advancePruning time.Duration
+	}{
+		{
+			name:           "pruned_by_orphan_retention",
+			orphanRet:      time.Hour,
+			eventRet:       24 * time.Hour,
+			advanceFirst:   time.Minute,
+			advancePruning: time.Hour + time.Minute,
+		},
+		{
+			name:           "pruned_by_event_retention",
+			orphanRet:      24 * time.Hour,
+			eventRet:       time.Hour,
+			advanceFirst:   time.Minute,
+			advancePruning: time.Hour + time.Minute,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t0 := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+			clk := newTestClock(t0)
+			blob := NewMemoryBlobStore()
+			ret := testRetention{
+				orphanRetention:  tc.orphanRet,
+				histogramMaxIdle: 7 * 24 * time.Hour,
+				eventRetention:   tc.eventRet,
+			}
+
+			s1 := store.NewMemoryStoreWithClock(clk, store.WithNumShards(4), store.WithRetentionConfig(ret))
+			m1 := NewManager(blob, s1, newDynamicInterval(time.Minute), clk)
+			if _, err := m1.Hydrate(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+
+			id := policy.ID{Cluster: "c1", Namespace: "ns", Name: "event-only"}
+			if _, err := s1.CreatePolicy("c1", pb.Policy_builder{Id: id.Proto()}.Build()); err != nil {
+				t.Fatal(err)
+			}
+			oomEvt := pb.PodEvent_builder{
+				Id:        new("uid-1/app/oom/1"),
+				Timestamp: timestamppb.New(t0),
+				PodName:   new("p-0"),
+				OomKilled: pb.OOMKilledEvent_builder{
+					ContainerName:             new("app"),
+					ContainerMemoryLimitBytes: new(int64(256 << 20)),
+				}.Build(),
+			}.Build()
+			if _, err := s1.AddEvents(pb.IngestEventsRequest_builder{
+				ClusterName: new("c1"),
+				PolicyEvents: []*pb.PolicyEventBatch{
+					pb.PolicyEventBatch_builder{Namespace: new("ns"), Name: new("event-only"), Events: []*pb.PodEvent{oomEvt}}.Build(),
+				},
+			}.Build()); err != nil {
+				t.Fatal(err)
+			}
+			if err := m1.CheckpointAll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+
+			// Restart without recreating the policy: first checkpoint stamps orphaned_since.
+			s2 := store.NewMemoryStoreWithClock(clk, store.WithNumShards(4), store.WithRetentionConfig(ret))
+			m2 := NewManager(blob, s2, newDynamicInterval(time.Minute), clk)
+			if stats, err := m2.Hydrate(t.Context()); err != nil || stats.Events != 1 {
+				t.Fatalf("Hydrate() = (%+v, %v), want Events=1", stats, err)
+			}
+			clk.Advance(tc.advanceFirst)
+			if err := m2.CheckpointAll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			vshard := store.VShard(id, 4)
+			if _, err := blob.Get(t.Context(), vshardKey(vshard)); err != nil {
+				t.Fatalf("Blob after first checkpoint error = %v, want present", err)
+			}
+
+			// Advance past expiry: next checkpoint prunes the unattached event-only policy and deletes the empty vshard blob.
+			clk.Advance(tc.advancePruning)
+			if err := m2.CheckpointAll(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := blob.Get(t.Context(), vshardKey(vshard)); !errors.Is(err, ErrNotFound) {
+				t.Errorf("Blob after expiry pruning error = %v, want ErrNotFound", err)
+			}
+		})
+	}
 }

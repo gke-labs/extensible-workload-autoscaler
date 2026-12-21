@@ -61,6 +61,13 @@ var (
 			Help: "Total number of decaying histograms restored from durable storage",
 		},
 	)
+
+	PersistenceRecoveredEventsTotal = promauto.NewCounter(
+		prometheus.CounterOpts{
+			Name: "xas_persistence_recovered_events_total",
+			Help: "Total number of pod lifecycle events restored from durable storage",
+		},
+	)
 )
 
 func RecordControlMetric(cluster, ns, pol, group, version, kind, wlName, controlMetric string, val float64) {
@@ -83,8 +90,11 @@ func RecordCheckpoint(success bool, d time.Duration, sizeBytes int) {
 	PersistenceCheckpointsTotal.WithLabelValues("error").Inc()
 }
 
-func RecordRecovered(histograms int) {
+func RecordRecovered(histograms, events int) {
 	if histograms > 0 {
 		PersistenceRecoveredHistogramsTotal.Add(float64(histograms))
+	}
+	if events > 0 {
+		PersistenceRecoveredEventsTotal.Add(float64(events))
 	}
 }

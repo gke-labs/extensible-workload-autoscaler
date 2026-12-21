@@ -308,12 +308,14 @@ func (b0 VShardCheckpoint_builder) Build() *VShardCheckpoint {
 	return m0
 }
 
-// PolicyCheckpoint persists the durable histograms of a single ScalingPolicy.
+// PolicyCheckpoint persists the durable histograms and pod lifecycle events of
+// a single ScalingPolicy.
 type PolicyCheckpoint struct {
 	state                    protoimpl.MessageState `protogen:"opaque.v1"`
 	xxx_hidden_Id            *v1alpha.PolicyId      `protobuf:"bytes,1,opt,name=id"`
 	xxx_hidden_Metrics       *[]*MetricCheckpoint   `protobuf:"bytes,2,rep,name=metrics"`
 	xxx_hidden_OrphanedSince *timestamppb.Timestamp `protobuf:"bytes,3,opt,name=orphaned_since,json=orphanedSince"`
+	xxx_hidden_Events        *[]*v1alpha.PodEvent   `protobuf:"bytes,4,rep,name=events"`
 	unknownFields            protoimpl.UnknownFields
 	sizeCache                protoimpl.SizeCache
 }
@@ -366,6 +368,15 @@ func (x *PolicyCheckpoint) GetOrphanedSince() *timestamppb.Timestamp {
 	return nil
 }
 
+func (x *PolicyCheckpoint) GetEvents() []*v1alpha.PodEvent {
+	if x != nil {
+		if x.xxx_hidden_Events != nil {
+			return *x.xxx_hidden_Events
+		}
+	}
+	return nil
+}
+
 func (x *PolicyCheckpoint) SetId(v *v1alpha.PolicyId) {
 	x.xxx_hidden_Id = v
 }
@@ -376,6 +387,10 @@ func (x *PolicyCheckpoint) SetMetrics(v []*MetricCheckpoint) {
 
 func (x *PolicyCheckpoint) SetOrphanedSince(v *timestamppb.Timestamp) {
 	x.xxx_hidden_OrphanedSince = v
+}
+
+func (x *PolicyCheckpoint) SetEvents(v []*v1alpha.PodEvent) {
+	x.xxx_hidden_Events = &v
 }
 
 func (x *PolicyCheckpoint) HasId() bool {
@@ -408,6 +423,8 @@ type PolicyCheckpoint_builder struct {
 	// Set when this policy was still unattached (hydrated-only) at checkpoint
 	// time, so orphan_retention is not reset across repeated restarts.
 	OrphanedSince *timestamppb.Timestamp
+	// Active pod lifecycle events retained within event_retention.
+	Events []*v1alpha.PodEvent
 }
 
 func (b0 PolicyCheckpoint_builder) Build() *PolicyCheckpoint {
@@ -417,6 +434,7 @@ func (b0 PolicyCheckpoint_builder) Build() *PolicyCheckpoint {
 	x.xxx_hidden_Id = b.Id
 	x.xxx_hidden_Metrics = &b.Metrics
 	x.xxx_hidden_OrphanedSince = b.OrphanedSince
+	x.xxx_hidden_Events = &b.Events
 	return m0
 }
 
@@ -1012,11 +1030,12 @@ const file_checkpoint_proto_rawDesc = "" +
 	"\tvshard_id\x18\x02 \x01(\rR\bvshardId\x129\n" +
 	"\n" +
 	"created_at\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\tcreatedAt\x12D\n" +
-	"\bpolicies\x18\x04 \x03(\v2(.xas.server.persistence.PolicyCheckpointR\bpolicies\"\xc7\x01\n" +
+	"\bpolicies\x18\x04 \x03(\v2(.xas.server.persistence.PolicyCheckpointR\bpolicies\"\xfd\x01\n" +
 	"\x10PolicyCheckpoint\x12,\n" +
 	"\x02id\x18\x01 \x01(\v2\x1c.xas.server.v1alpha.PolicyIdR\x02id\x12B\n" +
 	"\ametrics\x18\x02 \x03(\v2(.xas.server.persistence.MetricCheckpointR\ametrics\x12A\n" +
-	"\x0eorphaned_since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\rorphanedSince\"\xcd\x02\n" +
+	"\x0eorphaned_since\x18\x03 \x01(\v2\x1a.google.protobuf.TimestampR\rorphanedSince\x124\n" +
+	"\x06events\x18\x04 \x03(\v2\x1c.xas.server.v1alpha.PodEventR\x06events\"\xcd\x02\n" +
 	"\x10MetricCheckpoint\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05owner\x18\x02 \x01(\tR\x05owner\x12D\n" +
@@ -1060,8 +1079,9 @@ var file_checkpoint_proto_goTypes = []any{
 	nil,                              // 7: xas.server.persistence.HistogramCheckpoint.BucketsEntry
 	(*timestamppb.Timestamp)(nil),    // 8: google.protobuf.Timestamp
 	(*v1alpha.PolicyId)(nil),         // 9: xas.server.v1alpha.PolicyId
-	(*v1alpha.MetricDefinition)(nil), // 10: xas.server.v1alpha.MetricDefinition
-	(*durationpb.Duration)(nil),      // 11: google.protobuf.Duration
+	(*v1alpha.PodEvent)(nil),         // 10: xas.server.v1alpha.PodEvent
+	(*v1alpha.MetricDefinition)(nil), // 11: xas.server.v1alpha.MetricDefinition
+	(*durationpb.Duration)(nil),      // 12: google.protobuf.Duration
 }
 var file_checkpoint_proto_depIdxs = []int32{
 	8,  // 0: xas.server.persistence.VShardCheckpoint.created_at:type_name -> google.protobuf.Timestamp
@@ -1069,22 +1089,23 @@ var file_checkpoint_proto_depIdxs = []int32{
 	9,  // 2: xas.server.persistence.PolicyCheckpoint.id:type_name -> xas.server.v1alpha.PolicyId
 	3,  // 3: xas.server.persistence.PolicyCheckpoint.metrics:type_name -> xas.server.persistence.MetricCheckpoint
 	8,  // 4: xas.server.persistence.PolicyCheckpoint.orphaned_since:type_name -> google.protobuf.Timestamp
-	10, // 5: xas.server.persistence.MetricCheckpoint.definition:type_name -> xas.server.v1alpha.MetricDefinition
-	4,  // 6: xas.server.persistence.MetricCheckpoint.series:type_name -> xas.server.persistence.SeriesCheckpoint
-	8,  // 7: xas.server.persistence.MetricCheckpoint.orphaned_since:type_name -> google.protobuf.Timestamp
-	6,  // 8: xas.server.persistence.SeriesCheckpoint.labels:type_name -> xas.server.persistence.SeriesCheckpoint.LabelsEntry
-	8,  // 9: xas.server.persistence.SeriesCheckpoint.last_raw_timestamp:type_name -> google.protobuf.Timestamp
-	11, // 10: xas.server.persistence.SeriesCheckpoint.last_raw_window:type_name -> google.protobuf.Duration
-	8,  // 11: xas.server.persistence.SeriesCheckpoint.last_ingested:type_name -> google.protobuf.Timestamp
-	5,  // 12: xas.server.persistence.SeriesCheckpoint.histogram:type_name -> xas.server.persistence.HistogramCheckpoint
-	11, // 13: xas.server.persistence.HistogramCheckpoint.half_life:type_name -> google.protobuf.Duration
-	8,  // 14: xas.server.persistence.HistogramCheckpoint.reference_time:type_name -> google.protobuf.Timestamp
-	7,  // 15: xas.server.persistence.HistogramCheckpoint.buckets:type_name -> xas.server.persistence.HistogramCheckpoint.BucketsEntry
-	16, // [16:16] is the sub-list for method output_type
-	16, // [16:16] is the sub-list for method input_type
-	16, // [16:16] is the sub-list for extension type_name
-	16, // [16:16] is the sub-list for extension extendee
-	0,  // [0:16] is the sub-list for field type_name
+	10, // 5: xas.server.persistence.PolicyCheckpoint.events:type_name -> xas.server.v1alpha.PodEvent
+	11, // 6: xas.server.persistence.MetricCheckpoint.definition:type_name -> xas.server.v1alpha.MetricDefinition
+	4,  // 7: xas.server.persistence.MetricCheckpoint.series:type_name -> xas.server.persistence.SeriesCheckpoint
+	8,  // 8: xas.server.persistence.MetricCheckpoint.orphaned_since:type_name -> google.protobuf.Timestamp
+	6,  // 9: xas.server.persistence.SeriesCheckpoint.labels:type_name -> xas.server.persistence.SeriesCheckpoint.LabelsEntry
+	8,  // 10: xas.server.persistence.SeriesCheckpoint.last_raw_timestamp:type_name -> google.protobuf.Timestamp
+	12, // 11: xas.server.persistence.SeriesCheckpoint.last_raw_window:type_name -> google.protobuf.Duration
+	8,  // 12: xas.server.persistence.SeriesCheckpoint.last_ingested:type_name -> google.protobuf.Timestamp
+	5,  // 13: xas.server.persistence.SeriesCheckpoint.histogram:type_name -> xas.server.persistence.HistogramCheckpoint
+	12, // 14: xas.server.persistence.HistogramCheckpoint.half_life:type_name -> google.protobuf.Duration
+	8,  // 15: xas.server.persistence.HistogramCheckpoint.reference_time:type_name -> google.protobuf.Timestamp
+	7,  // 16: xas.server.persistence.HistogramCheckpoint.buckets:type_name -> xas.server.persistence.HistogramCheckpoint.BucketsEntry
+	17, // [17:17] is the sub-list for method output_type
+	17, // [17:17] is the sub-list for method input_type
+	17, // [17:17] is the sub-list for extension type_name
+	17, // [17:17] is the sub-list for extension extendee
+	0,  // [0:17] is the sub-list for field type_name
 }
 
 func init() { file_checkpoint_proto_init() }

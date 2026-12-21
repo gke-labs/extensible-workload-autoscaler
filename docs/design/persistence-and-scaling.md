@@ -30,8 +30,6 @@ However, xAS requires:
   control metrics/recommendations (these remain reconstructible from Kubernetes
   and live scrapes).
 - Replacing in-memory hot-path metric aggregation with an external database.
-- Workload lifecycle events (e.g. OOMKills, evictions) — tracked separately so
-  node-side reporting and recommender consumption can be designed for scale.
 - Active–Passive HA leasing or Active–Active multi-replica sharding in Phase 1
   (Phase 1 runs a single active replica owning all `V` vshards; future phases
   add multi-replica coordination on top of the same vshard partitioning).
@@ -311,6 +309,10 @@ be explicit when `persistence` is set):
 - `xas_persistence_checkpoint_duration_seconds`
 - `xas_persistence_checkpoint_bytes`
 - `xas_persistence_recovered_histograms_total`
+- `xas_persistence_recovered_events_total`
+
+> **Note:** Active pod lifecycle events are also persisted in
+> `PolicyCheckpoint.events`; see [pod-lifecycle-events.md](pod-lifecycle-events.md).
 
 ---
 

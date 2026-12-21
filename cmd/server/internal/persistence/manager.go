@@ -141,6 +141,7 @@ HydrateLoop:
 			statsMu.Lock()
 			total.Policies += st.Policies
 			total.Histograms += st.Histograms
+			total.Events += st.Events
 			statsMu.Unlock()
 		})
 	}
@@ -152,7 +153,7 @@ HydrateLoop:
 	if err := ctx.Err(); err != nil {
 		return store.RestoreStats{}, err
 	}
-	metrics.RecordRecovered(total.Histograms)
+	metrics.RecordRecovered(total.Histograms, total.Events)
 	return total, nil
 }
 

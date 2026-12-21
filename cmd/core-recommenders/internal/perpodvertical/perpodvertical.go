@@ -28,14 +28,16 @@ const (
 	// based on the slice decaying histogram of the pod's combined containers.
 	LevelPod = "Pod"
 
-	defaultCPUMilliFloor int64   = 10
-	defaultMemBytesFloor int64   = 10 * 1024 * 1024 // 10Mi
-	defaultSafetyMargin  float64 = 1.15
-	defaultProvider              = "kubelet"
-	defaultHalfLife              = 24 * time.Hour
-	defaultPercentile            = "p90"
-	defaultCPUBucket             = "0.05" // 50m
-	defaultMemBucket             = "10Mi"
+	defaultCPUMilliFloor   int64   = 10
+	defaultMemBytesFloor   int64   = 10 * 1024 * 1024 // 10Mi
+	defaultSafetyMargin    float64 = 1.15
+	defaultOOMBumpRatio    float64 = 1.2
+	defaultOOMMinBumpBytes int64   = 100 * 1024 * 1024 // 100Mi
+	defaultProvider                = "kubelet"
+	defaultHalfLife                = 24 * time.Hour
+	defaultPercentile              = "p90"
+	defaultCPUBucket               = "0.05" // 50m
+	defaultMemBucket               = "10Mi"
 )
 
 type PerPodVerticalRecommender struct{}
@@ -73,15 +75,17 @@ type resourceConfig struct {
 }
 
 type config struct {
-	controlled    map[string]bool
-	resources     map[string]*resourceConfig
-	resourceLevel string
-	container     string // only set for LevelContainer
-	labelKey      string
-	minCpu        int64 // milliCPU
-	maxCpu        int64 // milliCPU
-	minMemory     int64 // bytes
-	maxMemory     int64 // bytes
+	controlled      map[string]bool
+	resources       map[string]*resourceConfig
+	resourceLevel   string
+	container       string // only set for LevelContainer
+	labelKey        string
+	minCpu          int64 // milliCPU
+	maxCpu          int64 // milliCPU
+	minMemory       int64 // bytes
+	maxMemory       int64 // bytes
+	oomBumpRatio    float64
+	oomMinBumpBytes int64
 }
 
 // resolveSliceLabel returns the configured slice label key, or the workload's
@@ -226,7 +230,15 @@ func cloneAsSlicedMetric(src *pb.MetricDefinition, name string, sumContainers bo
 // distribution percentiles, emitting label-keyed per-slice recommendations
 // alongside a workload-wide fallback equal to the maximum per resource across
 // slices.
-func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, state, ownedMetrics *pb.ControlMetrics, _ int32, _ *pb.Workload, workloadRef *pb.WorkloadRef) *pb.Recommendation {
+func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, state, ownedMetrics *pb.ControlMetrics, readyReplicas int32, workload *pb.Workload, workloadRef *pb.WorkloadRef) *pb.Recommendation {
+	return r.RecommendWithEvents(def, state, ownedMetrics, readyReplicas, workload, workloadRef, nil)
+}
+
+// RecommendWithEvents sizes each slice independently from slice-keyed decaying
+// distribution percentiles and active pod lifecycle events (such as OOMKill
+// memory bumps), emitting label-keyed per-slice recommendations alongside a
+// workload-wide fallback.
+func (r *PerPodVerticalRecommender) RecommendWithEvents(def *pb.RecommenderDefinition, state, ownedMetrics *pb.ControlMetrics, _ int32, workload *pb.Workload, workloadRef *pb.WorkloadRef, events []*pb.PodEvent) *pb.Recommendation {
 	cfg, err := parseConfig(def)
 	if err != nil {
 		return pb.Recommendation_builder{
@@ -235,6 +247,7 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 	}
 
 	sliceLabel := resolveSliceLabel(cfg.labelKey, workloadRef)
+	podsByName := indexWorkloadPods(workload)
 
 	bySliceReqs := make(map[string]map[string]string)
 	bySliceLims := make(map[string]map[string]string)
@@ -247,8 +260,21 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 		}
 		rc := cfg.resources[spec.name]
 		sliceVals := slicePercentiles(ownedMetrics, state, spec.name, rc.customMetric, sliceLabel, cfg.resourceLevel, cfg.container)
-		for _, sliceVal := range slices.Sorted(maps.Keys(sliceVals)) {
-			desiredVal := sliceVals[sliceVal] * rc.safetyMargin
+		var oomFloors map[string]float64
+		if spec.name == "memory" {
+			oomFloors = oomMemoryFloorsBySlice(events, podsByName, sliceLabel, cfg.resourceLevel, cfg.container, cfg.oomBumpRatio, cfg.oomMinBumpBytes)
+		}
+
+		sliceSet := make(map[string]struct{}, len(sliceVals)+len(oomFloors))
+		for s := range sliceVals {
+			sliceSet[s] = struct{}{}
+		}
+		for s := range oomFloors {
+			sliceSet[s] = struct{}{}
+		}
+
+		for _, sliceVal := range slices.Sorted(maps.Keys(sliceSet)) {
+			desiredVal := max(sliceVals[sliceVal]*rc.safetyMargin, oomFloors[sliceVal])
 			reqs, lims := cfg.formatResources(spec.name, rc.limitRatio, desiredVal)
 			if bySliceReqs[sliceVal] == nil {
 				bySliceReqs[sliceVal] = make(map[string]string)
@@ -293,6 +319,93 @@ func (r *PerPodVerticalRecommender) Recommend(def *pb.RecommenderDefinition, sta
 		},
 		LabelledContainerResources: sliceRecs,
 	}.Build()
+}
+
+func indexWorkloadPods(workload *pb.Workload) map[string]*pb.PodState {
+	pods := workload.GetPods()
+	if len(pods) == 0 {
+		return nil
+	}
+	byName := make(map[string]*pb.PodState, len(pods))
+	for _, p := range pods {
+		if p.GetName() != "" {
+			byName[p.GetName()] = p
+		}
+	}
+	return byName
+}
+
+func eventSliceValue(evt *pb.PodEvent, sliceLabel string, podsByName map[string]*pb.PodState) string {
+	switch sliceLabel {
+	case label.Pod:
+		return evt.GetPodName()
+	case label.Hostname:
+		return evt.GetNodeName()
+	default:
+		if p := podsByName[evt.GetPodName()]; p != nil {
+			if v := p.GetLabels()[sliceLabel]; v != "" {
+				return v
+			}
+		}
+		return ""
+	}
+}
+
+func oomMemoryFloorsBySlice(
+	events []*pb.PodEvent,
+	podsByName map[string]*pb.PodState,
+	sliceLabel, resourceLevel, container string,
+	bumpRatio float64,
+	minBumpBytes int64,
+) map[string]float64 {
+	var floors map[string]float64
+	for _, evt := range events {
+		if !evt.HasOomKilled() {
+			continue
+		}
+		oom := evt.GetOomKilled()
+		if resourceLevel == LevelContainer && oom.GetContainerName() != container {
+			continue
+		}
+		sliceVal := eventSliceValue(evt, sliceLabel, podsByName)
+		if sliceVal == "" {
+			continue
+		}
+		oomMem := oomMemoryBytes(oom, resourceLevel)
+		if oomMem <= 0 {
+			continue
+		}
+		bumped := max(float64(oomMem)*bumpRatio, float64(oomMem)+float64(minBumpBytes))
+		if floors == nil {
+			floors = make(map[string]float64)
+		}
+		if bumped > floors[sliceVal] {
+			floors[sliceVal] = bumped
+		}
+	}
+	return floors
+}
+
+// oomMemoryBytes computes the immutable memory baseline from the OOMKilledEvent
+// itself (never reading mutable Workload requests/limits, which would escalate
+// repeatedly after the first resize is applied).
+func oomMemoryBytes(oom *pb.OOMKilledEvent, resourceLevel string) int64 {
+	switch resourceLevel {
+	case LevelPod:
+		return max(
+			oom.GetPodMemoryLimitBytes(),
+			oom.GetPodMemoryRequestBytes(),
+			oom.GetContainerMemoryLimitBytes(),
+			oom.GetContainerMemoryRequestBytes(),
+			oom.GetMemoryUsageBytes(),
+		)
+	default:
+		return max(
+			oom.GetContainerMemoryLimitBytes(),
+			oom.GetContainerMemoryRequestBytes(),
+			oom.GetMemoryUsageBytes(),
+		)
+	}
 }
 
 func nonEmptyMap(m map[string]string) map[string]string {
@@ -537,11 +650,34 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 	}
 
 	cfg := &config{
-		controlled:    controlled,
-		resources:     resConfigs,
-		resourceLevel: resourceLevel,
-		container:     container,
-		labelKey:      getParam(params, "labelKey", "label_key", "label"),
+		controlled:      controlled,
+		resources:       resConfigs,
+		resourceLevel:   resourceLevel,
+		container:       container,
+		labelKey:        getParam(params, "labelKey", "label_key", "label"),
+		oomBumpRatio:    defaultOOMBumpRatio,
+		oomMinBumpBytes: defaultOOMMinBumpBytes,
+	}
+
+	if val, key := getParamWithKey(params, "oom-bump-up-ratio", "oomBumpUpRatio", "oom_bump_up_ratio"); val != "" {
+		v, err := strconv.ParseFloat(val, 64)
+		if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil, fmt.Errorf("invalid %s format", key)
+		}
+		if v < 1 {
+			return nil, fmt.Errorf("%s must be >= 1", key)
+		}
+		cfg.oomBumpRatio = v
+	}
+	if val, key := getParamWithKey(params, "oom-min-bump-up", "oomMinBumpUp", "oom_min_bump_up"); val != "" {
+		q, err := resource.ParseQuantity(val)
+		if err != nil {
+			return nil, fmt.Errorf("invalid %s quantity: %w", key, err)
+		}
+		if q.Value() < 0 {
+			return nil, fmt.Errorf("%s must be >= 0", key)
+		}
+		cfg.oomMinBumpBytes = q.Value()
 	}
 
 	if minCpuStr := getParam(params, "minCpu", "min_cpu"); minCpuStr != "" {

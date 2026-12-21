@@ -13,6 +13,7 @@ import (
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
+	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/persistence/checkpointpb"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store/model"
@@ -110,9 +111,18 @@ func snapshotToProto(snap *store.DurableVShardSnapshot) *checkpointpb.VShardChec
 			metrics = append(metrics, mc)
 		}
 
+		var events []*pb.PodEvent
+		if len(pol.Events) > 0 {
+			events = make([]*pb.PodEvent, 0, len(pol.Events))
+			for _, evt := range pol.Events {
+				events = append(events, proto.CloneOf(evt))
+			}
+		}
+
 		pc := checkpointpb.PolicyCheckpoint_builder{
 			Id:      pol.ID.Proto(),
 			Metrics: metrics,
+			Events:  events,
 		}.Build()
 		if !pol.OrphanedSince.IsZero() {
 			pc.SetOrphanedSince(timestamppb.New(pol.OrphanedSince))
@@ -178,6 +188,12 @@ func protoToPolicies(cp *checkpointpb.VShardCheckpoint, wantVShard uint32) ([]st
 				m.Series = append(m.Series, ss)
 			}
 			pol.Metrics = append(pol.Metrics, m)
+		}
+		for _, evt := range pc.GetEvents() {
+			if err := store.ValidatePodEvent(evt); err != nil {
+				return nil, fmt.Errorf("%w: policy %v event: %v", ErrCorruptBlob, pol.ID, err)
+			}
+			pol.Events = append(pol.Events, proto.CloneOf(evt))
 		}
 		out = append(out, pol)
 	}

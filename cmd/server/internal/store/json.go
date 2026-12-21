@@ -56,6 +56,7 @@ func (ps PolicyState) MarshalJSON() ([]byte, error) {
 		Policy                   protoJSON
 		Workload                 map[string]protoJSON
 		Metrics                  *MetricStore
+		Events                   *EventStore
 		ArbitratedRecommendation protoJSON
 		Explanation              []protoJSON
 		RecommenderStatuses      map[string]protoJSON
@@ -64,6 +65,7 @@ func (ps PolicyState) MarshalJSON() ([]byte, error) {
 		Policy:                   protoJSON{ps.Policy},
 		Workload:                 protoJSONMap(ps.Workload),
 		Metrics:                  ps.Metrics,
+		Events:                   ps.Events,
 		ArbitratedRecommendation: protoJSON{ps.ArbitratedRecommendation},
 		Explanation:              protoJSONSlice(ps.Explanation),
 		RecommenderStatuses:      protoJSONMap(ps.RecommenderStatuses),
