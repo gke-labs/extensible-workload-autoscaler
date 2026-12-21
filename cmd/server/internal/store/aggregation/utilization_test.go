@@ -52,7 +52,7 @@ func TestUsesUtilization(t *testing.T) {
 		},
 		{
 			name: "no_aggregation",
-			def:  pb.MetricDefinition_builder{Name: new("m"), Gauge: pb.Gauge_builder{}.Build()}.Build(),
+			def:  pb.MetricDefinition_builder{Name: new("m")}.Build(),
 			want: false,
 		},
 		{

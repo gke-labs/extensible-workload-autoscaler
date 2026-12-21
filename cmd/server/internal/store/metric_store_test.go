@@ -99,7 +99,7 @@ func newRateWindowPolicy(name string, window time.Duration) *pb.Policy {
 
 func newGaugePolicy(name string) *pb.Policy {
 	return pb.Policy_builder{Metrics: []*pb.MetricDefinition{
-		pb.MetricDefinition_builder{Name: new(name), Gauge: pb.Gauge_builder{}.Build()}.Build(),
+		pb.MetricDefinition_builder{Name: new(name)}.Build(),
 	}}.Build()
 }
 
@@ -276,7 +276,7 @@ func TestIngest_SampleOfAnotherTypeIsDropped(t *testing.T) {
 
 func TestIngest_HistogramDefaultsToIngestTime(t *testing.T) {
 	policy := pb.Policy_builder{Metrics: []*pb.MetricDefinition{
-		pb.MetricDefinition_builder{Name: new("latency"), Distribution: pb.Distribution_builder{Percentile: new("p90")}.Build()}.Build(),
+		pb.MetricDefinition_builder{Name: new("latency")}.Build(),
 	}}.Build()
 	ms := NewMetricStore()
 
@@ -287,8 +287,11 @@ func TestIngest_HistogramDefaultsToIngestTime(t *testing.T) {
 	ingestSample(t, ms, policy, hist(100), at(10*time.Second))
 
 	ser := onlySeries(t, ms, "latency")
-	if diff := cmp.Diff(map[string]float64{"1": 10}, apply(t, ser).Distribution.Buckets); diff != "" {
-		t.Errorf("bucket rates mismatch (-want +got):\n%s", diff)
+	if got, want := ser.LastRaw.Timestamp, at(10*time.Second); !got.Equal(want) {
+		t.Errorf("LastRaw.Timestamp = %v, want %v", got, want)
+	}
+	if diff := cmp.Diff(map[string]float64{"1": 100}, apply(t, ser).Distribution.Buckets); diff != "" {
+		t.Errorf("histogram buckets mismatch (-want +got):\n%s", diff)
 	}
 }
 

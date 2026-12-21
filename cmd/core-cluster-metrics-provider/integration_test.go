@@ -267,7 +267,6 @@ func TestIntegrationRunConfigReloadMetricsAndCleanShutdown(t *testing.T) {
 				Name:     new("queue_depth"),
 				Provider: new("promql-integ"),
 				Params:   map[string]string{"query": "sum(queue_depth)"},
-				Gauge:    &pb.Gauge{},
 			}.Build(),
 		},
 	}.Build()

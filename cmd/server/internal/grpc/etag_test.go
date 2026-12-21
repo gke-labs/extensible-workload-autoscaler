@@ -141,7 +141,13 @@ func TestUpdatePolicyReadModifyWriteGRPC(t *testing.T) {
 
 	// The recommender changes its own field from the stale copy: rejected.
 	recommenderCopy.SetRecommenderMetrics(map[string]*pb.MetricDefinitionList{
-		"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()}}.Build(),
+		"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{pb.MetricDefinition_builder{
+			Name:  new("cpu"),
+			Owner: new("vpa"),
+			Aggregation: pb.Aggregation_builder{
+				Series: []*pb.SeriesAggregation{pb.SeriesAggregation_builder{Op: new("Avg")}.Build()},
+			}.Build(),
+		}.Build()}}.Build(),
 	})
 	_, err := client.UpdatePolicy(context.Background(), pb.UpdatePolicyRequest_builder{Policy: recommenderCopy}.Build())
 	if status.Code(err) != codes.Aborted {

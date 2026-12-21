@@ -361,17 +361,10 @@ const pageTemplate = `
                 params: '',
             };
 
-            if (def.gauge) {
-                d.intent = 'Gauge';
-                d.agg = def.gauge.aggregation || 'Avg';
-            } else if (def.rate) {
+            if (def.rate) {
                 d.intent = 'Rate';
                 d.agg = def.rate.aggregation || 'Sum';
                 d.config = 'Window: ' + formatDuration(def.rate.window);
-            } else if (def.distribution) {
-                d.intent = 'Distribution';
-                d.agg = def.distribution.percentile;
-                d.config = 'Agg: ' + (def.distribution.aggregation || 'Max');
             } else if (def.aggregation || def.name) {
                 d.intent = 'Aggregation';
                 const t = def.aggregation && def.aggregation.temporal;

@@ -127,7 +127,7 @@ func TestUpdatePolicy_Validation(t *testing.T) {
 			Metrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{
 					Name:        new("m1"),
-					Gauge:       pb.Gauge_builder{Aggregation: new("Avg")}.Build(),
+					Rate:        pb.Rate_builder{Window: durationpb.New(time.Minute)}.Build(),
 					Aggregation: pb.Aggregation_builder{}.Build(),
 				}.Build(),
 			},
@@ -147,7 +147,7 @@ func TestUpdatePolicy_Validation(t *testing.T) {
 			Policy: pb.Policy_builder{
 				Id: id,
 				Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{
-					Name: new("m1"), Eligibility: eligibility, Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build(),
+					Name: new("m1"), Eligibility: eligibility, Aggregation: podAggregation("Sum"),
 				}.Build()},
 			}.Build(),
 		}.Build()
@@ -194,7 +194,7 @@ func TestUpdatePolicy_FullUpdate(t *testing.T) {
 		MinReplicas: new(int32(1)),
 		MaxReplicas: new(int32(10)),
 		Workload:    pb.WorkloadRef_builder{Name: new("app1")}.Build(),
-		Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+		Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu"), Aggregation: podAggregation("Avg")}.Build()},
 	}.Build()
 
 	stored := mustUpdatePolicy(t, client, p1)
@@ -204,7 +204,7 @@ func TestUpdatePolicy_FullUpdate(t *testing.T) {
 		MinReplicas: new(int32(2)),
 		MaxReplicas: new(int32(20)),
 		Workload:    pb.WorkloadRef_builder{Name: new("app2")}.Build(),
-		Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+		Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu"), Aggregation: podAggregation("Avg")}.Build()},
 		Etag:        new(stored.GetEtag()),
 	}.Build()
 	mustUpdatePolicy(t, client, p2)
@@ -647,9 +647,8 @@ func TestGetControlMetrics_Aggregation(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("g_avg"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("g_avg"), Aggregation: podAggregation("Avg")}.Build(),
 				pb.MetricDefinition_builder{Name: new("c_sum"), Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Sum")}.Build()}.Build(),
-				pb.MetricDefinition_builder{Name: new("h_p99"), Distribution: pb.Distribution_builder{Percentile: new("p99"), Aggregation: new("Max")}.Build()}.Build(),
 			},
 		}.Build(),
 	}.Build())
@@ -671,8 +670,8 @@ func TestGetControlMetrics_Aggregation(t *testing.T) {
 		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
 			Namespace: new("ns"), Name: new("p1"),
 			Batches: []*pb.MetricBatch{
-				pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("c_sum"), Gauge: new(float64(0))}.Build(), pb.MetricSample_builder{Name: new("h_p99"), Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"1.0": 0, "+Inf": 0}}.Build()}.Build()}}.Build(),
-				pb.MetricBatch_builder{PodName: new("p2"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("c_sum"), Gauge: new(float64(0))}.Build(), pb.MetricSample_builder{Name: new("h_p99"), Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"1.0": 0, "+Inf": 0}}.Build()}.Build()}}.Build(),
+				pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("c_sum"), Gauge: new(float64(0))}.Build()}}.Build(),
+				pb.MetricBatch_builder{PodName: new("p2"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("c_sum"), Gauge: new(float64(0))}.Build()}}.Build(),
 			},
 		}.Build()},
 	}.Build())
@@ -687,12 +686,10 @@ func TestGetControlMetrics_Aggregation(t *testing.T) {
 				pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{
 					pb.MetricSample_builder{Name: new("g_avg"), Gauge: new(float64(10))}.Build(),
 					pb.MetricSample_builder{Name: new("c_sum"), Gauge: new(float64(10))}.Build(), // Diff=10, Rate=1.0
-					pb.MetricSample_builder{Name: new("h_p99"), Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"1.0": 99, "+Inf": 100}}.Build()}.Build(),
 				}}.Build(),
 				pb.MetricBatch_builder{PodName: new("p2"), Samples: []*pb.MetricSample{
 					pb.MetricSample_builder{Name: new("g_avg"), Gauge: new(float64(30))}.Build(),
 					pb.MetricSample_builder{Name: new("c_sum"), Gauge: new(float64(20))}.Build(), // Diff=20, Rate=2.0
-					pb.MetricSample_builder{Name: new("h_p99"), Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"1.0": 99, "+Inf": 100}}.Build()}.Build(),
 				}}.Build(),
 			},
 		}.Build()},
@@ -708,7 +705,6 @@ func TestGetControlMetrics_Aggregation(t *testing.T) {
 			Values: map[string]float64{
 				"g_avg": 20.0, // (10+30)/2
 				"c_sum": 3.0,  // (1.0+2.0)
-				"h_p99": 1.0,  // P99 in [0, 1.0]
 			},
 		}.Build(),
 	}.Build()
@@ -728,8 +724,8 @@ func TestGetControlMetrics_PodScope(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu_global"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build(), Scope: new("Global")}.Build(),
-				pb.MetricDefinition_builder{Name: new("cpu_pod"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build(), Scope: new("Pod")}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu_global"), Aggregation: podAggregation("Avg")}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu_pod")}.Build(),
 			},
 		}.Build(),
 	}.Build())
@@ -811,7 +807,7 @@ func TestGetControlMetrics_PodContainerScope(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build(), Scope: new("PodContainer")}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu")}.Build(),
 			},
 		}.Build(),
 	}.Build())
@@ -907,7 +903,7 @@ func TestGetControlMetrics_ContainerScope(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build(), Scope: new("Container")}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu"), Aggregation: podAggregation("Avg")}.Build(),
 			},
 		}.Build(),
 	}.Build())
@@ -988,7 +984,7 @@ func TestGetControlMetrics_ContainerScopeAveragesOverReportingPodsOnly(t *testin
 		Policy: pb.Policy_builder{
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build(), Scope: new("Container")}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu"), Aggregation: podAggregation("Avg")}.Build(),
 			},
 		}.Build(),
 	}.Build())
@@ -1070,7 +1066,14 @@ func TestGetControlMetrics_PodScopeOmitsContainerBreakdown(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build(), Scope: new("Pod")}.Build(),
+				pb.MetricDefinition_builder{
+					Name: new("cpu"),
+					Aggregation: pb.Aggregation_builder{
+						Series: []*pb.SeriesAggregation{
+							pb.SeriesAggregation_builder{Op: new("Sum"), Label: new(label.Container)}.Build(),
+						},
+					}.Build(),
+				}.Build(),
 			},
 		}.Build(),
 	}.Build())
@@ -1132,7 +1135,7 @@ func TestGetControlMetrics_PodEligibility(t *testing.T) {
 	client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
 		Policy: pb.Policy_builder{
 			Id:      id,
-			Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m1"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build()},
+			Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m1"), Aggregation: podAggregation("Sum")}.Build()},
 		}.Build(),
 	}.Build())
 
@@ -1198,7 +1201,7 @@ func TestGetControlMetrics_TerminatingPod(t *testing.T) {
 	client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
 		Policy: pb.Policy_builder{
 			Id:      id,
-			Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m1"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build()},
+			Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m1"), Aggregation: podAggregation("Sum")}.Build()},
 		}.Build(),
 	}.Build())
 
@@ -1318,7 +1321,7 @@ func TestIngestMetrics_IgnoresSamplesOfPodsNotReportedYet(t *testing.T) {
 	client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
 		Policy: pb.Policy_builder{
 			Id:      id,
-			Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m1"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build()},
+			Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m1"), Aggregation: podAggregation("Sum")}.Build()},
 		}.Build(),
 	}.Build())
 	ingest := func(value float64) {
@@ -1369,8 +1372,8 @@ func TestGetControlMetrics_StartupSamples(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("m_exclude"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
-				pb.MetricDefinition_builder{Name: new("m_include"), Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(true)}.Build(), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("m_exclude"), Aggregation: podAggregation("Sum")}.Build(),
+				pb.MetricDefinition_builder{Name: new("m_include"), Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(true)}.Build(), Aggregation: podAggregation("Sum")}.Build(),
 				// Merged decaying distributions drop ineligible samples when
 				// they are ingested, rather than filtering the series.
 				pb.MetricDefinition_builder{
@@ -1479,8 +1482,8 @@ func TestGetControlMetrics_StartupGracePeriod(t *testing.T) {
 				Policy: pb.Policy_builder{
 					Id: id,
 					Metrics: []*pb.MetricDefinition{
-						pb.MetricDefinition_builder{Name: new("m_grace"), Eligibility: pb.MetricDefinition_Eligibility_builder{StartupGracePeriod: durationpb.New(gracePeriod)}.Build(), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
-						pb.MetricDefinition_builder{Name: new("m_default"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
+						pb.MetricDefinition_builder{Name: new("m_grace"), Eligibility: pb.MetricDefinition_Eligibility_builder{StartupGracePeriod: durationpb.New(gracePeriod)}.Build(), Aggregation: podAggregation("Sum")}.Build(),
+						pb.MetricDefinition_builder{Name: new("m_default"), Aggregation: podAggregation("Sum")}.Build(),
 					},
 				}.Build(),
 			}.Build())
@@ -1577,9 +1580,9 @@ func TestGetControlMetrics_CPUInitializationPeriod(t *testing.T) {
 				Policy: pb.Policy_builder{
 					Id: id,
 					Metrics: []*pb.MetricDefinition{
-						pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
-						pb.MetricDefinition_builder{Name: new("cpu_include"), Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(true)}.Build(), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
-						pb.MetricDefinition_builder{Name: new("mem"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
+						pb.MetricDefinition_builder{Name: new("cpu"), Aggregation: pb.Aggregation_builder{Series: []*pb.SeriesAggregation{pb.SeriesAggregation_builder{Op: new("Sum")}.Build()}}.Build()}.Build(),
+						pb.MetricDefinition_builder{Name: new("cpu_include"), Eligibility: pb.MetricDefinition_Eligibility_builder{StartupSamples: new(true)}.Build(), Aggregation: pb.Aggregation_builder{Series: []*pb.SeriesAggregation{pb.SeriesAggregation_builder{Op: new("Sum")}.Build()}}.Build()}.Build(),
+						pb.MetricDefinition_builder{Name: new("mem"), Aggregation: pb.Aggregation_builder{Series: []*pb.SeriesAggregation{pb.SeriesAggregation_builder{Op: new("Sum")}.Build()}}.Build()}.Build(),
 					},
 				}.Build(),
 			}.Build())
@@ -1640,7 +1643,7 @@ func TestGetControlMetrics_PolicyUpdate(t *testing.T) {
 	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("p1")}.Build()
 	stored := mustUpdatePolicy(t, client, pb.Policy_builder{
 		Id:      id,
-		Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m1"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+		Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m1"), Aggregation: podAggregation("Avg")}.Build()},
 	}.Build())
 	client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{Id: id, Workload: pb.Workload_builder{Pods: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build()}}.Build()}.Build())
 
@@ -1666,7 +1669,7 @@ func TestGetControlMetrics_PolicyUpdate(t *testing.T) {
 	// Update Policy: Remove m1, add m2
 	mustUpdatePolicy(t, client, pb.Policy_builder{
 		Id:      id,
-		Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m2"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+		Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m2"), Aggregation: podAggregation("Avg")}.Build()},
 		Etag:    new(stored.GetEtag()),
 	}.Build())
 
@@ -1702,7 +1705,7 @@ func TestGetControlMetrics_SlidingWindow(t *testing.T) {
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{
-					Name: new("m_instant"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build(),
+					Name: new("m_instant"), Aggregation: podAggregation("Avg"),
 				}.Build(),
 				pb.MetricDefinition_builder{
 					Name: new("c_avg"), Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Avg")}.Build(),
@@ -2419,8 +2422,8 @@ func TestGetRecommendation_MetricStatuses(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("m1"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
-				pb.MetricDefinition_builder{Name: new("m2"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("m1"), Aggregation: podAggregation("Avg")}.Build(),
+				pb.MetricDefinition_builder{Name: new("m2"), Aggregation: podAggregation("Avg")}.Build(),
 			},
 			Scaling: []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("r1"), Recommender: new("Linear"), Type: new("Linear"), Mode: new("Active")}.Build()},
 		}.Build(),
@@ -2533,7 +2536,7 @@ func TestIngestMetrics_SampleWithoutData(t *testing.T) {
 	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("p1")}.Build()
 	client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{Policy: pb.Policy_builder{
 		Id:      id,
-		Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("queue"), Gauge: pb.Gauge_builder{}.Build()}.Build()},
+		Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("queue")}.Build()},
 	}.Build()}.Build())
 
 	// A sample must carry one of gauge, counter or histogram.
@@ -2561,9 +2564,8 @@ func TestIngestMetrics_Global(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("g_sum"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("g_sum")}.Build(),
 				pb.MetricDefinition_builder{Name: new("c_sum"), Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Sum")}.Build()}.Build(),
-				pb.MetricDefinition_builder{Name: new("h_p50"), Distribution: pb.Distribution_builder{Percentile: new("p50"), Aggregation: new("Max")}.Build()}.Build(),
 			},
 		}.Build(),
 	}.Build())
@@ -2575,7 +2577,6 @@ func TestIngestMetrics_Global(t *testing.T) {
 		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
 		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new("ns"), Name: new("p1"), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new(""), Samples: []*pb.MetricSample{
 			pb.MetricSample_builder{Name: new("c_sum"), Gauge: new(float64(0))}.Build(),
-			pb.MetricSample_builder{Name: new("h_p50"), Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"1.0": 0, "+Inf": 0}}.Build()}.Build(),
 		}}.Build()}}.Build()},
 	}.Build())
 
@@ -2585,8 +2586,7 @@ func TestIngestMetrics_Global(t *testing.T) {
 		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
 		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new("ns"), Name: new("p1"), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new(""), Samples: []*pb.MetricSample{
 			pb.MetricSample_builder{Name: new("g_sum"), Gauge: new(float64(100))}.Build(),
-			pb.MetricSample_builder{Name: new("c_sum"), Gauge: new(float64(10))}.Build(),                                                                      // Rate = 1.0
-			pb.MetricSample_builder{Name: new("h_p50"), Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"1.0": 100, "+Inf": 100}}.Build()}.Build(), // P50 = 0.5
+			pb.MetricSample_builder{Name: new("c_sum"), Gauge: new(float64(10))}.Build(), // Rate = 1.0
 		}}.Build()}}.Build()},
 	}.Build())
 
@@ -2600,7 +2600,6 @@ func TestIngestMetrics_Global(t *testing.T) {
 			Values: map[string]float64{
 				"g_sum": 100,
 				"c_sum": 1.0,
-				"h_p50": 0.5,
 			},
 		}.Build(),
 	}.Build()
@@ -2855,7 +2854,7 @@ func TestGetControlMetrics_DecayingHistogramPodChurn(t *testing.T) {
 
 // --- Intent-Based Metrics ---
 
-func TestIntent_GaugeAggregation(t *testing.T) {
+func TestSeriesAggregationOperators(t *testing.T) {
 	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
 	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
 	defer cleanup()
@@ -2866,9 +2865,9 @@ func TestIntent_GaugeAggregation(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("g_avg"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
-				pb.MetricDefinition_builder{Name: new("g_sum"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
-				pb.MetricDefinition_builder{Name: new("g_max"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("g_avg"), Aggregation: podAggregation("Avg")}.Build(),
+				pb.MetricDefinition_builder{Name: new("g_sum"), Aggregation: podAggregation("Sum")}.Build(),
+				pb.MetricDefinition_builder{Name: new("g_max"), Aggregation: podAggregation("Max")}.Build(),
 			},
 		}.Build(),
 	}.Build())
@@ -3101,63 +3100,6 @@ func TestIntent_RateCalculation_Instantaneous(t *testing.T) {
 	}
 }
 
-func TestIntent_DistributionPercentile(t *testing.T) {
-	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
-	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
-	defer cleanup()
-	ctx := context.Background()
-
-	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("p1")}.Build()
-	client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
-		Policy: pb.Policy_builder{
-			Id: id,
-			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("latency"), Distribution: pb.Distribution_builder{Percentile: new("p99"), Aggregation: new("Max")}.Build()}.Build(),
-			},
-		}.Build(),
-	}.Build())
-
-	client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{
-		Id: id,
-		Workload: pb.Workload_builder{
-			Pods: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build()}}.Build(),
-	}.Build())
-
-	ts := clk.Now().Unix()
-	// T0 for counter-based buckets
-	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
-			Namespace: new("ns"), Name: new("p1"),
-			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("latency"), Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"1.0": 0, "+Inf": 0}}.Build()}.Build()}}.Build()},
-		}.Build()},
-	}.Build())
-
-	clk.Advance(10 * time.Second)
-	ts = clk.Now().Unix()
-	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
-			Namespace: new("ns"), Name: new("p1"),
-			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("p1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("latency"), Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"1.0": 99, "+Inf": 100}}.Build()}.Build()}}.Build()},
-		}.Build()},
-	}.Build())
-
-	memStore.CalculateAll()
-	res := getControlMetrics(t, ctx, client, id)
-
-	wantRes := pb.GetControlMetricsResponse_builder{
-		Timestamp:     timestamppb.New(time.Unix(ts, 0)),
-		ReadyReplicas: new(int32(1)),
-		ControlMetrics: pb.ControlMetrics_builder{
-			Values: map[string]float64{"latency": 1.0},
-		}.Build(),
-	}.Build()
-	if diff := cmp.Diff(wantRes, res, protocmp.Transform(), protocmp.IgnoreDefaultScalars(), cmpopts.EquateApprox(0, 0.01), sortLabelledMetrics); diff != "" {
-		t.Errorf("ControlMetrics mismatch (-want +got):\n%s", diff)
-	}
-}
-
 func TestIntent_Validation(t *testing.T) {
 	_, client, cleanup := setupFunctionalGRPCServer(t, clock.RealClock{})
 	defer cleanup()
@@ -3172,9 +3114,9 @@ func TestIntent_Validation(t *testing.T) {
 		{
 			name: "Multiple Intents",
 			metric: pb.MetricDefinition_builder{
-				Name:  new("m1"),
-				Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build(),
-				Rate:  pb.Rate_builder{Window: durationpb.New(time.Minute)}.Build(),
+				Name:        new("m1"),
+				Aggregation: pb.Aggregation_builder{}.Build(),
+				Rate:        pb.Rate_builder{Window: durationpb.New(time.Minute)}.Build(),
 			}.Build(),
 		},
 		{
@@ -3191,13 +3133,6 @@ func TestIntent_Validation(t *testing.T) {
 				Rate: pb.Rate_builder{Window: durationpb.New(-time.Second)}.Build(),
 			}.Build(),
 		},
-		{
-			name: "Distribution Missing Percentile",
-			metric: pb.MetricDefinition_builder{
-				Name:         new("m1"),
-				Distribution: pb.Distribution_builder{Aggregation: new("Max")}.Build(),
-			}.Build(),
-		},
 	}
 
 	for _, tc := range tests {
@@ -3212,73 +3147,6 @@ func TestIntent_Validation(t *testing.T) {
 				t.Errorf("Expected InvalidArgument for %s, got %v", tc.name, err)
 			}
 		})
-	}
-}
-
-func TestIntent_PodScope_Gauge(t *testing.T) {
-	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
-	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
-	defer cleanup()
-	ctx := context.Background()
-
-	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("p1")}.Build()
-	client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
-		Policy: pb.Policy_builder{
-			Id: id,
-			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("g_avg"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build(), Scope: new("Pod")}.Build(),
-			},
-		}.Build(),
-	}.Build())
-	client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{
-		Id:       id,
-		Workload: pb.Workload_builder{Pods: []*pb.PodState{pb.PodState_builder{Name: new("pod1"), IsReady: new(true)}.Build(), pb.PodState_builder{Name: new("pod2"), IsReady: new(true)}.Build()}}.Build(),
-	}.Build())
-
-	ts := clk.Now().Unix()
-	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
-			Namespace: new("ns"), Name: new("p1"),
-			Batches: []*pb.MetricBatch{
-				pb.MetricBatch_builder{PodName: new("pod1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("g_avg"), Gauge: new(float64(10))}.Build()}}.Build(),
-				pb.MetricBatch_builder{PodName: new("pod2"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("g_avg"), Gauge: new(float64(30))}.Build()}}.Build(),
-			},
-		}.Build()},
-	}.Build())
-
-	memStore.CalculateAll()
-	res := getControlMetrics(t, ctx, client, id)
-
-	wantRes := pb.GetControlMetricsResponse_builder{
-		Timestamp:     timestamppb.New(time.Unix(ts, 0)),
-		ReadyReplicas: new(int32(2)),
-		ControlMetrics: pb.ControlMetrics_builder{
-			Values: map[string]float64{},
-			PodMetrics: map[string]*pb.MetricValues{
-				"pod1": pb.MetricValues_builder{Values: map[string]float64{"g_avg": 10.0}}.Build(),
-				"pod2": pb.MetricValues_builder{Values: map[string]float64{"g_avg": 30.0}}.Build(),
-			},
-			LabelledMetrics: []*pb.LabelledControlMetrics{
-				pb.LabelledControlMetrics_builder{
-					Name:  new("g_avg"),
-					Value: new(10.0),
-					Labels: []*pb.MetricLabel{
-						pb.MetricLabel_builder{Key: new(label.Pod), Value: new("pod1")}.Build(),
-					},
-				}.Build(),
-				pb.LabelledControlMetrics_builder{
-					Name:  new("g_avg"),
-					Value: new(30.0),
-					Labels: []*pb.MetricLabel{
-						pb.MetricLabel_builder{Key: new(label.Pod), Value: new("pod2")}.Build(),
-					},
-				}.Build(),
-			},
-		}.Build(),
-	}.Build()
-	if diff := cmp.Diff(wantRes, res, protocmp.Transform(), protocmp.IgnoreDefaultScalars(), cmpopts.EquateApprox(0, 0.01), sortLabelledMetrics); diff != "" {
-		t.Errorf("ControlMetrics mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -3329,66 +3197,6 @@ func TestIntent_PodScope_Rate(t *testing.T) {
 			LabelledMetrics: []*pb.LabelledControlMetrics{
 				pb.LabelledControlMetrics_builder{
 					Name:  new("c_rate"),
-					Value: new(1.0),
-					Labels: []*pb.MetricLabel{
-						pb.MetricLabel_builder{Key: new(label.Pod), Value: new("pod1")}.Build(),
-					},
-				}.Build(),
-			},
-		}.Build(),
-	}.Build()
-	if diff := cmp.Diff(wantRes, res, protocmp.Transform(), protocmp.IgnoreDefaultScalars(), cmpopts.EquateApprox(0, 0.01), sortLabelledMetrics); diff != "" {
-		t.Errorf("ControlMetrics mismatch (-want +got):\n%s", diff)
-	}
-}
-
-func TestIntent_PodScope_Distribution(t *testing.T) {
-	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
-	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
-	defer cleanup()
-	ctx := context.Background()
-
-	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("p1")}.Build()
-	client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
-		Policy: pb.Policy_builder{
-			Id: id,
-			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("h_p99"), Distribution: pb.Distribution_builder{Percentile: new("p99"), Aggregation: new("Max")}.Build(), Scope: new("Pod")}.Build(),
-			},
-		}.Build(),
-	}.Build())
-	client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{
-		Id:       id,
-		Workload: pb.Workload_builder{Pods: []*pb.PodState{pb.PodState_builder{Name: new("pod1"), IsReady: new(true)}.Build()}}.Build(),
-	}.Build())
-
-	ts := clk.Now().Unix()
-	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new("ns"), Name: new("p1"), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("pod1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("h_p99"), Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"1.0": 0, "+Inf": 0}}.Build()}.Build()}}.Build()}}.Build()},
-	}.Build())
-
-	clk.Advance(10 * time.Second)
-	ts = clk.Now().Unix()
-	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-		ClusterName: new("c1"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{Namespace: new("ns"), Name: new("p1"), Batches: []*pb.MetricBatch{pb.MetricBatch_builder{PodName: new("pod1"), Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("h_p99"), Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"1.0": 99, "+Inf": 100}}.Build()}.Build()}}.Build()}}.Build()},
-	}.Build())
-
-	memStore.CalculateAll()
-	res := getControlMetrics(t, ctx, client, id)
-
-	wantRes := pb.GetControlMetricsResponse_builder{
-		Timestamp:     timestamppb.New(time.Unix(ts, 0)),
-		ReadyReplicas: new(int32(1)),
-		ControlMetrics: pb.ControlMetrics_builder{
-			Values: map[string]float64{},
-			PodMetrics: map[string]*pb.MetricValues{
-				"pod1": pb.MetricValues_builder{Values: map[string]float64{"h_p99": 1.0}}.Build(),
-			},
-			LabelledMetrics: []*pb.LabelledControlMetrics{
-				pb.LabelledControlMetrics_builder{
-					Name:  new("h_p99"),
 					Value: new(1.0),
 					Labels: []*pb.MetricLabel{
 						pb.MetricLabel_builder{Key: new(label.Pod), Value: new("pod1")}.Build(),
@@ -3705,10 +3513,10 @@ func TestValidateMetricDefinition_Aggregation(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name: "mutually exclusive with Gauge",
+			name: "mutually exclusive with Rate",
 			metric: pb.MetricDefinition_builder{
 				Name:        new("m"),
-				Gauge:       pb.Gauge_builder{}.Build(),
+				Rate:        pb.Rate_builder{Window: durationpb.New(time.Minute)}.Build(),
 				Aggregation: pb.Aggregation_builder{}.Build(),
 			}.Build(),
 			wantErr: true,

@@ -158,13 +158,14 @@ func TestPerPodVerticalOwnedMetricsCustomMetrics(t *testing.T) {
 		wantErr       string
 	}{
 		{
-			name:   "rejects_gauge_custom_metric",
+			name:   "rejects_non_decaying_aggregation_custom_metric",
 			params: map[string]string{"container": "app", "cpu-metric": "pod_cpu_custom"},
 			policyMetrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{
-					Name:  new("pod_cpu_custom"),
-					Scope: new("PodContainer"),
-					Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build(),
+					Name: new("pod_cpu_custom"),
+					Aggregation: pb.Aggregation_builder{
+						Temporal: pb.TemporalAggregation_builder{Op: new("Max"), Window: durationpb.New(time.Minute)}.Build(),
+					}.Build(),
 				}.Build(),
 			},
 			workloadRef: pb.WorkloadRef_builder{Kind: new("Deployment"), Name: new("api")}.Build(),

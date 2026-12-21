@@ -51,7 +51,6 @@ func TestExternalPromQLMetric(t *testing.T) {
 				Name:     new("queue_depth"),
 				Provider: new("promql"),
 				Params:   map[string]string{"query": "sum(queue_depth)"},
-				Gauge:    &pb.Gauge{},
 			}.Build(),
 		},
 	}.Build())
@@ -152,9 +151,7 @@ func TestPodsPromQLMetricWithFilteringAndRecommenderOwnedMetric(t *testing.T) {
 						Name:     new("pod_qps"),
 						Owner:    new("custom-rec"),
 						Provider: new("promql"),
-						Scope:    new("Pod"),
-						Params:   map[string]string{"query": "pod_qps_query"},
-						Gauge:    &pb.Gauge{},
+						Params:   map[string]string{"query": "pod_qps_query", "type": "Pods"},
 					}.Build(),
 				},
 			}.Build(),
@@ -223,7 +220,6 @@ func TestLiveMetricProviderClassUpdateAndDeletion(t *testing.T) {
 				Name:     new("load"),
 				Provider: new("promql"),
 				Params:   map[string]string{"query": "load_metric"},
-				Gauge:    &pb.Gauge{},
 			}.Build(),
 		},
 	}.Build())
@@ -274,7 +270,6 @@ func TestPolicyUpdateAndDeletionLifecycle(t *testing.T) {
 					Name:     new("rps"),
 					Provider: new("promql"),
 					Params:   map[string]string{"query": q},
-					Gauge:    &pb.Gauge{},
 				}.Build(),
 			},
 		}.Build())
@@ -320,7 +315,6 @@ func TestPrometheusErrorRecovery(t *testing.T) {
 				Name:     new("depth"),
 				Provider: new("promql"),
 				Params:   map[string]string{"query": "flaky_query"},
-				Gauge:    &pb.Gauge{},
 			}.Build(),
 		},
 	}.Build())
@@ -361,14 +355,12 @@ func TestInvalidMetricIsolatedFromValidMetric(t *testing.T) {
 				Provider: new("promql"),
 				Params:   map[string]string{"query": "bad_query"},
 				Label:    pb.LabelFiltering_builder{Filter: map[string]string{"env": "prod"}}.Build(),
-				Gauge:    &pb.Gauge{},
 			}.Build(),
 			// Valid metric in the same policy
 			pb.MetricDefinition_builder{
 				Name:     new("good_metric"),
 				Provider: new("promql"),
 				Params:   map[string]string{"query": "good_query"},
-				Gauge:    &pb.Gauge{},
 			}.Build(),
 		},
 	}.Build())

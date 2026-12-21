@@ -1,10 +1,7 @@
 package aggregation
 
 import (
-	"strconv"
-
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
-	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store/model"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 )
 
@@ -76,30 +73,4 @@ func containerWeight(pod *pb.PodState, containerName, resourceName string) float
 		return 0
 	}
 	return request / total
-}
-
-// CreatePercentileTransform returns a transform replacing the distribution
-// carried by an aggregate with the value of its p-th percentile, p being in the
-// [0, 1] range. Aggregates without a distribution are left untouched.
-func CreatePercentileTransform(p float64) SeriesTransform {
-	return func(_ map[string]*pb.PodState, agg *SeriesAggregate, _ string) {
-		if agg.sample.Distribution != nil {
-			agg.sample = model.Sample{Value: agg.sample.Distribution.Percentile(p)}
-		}
-	}
-}
-
-// parseDeprecatedPercentile parses a percentile such as "p95" or "95" into the [0, 1]
-// range, defaulting to 0.95.
-func parseDeprecatedPercentile(s string) float64 {
-	if len(s) > 0 {
-		cleanStr := s
-		if len(s) > 1 && (s[0] == 'p' || s[0] == 'P') {
-			cleanStr = s[1:]
-		}
-		if val, err := strconv.ParseFloat(cleanStr, 64); err == nil {
-			return val / 100.0
-		}
-	}
-	return 0.95
 }

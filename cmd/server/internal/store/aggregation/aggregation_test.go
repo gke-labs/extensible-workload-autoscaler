@@ -246,8 +246,8 @@ func TestAddControlMetric(t *testing.T) {
 
 func TestDimensionalSeriesAggregation_DoesNotMutateSeriesLabels(t *testing.T) {
 	def := pb.MetricDefinition_builder{
-		Name:  new("cpu"),
-		Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build(),
+		Name: new("reqs"),
+		Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Avg")}.Build(),
 	}.Build()
 	labels := map[string]string{
 		label.Pod:       "p1",
@@ -255,17 +255,18 @@ func TestDimensionalSeriesAggregation_DoesNotMutateSeriesLabels(t *testing.T) {
 		"extra":         "v",
 	}
 	agg := CreateSeriesAggregation(def, "", labels)
-	w, err := NewTimeWindow(def, model.SampleTypeGauge)
+	w, err := NewTimeWindow(def, model.SampleTypeCounter)
 	if err != nil {
 		t.Fatalf("NewTimeWindow() = %v", err)
 	}
-	ser := model.NewSeries("", labels, model.SampleTypeGauge, w)
-	ser.AddSample(model.Sample{Timestamp: t0, Value: 4.0}, t0)
+	ser := model.NewSeries("", labels, model.SampleTypeCounter, w)
+	ser.AddSample(model.Sample{Timestamp: t0, Value: 0}, t0)
+	ser.AddSample(model.Sample{Timestamp: at(10 * time.Second), Value: 40}, at(10*time.Second))
 
 	workload := map[string]*pb.PodState{
 		"p1": pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build(),
 	}
-	res := agg.Reduce(slices.Values([]*model.Series{ser}), workload, t0)
+	res := agg.Reduce(slices.Values([]*model.Series{ser}), workload, at(10*time.Second))
 	if len(res) != 1 || res[0].sample.Value != 4.0 {
 		t.Fatalf("unexpected Reduce result: %+v", res)
 	}

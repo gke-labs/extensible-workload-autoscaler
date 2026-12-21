@@ -115,14 +115,8 @@ type MetricDefinition struct {
 	// removal of labels from timeseries.
 	Label *LabelFiltering `json:"label,omitempty"`
 
-	// Gauge consumes raw scalar values and provides immediate spatial aggregation.
-	Gauge *Gauge `json:"gauge,omitempty"`
-
 	// Rate consumes raw counters and calculates Delta Value / Delta Time.
 	Rate *Rate `json:"rate,omitempty"`
-
-	// Distribution consumes native buckets and extracts a specific rank.
-	Distribution *Distribution `json:"distribution,omitempty"`
 
 	// Aggregation defines custom temporal and cross-series aggregation.
 	Aggregation *Aggregation `json:"aggregation,omitempty"`
@@ -163,12 +157,6 @@ type Eligibility struct {
 	StartupGracePeriod *metav1.Duration `json:"startupGracePeriod,omitempty"`
 }
 
-type Gauge struct {
-	// Aggregation defines how to combine values from multiple pods.
-	// Supported: "Avg", "Sum", "Max", "Min". Default: "Avg".
-	Aggregation string `json:"aggregation,omitempty"`
-}
-
 type Rate struct {
 	// Window defines the temporal period over which the rate is calculated.
 	// Example: "1m", "5m". "0s" calculates the instantaneous rate, between
@@ -177,15 +165,6 @@ type Rate struct {
 
 	// Aggregation defines how to combine rates from multiple pods.
 	// Supported: "Avg", "Sum", "Max", "Min". Default: "Sum".
-	Aggregation string `json:"aggregation,omitempty"`
-}
-
-type Distribution struct {
-	// Percentile is the percentile to calculate (e.g. "p99", "p95").
-	Percentile string `json:"percentile"`
-
-	// Aggregation defines how to combine percentiles from multiple pods.
-	// Supported: "Avg", "Sum", "Max", "Min". Default: "Max".
 	Aggregation string `json:"aggregation,omitempty"`
 }
 

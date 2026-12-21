@@ -138,12 +138,14 @@ func TestOwnedMetrics(t *testing.T) {
 		},
 		{
 			name:   "configured metric that isn't a decaying distribution",
-			params: map[string]string{"cpu-metric": "cpu_gauge"},
+			params: map[string]string{"cpu-metric": "cpu_avg"},
 			policyMetrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{
-				Name: new("cpu_gauge"), Provider: new("kubelet"), Scope: new("PodContainer"),
-				Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build(),
+				Name: new("cpu_avg"), Provider: new("kubelet"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{Op: new("Avg"), Window: durationpb.New(time.Minute)}.Build(),
+				}.Build(),
 			}.Build()},
-			wantErr: `cpu-metric "cpu_gauge" must use a DecayingDistribution temporal aggregation`,
+			wantErr: `cpu-metric "cpu_avg" must use a DecayingDistribution temporal aggregation`,
 		},
 		{
 			name:   "user metrics of one resource with different half-lives",

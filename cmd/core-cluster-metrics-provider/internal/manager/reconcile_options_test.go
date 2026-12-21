@@ -333,17 +333,6 @@ func TestBuildScrapingOptions(t *testing.T) {
 			wantErr: true,
 		},
 		{
-			name:  "errors_when_distribution_intent_is_configured",
-			class: promqlClass(map[string]string{"url": "http://prom:9090"}),
-			metric: pb.MetricDefinition_builder{
-				Name:         new("latency"),
-				Provider:     new("promql"),
-				Params:       map[string]string{"query": "histogram_quantile(0.99, req_bucket)"},
-				Distribution: pb.Distribution_builder{Percentile: new("p99")}.Build(),
-			}.Build(),
-			wantErr: true,
-		},
-		{
 			name:  "errors_when_rate_intent_is_configured",
 			class: promqlClass(map[string]string{"url": "http://prom:9090"}),
 			metric: pb.MetricDefinition_builder{

@@ -128,22 +128,6 @@ spec:
                               type: string
                           type: object
                       type: object
-                    distribution:
-                      description: Distribution consumes native buckets and extracts
-                        a specific rank.
-                      properties:
-                        aggregation:
-                          description: |-
-                            Aggregation defines how to combine percentiles from multiple pods.
-                            Supported: "Avg", "Sum", "Max", "Min". Default: "Max".
-                          type: string
-                        percentile:
-                          description: Percentile is the percentile to calculate (e.g.
-                            "p99", "p95").
-                          type: string
-                      required:
-                      - percentile
-                      type: object
                     eligibility:
                       description: Eligibility defines which pod samples the metric
                         considers.
@@ -159,16 +143,6 @@ spec:
                             StartupSamples considers the samples emitted during the pod startup or
                             shutdown, which are ignored by default.
                           type: boolean
-                      type: object
-                    gauge:
-                      description: Gauge consumes raw scalar values and provides immediate
-                        spatial aggregation.
-                      properties:
-                        aggregation:
-                          description: |-
-                            Aggregation defines how to combine values from multiple pods.
-                            Supported: "Avg", "Sum", "Max", "Min". Default: "Avg".
-                          type: string
                       type: object
                     label:
                       description: |-

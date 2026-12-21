@@ -43,11 +43,11 @@ metrics into *control metrics* (see the [metrics design] and
 workload, though it can also remain sliced by label (such as per Pod or per
 node) for granular scaling decisions.
 
-Each metric defines one aggregation intent: either the structured `aggregation`
-pipeline (`temporal` and `series` steps with operators such as `Avg`, `Sum`,
-`Min`, `Max`, and `Utilization`), or one of the `gauge`, `rate`, or
-`distribution` shorthands (whose `aggregation` field accepts `"Avg"`, `"Sum"`,
-`"Max"`, or `"Min"`).
+Each metric configures how raw samples are aggregated using either the
+structured `aggregation` pipeline (`temporal` and `series` steps with operators
+such as `Avg`, `Sum`, `Min`, `Max`, and `Utilization`; if omitted, raw samples
+are kept as-is using their latest values) or the `rate` field for counters
+(whose `aggregation` field accepts `"Avg"`, `"Sum"`, `"Max"`, or `"Min"`).
 
 ### Defining recommenders
 

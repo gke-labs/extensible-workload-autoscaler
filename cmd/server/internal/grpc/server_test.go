@@ -22,7 +22,16 @@ import (
 	servergrpc "github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/grpc"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/clock"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
 )
+
+func podAggregation(op string) *pb.Aggregation {
+	return pb.Aggregation_builder{
+		Series: []*pb.SeriesAggregation{
+			pb.SeriesAggregation_builder{Op: new(op), Label: new(label.Pod)}.Build(),
+		},
+	}.Build()
+}
 
 const bufSize = 1024 * 1024
 
@@ -315,10 +324,10 @@ func TestDistributedCollectionGRPC(t *testing.T) {
 // TestExternalMetricGRPC validates scaling based on a global external metric (e.g., SQS queue depth).
 // Scenario: Scale based on a global "queue" metric, independent of individual pods.
 // Steps:
-// 1. Create a Policy with a Gauge metric "queue" and a Linear recommender targeting 10.0 per replica.
+// 1. Create a Policy with a global metric "queue" (omitted aggregation) and a Linear recommender targeting 10.0.
 // 2. Register 10 ready pods.
 // 3. Ingest a global metric sample for "queue" with value 1000.
-// 4. Calculate Control Metrics and verify the average value is 100.0 (1000 / 10 pods).
+// 4. Calculate Control Metrics and verify the value is 1000.0.
 // 5. Simulate a Recommender recommendation to scale to 100 replicas.
 // 6. Verify the final Recommendation.
 func TestExternalMetricGRPC(t *testing.T) {
@@ -335,7 +344,7 @@ func TestExternalMetricGRPC(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id:          pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(),
 			Workload:    pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("ext-app"), Namespace: new(ns)}.Build(),
-			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("queue"), Provider: new("sqs"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("queue"), Provider: new("sqs")}.Build()},
 			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("queue_target"), Type: new("Linear"), Params: map[string]string{"metric": "queue", "target": "10.0"}}.Build()},
 			MinReplicas: new(int32(1)), MaxReplicas: new(int32(200)),
 		}.Build(),
@@ -363,8 +372,7 @@ func TestExternalMetricGRPC(t *testing.T) {
 	memStore.CalculateAll()
 
 	res := getControlMetrics(t, ctx, client, pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build())
-	// Avg = 1000/10 = 100.
-	if diff := cmp.Diff(pb.GetControlMetricsResponse_builder{Timestamp: timestamppb.New(time.Unix(1000, 0)), ReadyReplicas: new(int32(10)), ControlMetrics: pb.ControlMetrics_builder{Values: map[string]float64{"queue": 100.0}}.Build()}.Build(), res, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
+	if diff := cmp.Diff(pb.GetControlMetricsResponse_builder{Timestamp: timestamppb.New(time.Unix(1000, 0)), ReadyReplicas: new(int32(10)), ControlMetrics: pb.ControlMetrics_builder{Values: map[string]float64{"queue": 1000.0}}.Build()}.Build(), res, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
 		t.Errorf("ControlMetrics mismatch (-want +got):\n%s", diff)
 	}
 
@@ -410,7 +418,7 @@ func TestPerPodExternalMetricGRPC(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id:          pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(),
 			Workload:    pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new(ns)}.Build(),
-			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("sidecar_latency"), Provider: new("sidecar-provider"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("sidecar_latency"), Provider: new("sidecar-provider"), Aggregation: podAggregation("Avg")}.Build()},
 			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("latency_target"), Type: new("Linear"), Params: map[string]string{"metric": "sidecar_latency", "target": "100"}}.Build()},
 			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
 		}.Build(),
@@ -486,7 +494,7 @@ func TestDryRunGRPC(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id:       pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(),
 			Workload: pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("dry-app"), Namespace: new(ns)}.Build(),
-			Metrics:  []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m1"), Provider: new("kubelet"), Params: map[string]string{"type": "cpu"}, Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+			Metrics:  []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m1"), Provider: new("kubelet"), Params: map[string]string{"type": "cpu"}, Aggregation: podAggregation("Avg")}.Build()},
 			Scaling: []*pb.RecommenderDefinition{
 				pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("active_obj"), Mode: new("Active"), Type: new("Linear"), Params: map[string]string{"metric": "m1", "target": "10.0"}}.Build(),
 				pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("dry_obj"), Mode: new("DryRun"), Type: new("Linear"), Params: map[string]string{"metric": "m1", "target": "1.0"}}.Build(),
@@ -540,19 +548,9 @@ func TestDryRunGRPC(t *testing.T) {
 	}
 }
 
-// TestHistogramWithFilterGRPC validates histogram calculation with label filtering.
-// Scenario: Calculate p99 latency only for requests with path="/api".
-// Steps:
-// 1. Create Policy with a Histogram metric filtering on "path": "/api".
-// 2. Ingest T0 (empty) buckets.
-// 3. Ingest T1 buckets:
-//   - /api GET: 50 fast requests.
-//   - /api POST: 50 slow requests.
-//   - /health: 1000 very slow requests (should be ignored).
-//
-// 4. Calculate Control Metrics.
-// 5. Verify the p99 value corresponds to the mixed /api traffic (~0.5), ignoring /health.
-func TestHistogramWithFilterGRPC(t *testing.T) {
+// TestLabelFilterGRPC validates metric calculation with label filtering.
+// Scenario: Sum active requests only for requests with path="/api".
+func TestLabelFilterGRPC(t *testing.T) {
 	start := time.Unix(1000, 0)
 	clk := &clock.FakeClock{CurrentTime: start}
 	memStore, client, cleanup := setupGRPCServer(t, clk)
@@ -567,21 +565,23 @@ func TestHistogramWithFilterGRPC(t *testing.T) {
 			Id:       pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(),
 			Workload: pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("filter-app"), Namespace: new(ns)}.Build(),
 			Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{
-				Name:         new("api_latency"),
-				Provider:     new("kubelet"),
-				Label:        pb.LabelFiltering_builder{Filter: map[string]string{"path": "/api"}}.Build(),
-				Distribution: pb.Distribution_builder{Percentile: new("p99")}.Build(),
+				Name:     new("api_requests"),
+				Provider: new("prometheus"),
+				Label:    pb.LabelFiltering_builder{Filter: map[string]string{"path": "/api"}}.Build(),
+				Aggregation: pb.Aggregation_builder{
+					Series: []*pb.SeriesAggregation{
+						pb.SeriesAggregation_builder{Op: new("Sum")}.Build(),
+					},
+				}.Build(),
 			}.Build()},
-			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("target"), Type: new("Linear"), Params: map[string]string{"metric": "api_latency", "target": "0.2"}}.Build()},
+			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("target"), Type: new("Linear"), Params: map[string]string{"metric": "api_requests", "target": "50"}}.Build()},
 			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
 		}.Build(),
 	}.Build())
 
 	client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), Workload: pb.Workload_builder{Pods: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build()}}.Build()}.Build())
 
-	// T0
 	ts := clk.Now().Unix()
-	buckets0 := map[string]uint64{"0.1": 0, "0.5": 0, "+Inf": 0}
 	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
 		ClusterName: new("default"),
 		Timestamp:   timestamppb.New(time.Unix(ts, 0)),
@@ -590,31 +590,10 @@ func TestHistogramWithFilterGRPC(t *testing.T) {
 			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{
 				PodName: new("p1"),
 				Samples: []*pb.MetricSample{
-					pb.MetricSample_builder{Name: new("api_latency"), Labels: map[string]string{"path": "/api", "method": "GET"}, Histogram: pb.Histogram_builder{Buckets: buckets0}.Build(), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build(),
-					pb.MetricSample_builder{Name: new("api_latency"), Labels: map[string]string{"path": "/api", "method": "POST"}, Histogram: pb.Histogram_builder{Buckets: buckets0}.Build(), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build(),
-					pb.MetricSample_builder{Name: new("api_latency"), Labels: map[string]string{"path": "/health"}, Histogram: pb.Histogram_builder{Buckets: buckets0}.Build(), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build(),
-				},
-			}.Build()},
-		}.Build()},
-	}.Build())
-
-	// T1 (10s)
-	clk.Advance(10 * time.Second)
-	ts = clk.Now().Unix()
-	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-		ClusterName: new("default"),
-		Timestamp:   timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
-			Namespace: new(ns), Name: new(policyName),
-			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{
-				PodName: new("p1"),
-				Samples: []*pb.MetricSample{
-					// A: 50 fast
-					pb.MetricSample_builder{Name: new("api_latency"), Labels: map[string]string{"path": "/api", "method": "GET"}, Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"0.1": 50, "0.5": 50, "+Inf": 50}}.Build(), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build(),
-					// B: 50 slow
-					pb.MetricSample_builder{Name: new("api_latency"), Labels: map[string]string{"path": "/api", "method": "POST"}, Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"0.1": 0, "0.5": 50, "+Inf": 50}}.Build(), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build(),
-					// C: 1000 very slow (Should be filtered out)
-					pb.MetricSample_builder{Name: new("api_latency"), Labels: map[string]string{"path": "/health"}, Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"0.1": 0, "0.5": 0, "+Inf": 1000}}.Build(), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build(),
+					pb.MetricSample_builder{Name: new("api_requests"), Labels: map[string]string{"path": "/api", "method": "GET"}, Gauge: new(float64(50)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build(),
+					pb.MetricSample_builder{Name: new("api_requests"), Labels: map[string]string{"path": "/api", "method": "POST"}, Gauge: new(float64(30)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build(),
+					// Should be filtered out
+					pb.MetricSample_builder{Name: new("api_requests"), Labels: map[string]string{"path": "/health"}, Gauge: new(float64(1000)), Timestamp: timestamppb.New(time.Unix(ts, 0))}.Build(),
 				},
 			}.Build()},
 		}.Build()},
@@ -623,102 +602,9 @@ func TestHistogramWithFilterGRPC(t *testing.T) {
 	memStore.CalculateAll()
 
 	res := getControlMetrics(t, ctx, client, pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build())
-	// Value 0.492
-	wantRes := pb.GetControlMetricsResponse_builder{Timestamp: timestamppb.New(time.Unix(1010, 0)), ReadyReplicas: new(int32(1)), ControlMetrics: pb.ControlMetrics_builder{Values: map[string]float64{"api_latency": 0.492}}.Build()}.Build()
+	wantRes := pb.GetControlMetricsResponse_builder{Timestamp: timestamppb.New(time.Unix(1000, 0)), ReadyReplicas: new(int32(1)), ControlMetrics: pb.ControlMetrics_builder{Values: map[string]float64{"api_requests": 80}}.Build()}.Build()
 	if diff := cmp.Diff(wantRes, res, protocmp.Transform(), protocmp.IgnoreDefaultScalars(), cmpopts.EquateApprox(0, 0.0001)); diff != "" {
 		t.Errorf("ControlMetrics mismatch (-want +got):\n%s", diff)
-	}
-}
-
-// TestHistogramLatencyScalingGRPC validates scaling based on histogram percentiles.
-// Scenario: Scale based on p90 latency.
-// Steps:
-// 1. Create Policy requesting p90 calculation.
-// 2. Ingest histogram buckets indicating a latency distribution.
-// 3. Verify the calculated Control Metric value matches the expected p90.
-// 4. Verify the final Recommendation uses this value.
-func TestHistogramLatencyScalingGRPC(t *testing.T) {
-	start := time.Unix(1000, 0)
-	clk := &clock.FakeClock{CurrentTime: start}
-	memStore, client, cleanup := setupGRPCServer(t, clk)
-	defer cleanup()
-	ctx := context.Background()
-
-	policyName := "hist-policy"
-	ns := "default"
-
-	client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
-		Policy: pb.Policy_builder{
-			Id:       pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(),
-			Workload: pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("hist-app"), Namespace: new(ns)}.Build(),
-			Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{
-				Name: new("latency"), Provider: new("kubelet"),
-				Distribution: pb.Distribution_builder{Percentile: new("p90")}.Build(),
-			}.Build()},
-			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("latency_obj"), Type: new("Linear"), Params: map[string]string{"metric": "latency", "target": "0.1"}}.Build()},
-			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
-		}.Build(),
-	}.Build())
-
-	client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{
-		Id:       pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(),
-		Workload: pb.Workload_builder{Pods: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build()}}.Build(),
-	}.Build())
-
-	// T0
-	ts := clk.Now().Unix()
-	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-		ClusterName: new("default"),
-		Timestamp:   timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
-			Namespace: new(ns), Name: new(policyName),
-			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{
-				PodName: new("p1"),
-				Samples: []*pb.MetricSample{pb.MetricSample_builder{
-					Name: new("latency"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-					Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"0.05": 0, "0.2": 0, "+Inf": 0}}.Build(),
-				}.Build()},
-			}.Build()},
-		}.Build()},
-	}.Build())
-
-	// T1 (10s later)
-	clk.Advance(10 * time.Second)
-	ts = clk.Now().Unix()
-	client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
-		ClusterName: new("default"),
-		Timestamp:   timestamppb.New(time.Unix(ts, 0)),
-		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
-			Namespace: new(ns), Name: new(policyName),
-			Batches: []*pb.MetricBatch{pb.MetricBatch_builder{
-				PodName: new("p1"),
-				Samples: []*pb.MetricSample{pb.MetricSample_builder{
-					Name: new("latency"), Timestamp: timestamppb.New(time.Unix(ts, 0)),
-					Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"0.05": 80, "0.2": 100, "+Inf": 100}}.Build(),
-				}.Build()},
-			}.Build()},
-		}.Build()},
-	}.Build())
-
-	memStore.CalculateAll()
-
-	client.UpdateRecommenderState(ctx, pb.UpdateRecommenderStateRequest_builder{
-		Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(), RecommenderName: new("latency_obj"),
-		Recommendation: pb.Recommendation_builder{Replicas: new(int32(2))}.Build(),
-	}.Build())
-
-	memStore.CalculateAll()
-	resp, _ := client.GetArbitratedRecommendation(ctx, pb.GetArbitratedRecommendationRequest_builder{Id: pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build()}.Build())
-
-	wantResp := pb.ArbitratedRecommendation_builder{
-		Recommendation: pb.Recommendation_builder{
-			Replicas: new(int32(2)),
-		}.Build(),
-		Explanation:    []*pb.RecommenderStatus{pb.RecommenderStatus_builder{Replicas: new(int32(2)), Name: new("latency_obj"), Type: new("Linear"), LastUpdated: timestamppb.New(time.Unix(1010, 0))}.Build()},
-		MetricStatuses: resp.GetMetricStatuses(),
-	}.Build()
-	if diff := cmp.Diff(wantResp, resp, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
-		t.Errorf("Recommendation mismatch (-want +got):\n%s", diff)
 	}
 }
 
@@ -953,7 +839,7 @@ func TestMultiplePoliciesGRPC(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id:          pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("default"), Name: new(p1)}.Build(),
 			Workload:    pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app-cpu"), Namespace: new("default")}.Build(),
-			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu"), Provider: new("kubelet"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("cpu"), Provider: new("kubelet"), Aggregation: podAggregation("Avg")}.Build()},
 			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
 		}.Build(),
 	}.Build())
@@ -964,7 +850,7 @@ func TestMultiplePoliciesGRPC(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id:          pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("default"), Name: new(p2)}.Build(),
 			Workload:    pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app-mem"), Namespace: new("default")}.Build(),
-			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("mem"), Provider: new("kubelet"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("mem"), Provider: new("kubelet"), Aggregation: podAggregation("Avg")}.Build()},
 			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
 		}.Build(),
 	}.Build())
@@ -1035,7 +921,7 @@ func TestNamespaceIsolationGRPC(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id:          pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("ns1"), Name: new(name)}.Build(),
 			Workload:    pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new("ns1")}.Build(),
-			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Aggregation: podAggregation("Avg")}.Build()},
 			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
 		}.Build(),
 	}.Build())
@@ -1045,7 +931,7 @@ func TestNamespaceIsolationGRPC(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id:          pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("ns2"), Name: new(name)}.Build(),
 			Workload:    pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new("ns2")}.Build(),
-			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Aggregation: podAggregation("Avg")}.Build()},
 			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
 		}.Build(),
 	}.Build())
@@ -1121,10 +1007,10 @@ func TestMetricAggregationGRPC(t *testing.T) {
 			Id:       pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(),
 			Workload: pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new(ns)}.Build(),
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("m_avg"), Provider: new("kubelet"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
-				pb.MetricDefinition_builder{Name: new("m_sum"), Provider: new("kubelet"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
-				pb.MetricDefinition_builder{Name: new("m_max"), Provider: new("kubelet"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
-				pb.MetricDefinition_builder{Name: new("m_min"), Provider: new("kubelet"), Gauge: pb.Gauge_builder{Aggregation: new("Min")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("m_avg"), Provider: new("kubelet"), Aggregation: podAggregation("Avg")}.Build(),
+				pb.MetricDefinition_builder{Name: new("m_sum"), Provider: new("kubelet"), Aggregation: podAggregation("Sum")}.Build(),
+				pb.MetricDefinition_builder{Name: new("m_max"), Provider: new("kubelet"), Aggregation: podAggregation("Max")}.Build(),
+				pb.MetricDefinition_builder{Name: new("m_min"), Provider: new("kubelet"), Aggregation: podAggregation("Min")}.Build(),
 			},
 			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
 		}.Build(),
@@ -1325,7 +1211,7 @@ func TestRemoveScalingSectionGRPC(t *testing.T) {
 	stored := mustUpdatePolicy(t, client, pb.Policy_builder{
 		Id:          id,
 		Workload:    pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new(ns)}.Build(),
-		Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+		Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Aggregation: podAggregation("Avg")}.Build()},
 		Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("r1"), Type: new("Linear"), Params: map[string]string{"target": "10"}}.Build()},
 		MinReplicas: new(int32(1)), MaxReplicas: new(int32(100)),
 	}.Build())
@@ -1352,7 +1238,7 @@ func TestRemoveScalingSectionGRPC(t *testing.T) {
 	mustUpdatePolicy(t, client, pb.Policy_builder{
 		Id:          id,
 		Workload:    pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new(ns)}.Build(),
-		Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+		Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Aggregation: podAggregation("Avg")}.Build()},
 		Scaling:     []*pb.RecommenderDefinition{}, // Empty
 		MinReplicas: new(int32(1)), MaxReplicas: new(int32(100)),
 		Etag: new(stored.GetEtag()),
@@ -1395,7 +1281,7 @@ func TestSlidingWindowGRPC(t *testing.T) {
 			Workload: pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new(ns)}.Build(),
 			Metrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{
-					Name: new("m"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build(),
+					Name: new("m"), Aggregation: podAggregation("Avg"),
 				}.Build(),
 			},
 			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
@@ -1455,7 +1341,7 @@ func TestMetricGCGRPC(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id:          pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(),
 			Workload:    pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new(ns)}.Build(),
-			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Aggregation: podAggregation("Avg")}.Build()},
 			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
 		}.Build(),
 	}.Build())
@@ -1514,7 +1400,7 @@ func TestRecommenderArbitrationGRPC(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id:       pb.PolicyId_builder{ClusterName: new("default"), Namespace: new(ns), Name: new(policyName)}.Build(),
 			Workload: pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new(ns)}.Build(),
-			Metrics:  []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+			Metrics:  []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Aggregation: podAggregation("Avg")}.Build()},
 			Scaling: []*pb.RecommenderDefinition{
 				pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("r_low"), Type: new("Linear"), Params: map[string]string{"target": "100"}}.Build(), // Recommends low
 				pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("r_high"), Type: new("Linear"), Params: map[string]string{"target": "10"}}.Build(), // Recommends high (metric=200 -> 20 reps)
@@ -1558,7 +1444,7 @@ func TestPolicyMutationGRPC(t *testing.T) {
 	stored := mustUpdatePolicy(t, client, pb.Policy_builder{
 		Id:          pid,
 		Workload:    pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("app"), Namespace: new(ns)}.Build(),
-		Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+		Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("kubelet"), Aggregation: podAggregation("Avg")}.Build()},
 		MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
 	}.Build())
 	client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{Id: pid, Workload: pb.Workload_builder{Pods: []*pb.PodState{pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build()}}.Build()}.Build())
@@ -1650,7 +1536,7 @@ func TestRecommenderOwnedMetricsGRPC(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("cpu"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("cpu"), Aggregation: podAggregation("Avg")}.Build(),
 			},
 			// "hpa" owns no metric.
 			Scaling: []*pb.RecommenderDefinition{
@@ -1659,7 +1545,7 @@ func TestRecommenderOwnedMetricsGRPC(t *testing.T) {
 			},
 			RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 				"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-					pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa"), Gauge: pb.Gauge_builder{Aggregation: new("Max")}.Build()}.Build(),
+					pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa"), Aggregation: podAggregation("Max")}.Build(),
 				}}.Build(),
 			},
 		}.Build(),
@@ -1751,7 +1637,7 @@ func TestRecommenderMetricsValidationGRPC(t *testing.T) {
 				Id: id,
 				RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 					"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-						pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("hpa"), Gauge: &pb.Gauge{}}.Build(),
+						pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("hpa")}.Build(),
 					}}.Build(),
 				},
 			}.Build(),
@@ -1763,7 +1649,7 @@ func TestRecommenderMetricsValidationGRPC(t *testing.T) {
 				Id: id,
 				RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 					"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-						pb.MetricDefinition_builder{Name: new("cpu"), Gauge: &pb.Gauge{}}.Build(),
+						pb.MetricDefinition_builder{Name: new("cpu")}.Build(),
 					}}.Build(),
 				},
 			}.Build(),
@@ -1778,7 +1664,7 @@ func TestRecommenderMetricsValidationGRPC(t *testing.T) {
 						pb.MetricDefinition_builder{
 							Name:        new("cpu"),
 							Owner:       new("vpa"),
-							Gauge:       &pb.Gauge{},
+							Rate:        pb.Rate_builder{Window: durationpb.New(time.Minute)}.Build(),
 							Aggregation: pb.Aggregation_builder{}.Build(),
 						}.Build(),
 					}}.Build(),
@@ -1803,7 +1689,7 @@ func TestRecommenderMetricsValidationGRPC(t *testing.T) {
 			policy: pb.Policy_builder{
 				Id: id,
 				Metrics: []*pb.MetricDefinition{
-					pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa"), Gauge: &pb.Gauge{}}.Build(),
+					pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa")}.Build(),
 				},
 			}.Build(),
 			wantCode: codes.InvalidArgument,
@@ -1814,7 +1700,7 @@ func TestRecommenderMetricsValidationGRPC(t *testing.T) {
 				Id: id,
 				RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 					"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-						pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa"), Gauge: &pb.Gauge{}}.Build(),
+						pb.MetricDefinition_builder{Name: new("cpu"), Owner: new("vpa"), Aggregation: pb.Aggregation_builder{}.Build()}.Build(),
 					}}.Build(),
 				},
 			}.Build(),
@@ -1909,11 +1795,11 @@ func TestWatchControlMetricsGRPC(t *testing.T) {
 			Id:       id,
 			Workload: pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("web-app"), Namespace: new(ns)}.Build(),
 			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{Name: new("qps"), Provider: new("prometheus"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
+				pb.MetricDefinition_builder{Name: new("qps"), Provider: new("prometheus"), Aggregation: podAggregation("Sum")}.Build(),
 			},
 			RecommenderMetrics: map[string]*pb.MetricDefinitionList{
 				"lin": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
-					pb.MetricDefinition_builder{Name: new("owned"), Owner: new("lin"), Provider: new("prometheus"), Gauge: pb.Gauge_builder{Aggregation: new("Sum")}.Build()}.Build(),
+					pb.MetricDefinition_builder{Name: new("owned"), Owner: new("lin"), Provider: new("prometheus"), Aggregation: podAggregation("Sum")}.Build(),
 				}}.Build(),
 			},
 			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("lin"), Mode: new("Active"), Type: new("Linear"), Params: map[string]string{"metric": "qps", "target": "10"}}.Build()},
@@ -2058,7 +1944,7 @@ func TestWatchRecommendationsGRPC(t *testing.T) {
 		Policy: pb.Policy_builder{
 			Id:          id,
 			Workload:    pb.WorkloadRef_builder{Group: new("apps"), Version: new("v1"), Kind: new("Deployment"), Name: new("web-app"), Namespace: new(ns)}.Build(),
-			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("prometheus"), Gauge: pb.Gauge_builder{Aggregation: new("Avg")}.Build()}.Build()},
+			Metrics:     []*pb.MetricDefinition{pb.MetricDefinition_builder{Name: new("m"), Provider: new("prometheus"), Aggregation: podAggregation("Avg")}.Build()},
 			Scaling:     []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Recommender: new("Linear"), Name: new("lin"), Type: new("Linear"), Params: map[string]string{"metric": "m", "target": "10"}}.Build()},
 			MinReplicas: new(int32(1)), MaxReplicas: new(int32(10)),
 		}.Build(),
