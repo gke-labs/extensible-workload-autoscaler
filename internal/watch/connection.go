@@ -32,6 +32,8 @@ type Connection[T any] struct {
 }
 
 // ClientCreate creates a streaming client receiving messages of type T.
+// The provided ctx spans the lifetime of the returned stream; Connection
+// cancels ctx to close the stream on error or when Close is called.
 type ClientCreate[T any] func(ctx context.Context, grpcClient *grpc.ClientConn, clusterName string) (grpc.ServerStreamingClient[T], error)
 
 // NewConnection creates a streaming connection to xAS Server that handles
@@ -44,19 +46,32 @@ func NewConnection[T any](c *grpc.ClientConn, clusterName string, openStream Cli
 	}
 }
 
-// Recv receives a *T from a stream. This function creates a stream if one is
-// not set up yet.
+// Recv receives a *T from the stream, opening a stream if one is not set up
+// yet. The provided ctx governs this Recv call only (both stream setup and
+// waiting for the next message): if ctx ends after Recv returns, the stream
+// stays open; if ctx ends during an in-flight Recv, the stream terminates and
+// Recv returns ctx.Err().
 //
-// If any error occurs when receiving the request, this function closes the
-// stream and returns an error. This function can then be called again to
-// recreate the stream connection.
+// If any error occurs while receiving a response, Recv closes the stream and
+// returns an error. Recv can then be called again to recreate the stream.
 func (c *Connection[T]) Recv(ctx context.Context) (*T, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if c.streamClient == nil {
 		if err := c.initializeStream(ctx); err != nil {
 			return nil, fmt.Errorf("error creating UAS streaming client: %w", err)
 		}
 	}
+	// Capture streamCancel locally because AfterFunc runs on another goroutine
+	// and Connection is not thread-safe.
+	cancel := c.streamCancel
+	stop := context.AfterFunc(ctx, cancel)
 	resp, err := c.streamClient.Recv()
+	if !stop() {
+		c.terminateStream()
+		return nil, ctx.Err()
+	}
 	if err != nil {
 		c.terminateStream()
 		if errors.Is(err, io.EOF) {
@@ -91,14 +106,21 @@ func (c *Connection[T]) initializeStream(ctx context.Context) error {
 		if err := waitForConnection(attemptCtx, c.grpcClient); err != nil {
 			return false, fmt.Errorf("could not get connection established: %w", err)
 		}
-		streamCtx, streamCancel := context.WithCancel(attemptCtx)
+		// Decouple the persistent stream's lifetime from any single Recv call's
+		// context; Connection owns streamCancel and releases it in Close or
+		// terminateStream.
+		streamCtx, streamCancel := context.WithCancel(context.Background())
 		succeeded := false
 		defer func() {
 			if !succeeded {
 				streamCancel()
 			}
 		}()
+		stop := context.AfterFunc(attemptCtx, streamCancel)
 		s, err := c.createStreamClient(streamCtx, c.grpcClient, c.clusterName)
+		if !stop() {
+			return false, attemptCtx.Err()
+		}
 		if err != nil {
 			slog.Warn("Error creating xAS Server streaming client; retrying", "error", err)
 			return false, nil

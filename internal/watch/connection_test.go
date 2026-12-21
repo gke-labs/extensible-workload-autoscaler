@@ -14,8 +14,9 @@ import (
 
 type fakeStream[T any] struct {
 	grpc.ServerStreamingClient[T]
-	ctx  context.Context
-	msgs []T
+	ctx      context.Context
+	msgs     []T
+	blocking chan struct{}
 }
 
 func (s *fakeStream[T]) Recv() (*T, error) {
@@ -23,6 +24,12 @@ func (s *fakeStream[T]) Recv() (*T, error) {
 		msg := s.msgs[0]
 		s.msgs = s.msgs[1:]
 		return &msg, nil
+	}
+	if s.blocking != nil {
+		select {
+		case s.blocking <- struct{}{}:
+		default:
+		}
 	}
 	<-s.ctx.Done()
 	return nil, s.ctx.Err()
@@ -191,5 +198,93 @@ func TestInitializeStreamCancelsFailedAttemptContext(t *testing.T) {
 	}
 	if err := attemptCtxs[1].Err(); err != nil {
 		t.Errorf("active stream ctx.Err() = %v, want nil", err)
+	}
+}
+
+func TestRecvPerCallContextCancellationDoesNotBreakStream(t *testing.T) {
+	grpcConn := newIdleClientConn(t)
+
+	openCalls := 0
+	conn := watch.NewConnection(grpcConn, "test-cluster", func(ctx context.Context, _ *grpc.ClientConn, _ string) (grpc.ServerStreamingClient[int], error) {
+		openCalls++
+		return &fakeStream[int]{ctx: ctx, msgs: []int{1, 2}}, nil
+	})
+	defer conn.Close()
+
+	firstCtx, cancelFirst := context.WithCancel(t.Context())
+	got, err := conn.Recv(firstCtx)
+	if err != nil {
+		t.Fatalf("first Recv() error = %v, want nil", err)
+	}
+	if *got != 1 {
+		t.Errorf("first Recv() = %d, want 1", *got)
+	}
+
+	// Ending the first call's context after Recv returns must not tear down
+	// the persistent stream.
+	cancelFirst()
+
+	got, err = conn.Recv(t.Context())
+	if err != nil {
+		t.Fatalf("second Recv() error = %v, want nil", err)
+	}
+	if *got != 2 {
+		t.Errorf("second Recv() = %d, want 2", *got)
+	}
+	if openCalls != 1 {
+		t.Errorf("openStream calls = %d, want 1", openCalls)
+	}
+}
+
+func TestRecvCancelledContextUnblocksInFlightRecv(t *testing.T) {
+	grpcConn := newIdleClientConn(t)
+
+	blocking := make(chan struct{}, 1)
+	var streamCtx context.Context
+	conn := watch.NewConnection(grpcConn, "test-cluster", func(ctx context.Context, _ *grpc.ClientConn, _ string) (grpc.ServerStreamingClient[int], error) {
+		streamCtx = ctx
+		return &fakeStream[int]{ctx: ctx, msgs: []int{1}, blocking: blocking}, nil
+	})
+	defer conn.Close()
+
+	if _, err := conn.Recv(t.Context()); err != nil {
+		t.Fatalf("first Recv() error = %v, want nil", err)
+	}
+
+	secondCtx, cancelSecond := context.WithCancel(t.Context())
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := conn.Recv(secondCtx)
+		errCh <- err
+	}()
+
+	<-blocking
+	cancelSecond()
+
+	if err := <-errCh; !errors.Is(err, context.Canceled) {
+		t.Errorf("second Recv() error = %v, want %v", err, context.Canceled)
+	}
+	if !errors.Is(streamCtx.Err(), context.Canceled) {
+		t.Errorf("stream ctx.Err() = %v, want %v", streamCtx.Err(), context.Canceled)
+	}
+}
+
+func TestRecvAlreadyCancelledContextReturnsImmediately(t *testing.T) {
+	grpcConn := newIdleClientConn(t)
+
+	conn := watch.NewConnection(grpcConn, "test-cluster", func(ctx context.Context, _ *grpc.ClientConn, _ string) (grpc.ServerStreamingClient[int], error) {
+		return &fakeStream[int]{ctx: ctx, msgs: []int{1}}, nil
+	})
+	defer conn.Close()
+
+	if _, err := conn.Recv(t.Context()); err != nil {
+		t.Fatalf("first Recv() error = %v, want nil", err)
+	}
+
+	cancelledCtx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if _, err := conn.Recv(cancelledCtx); !errors.Is(err, context.Canceled) {
+		t.Errorf("Recv(cancelledCtx) error = %v, want %v", err, context.Canceled)
 	}
 }
