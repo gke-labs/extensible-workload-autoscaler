@@ -3,10 +3,12 @@ package configfile
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -187,6 +189,57 @@ func TestParseWarnsAboutUnknownFields(t *testing.T) {
 	}
 	if !strings.Contains(logs.String(), "nope") {
 		t.Errorf("Parse() logged %q, want a warning about nope", logs.String())
+	}
+}
+
+func TestReloadConcurrent(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.yaml")
+	writeConfig(t, path, "name: initial\n")
+
+	f, err := Load(path, validate)
+	if err != nil {
+		t.Fatalf("Load(%q) = %v, want nil", path, err)
+	}
+
+	var wg sync.WaitGroup
+	// Concurrent readers.
+	for range 4 {
+		wg.Go(func() {
+			for range 50 {
+				if got := f.Current().GetName(); got == "" {
+					t.Errorf("Current().GetName() = %q, want non-empty", got)
+				}
+			}
+		})
+	}
+	// Concurrent reloaders.
+	for range 4 {
+		wg.Go(func() {
+			for range 50 {
+				f.Reload()
+			}
+		})
+	}
+	// Concurrent atomic file updates.
+	for i := range 20 {
+		tmp := filepath.Join(dir, fmt.Sprintf("config-%d.yaml", i))
+		writeConfig(t, tmp, fmt.Sprintf("name: v%d\n", i))
+		if err := os.Rename(tmp, path); err != nil {
+			t.Fatalf("os.Rename(%q, %q) = %v, want nil", tmp, path, err)
+		}
+	}
+	wg.Wait()
+
+	tmp := filepath.Join(dir, "config-final.yaml")
+	writeConfig(t, tmp, "name: final\n")
+	if err := os.Rename(tmp, path); err != nil {
+		t.Fatalf("os.Rename(%q, %q) = %v, want nil", tmp, path, err)
+	}
+	f.Reload()
+
+	if got, want := f.Current().GetName(), "final"; got != want {
+		t.Errorf("Current().GetName() = %q, want %q", got, want)
 	}
 }
 
