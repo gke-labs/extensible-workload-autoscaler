@@ -26,7 +26,7 @@ import (
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/config"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/httpclient"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/manager"
-	"github.com/gke-labs/extensible-workload-autoscaler/internal/logging"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
 	clientset "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/clientset/versioned"
 	informers "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/informers/externalversions"
 )
@@ -50,7 +50,7 @@ func main() {
 	}
 
 	// The logger reads the level from the config on each log.
-	logging.SetupLevel(conf)
+	log.Init(log.WithLevel(conf))
 
 	restCfg, err := buildKubeConfig(conf.Current().GetKubeconfig())
 	if err != nil {

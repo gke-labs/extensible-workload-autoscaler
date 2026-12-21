@@ -24,7 +24,7 @@ import (
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/ui"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/clock"
-	"github.com/gke-labs/extensible-workload-autoscaler/internal/logging"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
 )
 
 // configPollInterval is how often the config file is re-read.
@@ -41,7 +41,7 @@ func main() {
 	}
 
 	// The logger reads the level from the config on each log.
-	logging.SetupLevel(conf)
+	log.Init(log.WithLevel(conf))
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
