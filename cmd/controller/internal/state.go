@@ -16,21 +16,32 @@ import (
 type PolicyState struct {
 	// selector is the label selector of the target workload's pods, as
 	// reported by the /scale subresource (status.selector).
-	selector       string
-	parsedSelector labels.Selector
-	recommendation *pb.Recommendation
+	selector             string
+	parsedSelector       labels.Selector
+	recommendation       *pb.Recommendation
+	recommendationSynced bool
+}
+
+type policyLock struct {
+	mu   sync.Mutex
+	refs int
 }
 
 // State holds the controller's cached state for all policies.
 type State struct {
 	mu           sync.RWMutex
 	policyStates map[policy.ID]*PolicyState
+	// locks holds refcounted per-policy mutexes independent of policyStates so
+	// deleting a policy cannot cause concurrent goroutines to lock distinct
+	// mutexes for the same policy.ID.
+	locks map[policy.ID]*policyLock
 }
 
 // NewState creates a new State object.
 func NewState() *State {
 	return &State{
 		policyStates: make(map[policy.ID]*PolicyState),
+		locks:        make(map[policy.ID]*policyLock),
 	}
 }
 
@@ -59,7 +70,8 @@ func (s *State) setSelector(id policy.ID, selector string) {
 	ps.parsedSelector = parsed
 }
 
-// setRecommendation caches the latest arbitrated recommendation for the policy.
+// setRecommendation caches the latest arbitrated recommendation for the policy
+// and marks the policy's recommendation state as synced.
 func (s *State) setRecommendation(id policy.ID, rec *pb.Recommendation) {
 	var cloned *pb.Recommendation
 	if rec != nil {
@@ -67,7 +79,47 @@ func (s *State) setRecommendation(id policy.ID, rec *pb.Recommendation) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.getOrCreateLocked(id).recommendation = cloned
+	ps := s.getOrCreateLocked(id)
+	ps.recommendation = cloned
+	ps.recommendationSynced = true
+}
+
+// lockPolicy acquires the per-policy mutex serializing state updates,
+// actuation, status updates, and deletion for id. The returned unlock function
+// releases the mutex and removes the lock entry once no goroutines hold or
+// wait on it. Must always be called outside State.mu.
+func (s *State) lockPolicy(id policy.ID) func() {
+	s.mu.Lock()
+	if s.locks == nil {
+		s.locks = make(map[policy.ID]*policyLock)
+	}
+	entry, ok := s.locks[id]
+	if !ok {
+		entry = &policyLock{}
+		s.locks[id] = entry
+	}
+	entry.refs++
+	s.mu.Unlock()
+
+	entry.mu.Lock()
+	return func() {
+		entry.mu.Unlock()
+		s.mu.Lock()
+		entry.refs--
+		if entry.refs == 0 && s.locks[id] == entry {
+			delete(s.locks, id)
+		}
+		s.mu.Unlock()
+	}
+}
+
+// isRecommendationSynced reports whether a recommendation (including nil) has
+// been synced into the local cache for id.
+func (s *State) isRecommendationSynced(id policy.ID) bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	ps, ok := s.policyStates[id]
+	return ok && ps.recommendationSynced
 }
 
 // recommendationForPod finds the cached recommendation of the policy whose
@@ -104,18 +156,6 @@ func (s *State) recommendationForPod(pod *corev1.Pod) *pb.Recommendation {
 		}
 	}
 	return nil
-}
-
-// getSelector returns the cached pod selector for the given policy's target
-// workload. The second return value is false if no selector is cached.
-func (s *State) getSelector(id policy.ID) (string, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	ps, ok := s.policyStates[id]
-	if !ok {
-		return "", false
-	}
-	return ps.selector, true
 }
 
 // delete removes all cached state for the given policy.
