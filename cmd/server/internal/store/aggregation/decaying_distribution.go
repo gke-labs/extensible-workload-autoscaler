@@ -85,7 +85,7 @@ type DecayingDistributionTimeWindow struct {
 	percentile float64
 }
 
-var _ model.TimeWindow = (*DecayingDistributionTimeWindow)(nil)
+var _ model.DurableTimeWindow = (*DecayingDistributionTimeWindow)(nil)
 
 // NewDecayingDistributionTimeWindow returns a decaying distribution time window
 // with the given half-life and parsed parameters.
@@ -111,10 +111,49 @@ func (d *DecayingDistributionTimeWindow) AddSample(sample model.Sample) {
 }
 
 func (d *DecayingDistributionTimeWindow) Apply() (model.Sample, bool) {
-	if d.histogram.TotalWeight == 0 {
+	if !d.HasData() {
 		return model.Sample{}, false
 	}
 	// A percentile is not affected by the decay, so the histogram does not need
 	// to be decayed to the current time first.
 	return model.Sample{Value: d.histogram.Percentile(d.percentile, d.histogram.ReferenceTime)}, true
+}
+
+func (d *DecayingDistributionTimeWindow) HasData() bool {
+	return d.histogram != nil && d.histogram.TotalWeight > 0 && len(d.histogram.Buckets) > 0
+}
+
+func (d *DecayingDistributionTimeWindow) DurableHistogram() *model.DecayingHistogram {
+	if !d.HasData() {
+		return nil
+	}
+	return d.histogram.Clone()
+}
+
+func (d *DecayingDistributionTimeWindow) RestoreHistogram(h *model.DecayingHistogram) error {
+	if err := validateCompatibleHistogram(d.histogram, h); err != nil {
+		return err
+	}
+	d.histogram = h.Clone()
+	return nil
+}
+
+func validateCompatibleHistogram(dst, src *model.DecayingHistogram) error {
+	if src == nil {
+		return fmt.Errorf("cannot restore nil histogram")
+	}
+	if dst == nil {
+		return fmt.Errorf("metric definition has no valid decaying histogram")
+	}
+	if dst.HalfLife != src.HalfLife {
+		return fmt.Errorf("histogram half-life mismatch: got %v, want %v", src.HalfLife, dst.HalfLife)
+	}
+	if dst.BucketSize != src.BucketSize {
+		return fmt.Errorf("histogram bucket size mismatch: got %v, want %v", src.BucketSize, dst.BucketSize)
+	}
+	return nil
+}
+
+func (d *DecayingDistributionTimeWindow) IsExpired(now time.Time, maxIdle time.Duration) bool {
+	return d.histogram.IsExpired(now, maxIdle)
 }

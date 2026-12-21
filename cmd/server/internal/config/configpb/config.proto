@@ -24,6 +24,57 @@ message Config {
   // How often the metric store recalculates the aggregated metrics.
   // Required. Reloadable.
   google.protobuf.Duration calculate_interval = 4;
+
+  // Durable persistence configuration. Optional: when omitted, the server runs
+  // purely in memory. When set, persistence enablement, num_shards, and
+  // backend are startup-only; checkpoint_interval and retention limits are
+  // reloadable.
+  Persistence persistence = 5;
+}
+
+// Persistence configures periodic whole-object checkpointing of durable
+// decaying histograms per virtual shard.
+message Persistence {
+  // Number of virtual shards partitioning the policy keyspace (1..1024).
+  // Immutable for a given store (verified against metadata.pb). Required. Startup only.
+  uint32 num_shards = 1;
+
+  // How often dirty virtual shards flush their full state object to storage.
+  // Required. Reloadable.
+  google.protobuf.Duration checkpoint_interval = 2;
+
+  // How long unattached hydrated policies/metrics are kept across restarts
+  // before being garbage collected. Required. Reloadable.
+  google.protobuf.Duration orphan_retention = 3;
+
+  // Upper-bound idle retention for durable decaying histograms before GC.
+  // Required. Reloadable.
+  google.protobuf.Duration histogram_idle_retention = 4;
+
+  // Storage backend. Required. Startup only.
+  oneof backend {
+    FilesystemBackend filesystem = 5;
+    GCSBackend gcs = 6;
+  }
+}
+
+// FilesystemBackend stores virtual shard state objects under a local directory
+// (local disk, Kubernetes PVC, or ObjectFS CSI mount).
+message FilesystemBackend {
+  // Root directory path. Required.
+  string path = 1;
+}
+
+// GCSBackend stores virtual shard state objects in Google Cloud Storage using
+// the official Go client and Application Default Credentials (ADC).
+message GCSBackend {
+  // GCS bucket name. Required.
+  string bucket = 1;
+  // Key prefix within the bucket (e.g. "xas/prod"). Optional.
+  string prefix = 2;
+  // Custom HTTP(S) API endpoint (e.g. "http://fake-gcs-server:4443" for local
+  // development). HTTP endpoints automatically disable authentication. Optional.
+  string endpoint = 3;
 }
 
 // LogLevel is a minimum level of the logs.

@@ -49,18 +49,53 @@ CLUSTER_NAME="${CLUSTER_NAME}" KUBE_CONTEXT="${KUBE_CONTEXT}" "${ROOT}/hack/setu
 # See https://ko.build/configuration/#local-publishing-options
 export KIND_CLUSTER_NAME="${CLUSTER_NAME}"
 
+echo "=========================================================="
+echo "Deploying fake-gcs-server emulator"
+echo "=========================================================="
+
+kubectl --context="${KUBE_CONTEXT}" apply -f "${ROOT}/hack/fake-gcs-server.yaml"
+kubectl --context="${KUBE_CONTEXT}" rollout status deployment -n xas-system fake-gcs-server --timeout=120s
+
 # Build system binaries and resolve manifest references using ko in one unified step.
-"${ROOT}"/hack/run-tool.sh ko resolve -f "${ROOT}"/manifests/xas-server.yaml | kubectl --context="${KUBE_CONTEXT}" apply -f -
 "${ROOT}"/hack/run-tool.sh ko resolve -f "${ROOT}"/manifests/xas-core-node-metrics-provider.yaml | kubectl --context="${KUBE_CONTEXT}" apply -f -
 "${ROOT}"/hack/run-tool.sh ko resolve -f "${ROOT}"/manifests/xas-core-recommenders.yaml | kubectl --context="${KUBE_CONTEXT}" apply -f -
 "${ROOT}"/hack/run-tool.sh ko resolve -f "${ROOT}"/manifests/xas-core-cluster-metrics-provider.yaml | kubectl --context="${KUBE_CONTEXT}" apply -f -
+# Remove legacy Deployment if upgrading an existing cluster to StatefulSet.
+kubectl --context="${KUBE_CONTEXT}" delete deployment -n xas-system xas-server --ignore-not-found --cascade=foreground --wait=true
+"${ROOT}"/hack/run-tool.sh ko resolve -f "${ROOT}"/manifests/xas-server.yaml | kubectl --context="${KUBE_CONTEXT}" apply -f -
+
+# Override the default xas-server ConfigMap to enable GCS persistence against
+# the in-cluster fake-gcs-server emulator before restarting xas-server below.
+kubectl --context="${KUBE_CONTEXT}" apply -f - <<'EOF'
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: xas-server
+  namespace: xas-system
+data:
+  config.yaml: |
+    grpcPort: 8080
+    metricsPort: 9090
+    logLevel: DEBUG
+    calculateInterval: 5s
+    persistence:
+      numShards: 16
+      checkpointInterval: 30s
+      orphanRetention: 3600s
+      histogramIdleRetention: 604800s
+      gcs:
+        bucket: xas
+        prefix: kind
+        endpoint: http://fake-gcs-server.xas-system.svc.cluster.local:4443
+EOF
 
 echo "=========================================================="
 echo "Restarting xAS workloads..."
 echo "=========================================================="
 
 # Force restart workloads to pick up the newly built images
-kubectl --context="${KUBE_CONTEXT}" rollout restart deployment -n xas-system xas-server xas-controller xas-core-recommenders xas-core-cluster-metrics-provider || true
+kubectl --context="${KUBE_CONTEXT}" rollout restart statefulset -n xas-system xas-server || true
+kubectl --context="${KUBE_CONTEXT}" rollout restart deployment -n xas-system xas-controller xas-core-recommenders xas-core-cluster-metrics-provider || true
 kubectl --context="${KUBE_CONTEXT}" rollout restart daemonset -n xas-system xas-core-node-metrics-provider || true
 
 

@@ -9,7 +9,8 @@ metadata:
   name: xas-server
   namespace: xas-system
 data:
-  # Re-read every 30s. Changes to the ports take effect only after a restart.
+  # Re-read every 30s. Changes to ports and startup-only persistence fields
+  # (enabling/disabling persistence, backend, numShards) take effect only after a restart.
   # See cmd/server/internal/config/configpb/config.proto for all the fields.
   config.yaml: |
     grpcPort: 8080
@@ -18,12 +19,16 @@ data:
     calculateInterval: 5s
 ---
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: xas-server
   namespace: xas-system
 spec:
+  serviceName: xas-server
+  podManagementPolicy: OrderedReady
   replicas: 1
+  updateStrategy:
+    type: RollingUpdate
   selector:
     matchLabels:
       app: xas-server
@@ -32,13 +37,27 @@ spec:
       labels:
         app: xas-server
     spec:
+      terminationGracePeriodSeconds: 30
       containers:
         - name: server
           image: ko://github.com/gke-labs/extensible-workload-autoscaler/cmd/server
           args:
             - "--config=/etc/xas/config.yaml"
           ports:
-            - containerPort: 8080
+            - name: grpc
+              containerPort: 8080
+            - name: metrics
+              containerPort: 9090
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: metrics
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: metrics
+            periodSeconds: 2
           volumeMounts:
             # Mount the directory, not the file with subPath: subPath mounts
             # are not updated when the ConfigMap changes.
