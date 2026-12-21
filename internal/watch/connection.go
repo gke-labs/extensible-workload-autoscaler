@@ -107,11 +107,15 @@ func (c *Connection[T]) terminateStream() {
 	c.streamCancel = nil
 }
 
-// waitForConnection blocks until the connection of the given gRPC client has no
-// error. Returns an error if the provided context is canceled.
+// waitForConnection blocks until the connection of the given gRPC client is
+// ready or idle. Returns an error if the connection is shut down or the
+// provided context is cancelled.
 func waitForConnection(ctx context.Context, grpcClient *grpc.ClientConn) error {
 	state := grpcClient.GetState()
 	for state != connectivity.Ready && state != connectivity.Idle {
+		if state == connectivity.Shutdown {
+			return errors.New("gRPC client connection is shut down")
+		}
 		slog.Info("Waiting for connection to xAS Server to be ready", "state", state)
 		if !grpcClient.WaitForStateChange(ctx, state) {
 			return ctx.Err() // Context expired
