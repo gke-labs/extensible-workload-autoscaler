@@ -8,6 +8,8 @@ import (
 
 	"github.com/google/go-cmp/cmp"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/testing/protocmp"
 
@@ -22,11 +24,24 @@ import (
 // handleControlMetricsUpdate pushes. Other methods panic.
 type recommendClient struct {
 	pb.XASServerClient
-	policies    []*pb.Policy
-	policiesErr error
-	workload    *pb.Workload
-	workloadErr error
-	pushed      []*pb.UpdateRecommenderStateRequest
+	policies          []*pb.Policy
+	policiesErr       error
+	workload          *pb.Workload
+	workloadErr       error
+	controlMetrics    *pb.GetControlMetricsResponse
+	controlMetricsErr error
+	pushErr           error
+	pushed            []*pb.UpdateRecommenderStateRequest
+}
+
+func (c *recommendClient) GetControlMetrics(context.Context, *pb.GetControlMetricsRequest, ...grpc.CallOption) (*pb.GetControlMetricsResponse, error) {
+	if c.controlMetricsErr != nil {
+		return nil, c.controlMetricsErr
+	}
+	if c.controlMetrics == nil {
+		return nil, status.Error(codes.NotFound, "policy not calculated yet")
+	}
+	return c.controlMetrics, nil
 }
 
 func (c *recommendClient) ListPolicies(context.Context, *pb.ListPoliciesRequest, ...grpc.CallOption) (*pb.ListPoliciesResponse, error) {
@@ -45,6 +60,9 @@ func (c *recommendClient) GetWorkload(context.Context, *pb.GetWorkloadRequest, .
 }
 
 func (c *recommendClient) UpdateRecommenderState(_ context.Context, req *pb.UpdateRecommenderStateRequest, _ ...grpc.CallOption) (*pb.RecommenderState, error) {
+	if c.pushErr != nil {
+		return nil, c.pushErr
+	}
 	c.pushed = append(c.pushed, req)
 	return &pb.RecommenderState{}, nil
 }
@@ -116,16 +134,16 @@ func testWorkload(pod string) *pb.Workload {
 var stateCmpOpts = []cmp.Option{cmp.AllowUnexported(PolicyState{}), protocmp.Transform(), protocmp.IgnoreDefaultScalars()}
 
 func TestProcessPolicy(t *testing.T) {
-	policy := testPolicy(policyID("default", "prod", "web"))
+	pol := testPolicy(policyID("default", "prod", "web"))
 	workload := testWorkload("web-1")
 
 	t.Run("returns the policy and its workload", func(t *testing.T) {
 		client := &recommendClient{workload: workload}
 		e := newTestEngine(t, client, map[string]string{"rec-class": "Plain"}, map[string]Recommender{"Plain": plainRecommender{}})
 
-		got := e.processPolicy(policy)
+		got := e.processPolicy(t.Context(), pol)
 
-		want := &PolicyState{policy: policy, workload: workload}
+		want := &PolicyState{policy: pol, workload: workload}
 		if diff := cmp.Diff(want, got, stateCmpOpts...); diff != "" {
 			t.Errorf("processPolicy() mismatch (-want +got):\n%s", diff)
 		}
@@ -136,7 +154,7 @@ func TestProcessPolicy(t *testing.T) {
 		rec := &owningRecommender{metrics: map[string][]*pb.MetricDefinition{"vpa": {cpuMetric("vpa")}}}
 		e := newTestEngine(t, client, map[string]string{"rec-class": "Owning"}, map[string]Recommender{"Owning": rec})
 
-		got := e.processPolicy(policy)
+		got := e.processPolicy(t.Context(), pol)
 
 		want := map[string]*pb.MetricDefinitionList{"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{cpuMetric("vpa")}}.Build()}
 		if diff := cmp.Diff(want, got.policy.GetRecommenderMetrics(), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
@@ -148,18 +166,63 @@ func TestProcessPolicy(t *testing.T) {
 		client := &recommendClient{workloadErr: context.DeadlineExceeded}
 		e := newTestEngine(t, client, map[string]string{"rec-class": "Plain"}, map[string]Recommender{"Plain": plainRecommender{}})
 
-		if got := e.processPolicy(policy); got != nil {
+		if got := e.processPolicy(t.Context(), pol); got != nil {
 			t.Errorf("processPolicy() = %+v, want nil", got)
 		}
 	})
 
-	t.Run("skips the policy when a recommender is misconfigured", func(t *testing.T) {
+	t.Run("skips the policy and publishes error status when all managed recommenders are misconfigured", func(t *testing.T) {
 		client := &recommendClient{workload: workload}
-		rec := &owningRecommender{errs: map[string]error{"vpa": errors.New("cpu-metric \"gauge\" is not a decaying distribution")}}
+		const wantErr = `cpu-metric "gauge" is not a decaying distribution`
+		rec := &owningRecommender{errs: map[string]error{
+			"lin": errors.New("bad lin config"),
+			"vpa": errors.New(wantErr),
+		}}
+		e := newTestEngine(t, client, map[string]string{"rec-class": "Owning"}, map[string]Recommender{"Owning": rec})
+		id := policyID("default", "prod", "web")
+		e.lastMetrics = map[policy.ID]*pb.ControlMetricsEvent{
+			policy.IDFromProto(id): pb.ControlMetricsEvent_builder{Id: id}.Build(),
+		}
+
+		if got := e.processPolicy(t.Context(), pol); got != nil {
+			t.Errorf("processPolicy() = %+v, want nil", got)
+		}
+		if len(client.pushed) != 2 {
+			t.Fatalf("Pushed recommendations = %d, want 2 error status updates", len(client.pushed))
+		}
+		pushed := client.pushed[1]
+		if pushed.GetRecommenderName() != "vpa" {
+			t.Errorf("Pushed recommender = %q, want %q", pushed.GetRecommenderName(), "vpa")
+		}
+		if gotMsg := pushed.GetRecommendation().GetMessage(); gotMsg != wantErr {
+			t.Errorf("Pushed error message = %q, want %q", gotMsg, wantErr)
+		}
+		if pushed.GetRecommendation().HasReplicas() ||
+			len(pushed.GetRecommendation().GetWorkloadResources()) > 0 ||
+			len(pushed.GetRecommendation().GetPodContainerResources()) > 0 ||
+			len(pushed.GetRecommendation().GetLabelledContainerResources()) > 0 {
+			t.Errorf("Pushed error recommendation should clear all resource/replica targets, got %v", pushed.GetRecommendation())
+		}
+		if _, ok := e.lastMetrics[policy.IDFromProto(id)]; ok {
+			t.Errorf("lastMetrics was not cleared after all recommenders failed config validation")
+		}
+	})
+
+	t.Run("keeps healthy recommenders active when another recommender is misconfigured", func(t *testing.T) {
+		client := &recommendClient{workload: workload}
+		const wantErr = `cpu-metric "gauge" is not a decaying distribution`
+		rec := &owningRecommender{errs: map[string]error{"vpa": errors.New(wantErr)}}
 		e := newTestEngine(t, client, map[string]string{"rec-class": "Owning"}, map[string]Recommender{"Owning": rec})
 
-		if got := e.processPolicy(policy); got != nil {
-			t.Errorf("processPolicy() = %+v, want nil", got)
+		got := e.processPolicy(t.Context(), pol)
+		if got == nil {
+			t.Fatalf("processPolicy() = nil, want active PolicyState for healthy recommender")
+		}
+		if !got.invalidRecommenders["vpa"] || got.invalidRecommenders["lin"] {
+			t.Errorf("invalidRecommenders = %v, want only vpa invalid", got.invalidRecommenders)
+		}
+		if len(client.pushed) != 1 || client.pushed[0].GetRecommenderName() != "vpa" || client.pushed[0].GetRecommendation().GetMessage() != wantErr {
+			t.Fatalf("Pushed error status = %+v, want single vpa error %q", client.pushed, wantErr)
 		}
 	})
 }
