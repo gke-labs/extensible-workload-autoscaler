@@ -142,7 +142,7 @@ func (w *Watchers[E]) Watch() (<-chan E, func()) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 
-	watcher := &watcher[E]{ch: make(chan E, watcherChanCapacity)}
+	watcher := &watcher[E]{ch: make(chan E, len(w.lastEvt)+watcherChanCapacity)}
 	for _, evt := range w.lastEvt {
 		watcher.ch <- evt
 	}
@@ -197,6 +197,18 @@ func (w *Watchers[E]) Notify(id policy.ID, evt E) {
 			close(watcher.ch)
 			delete(w.watchers, watcher)
 		}
+	}
+}
+
+// SeedIfAbsent records evt as the last event for id if no event has been
+// recorded for id yet, without notifying already-connected watchers. Callers
+// use it to prime a cluster's Watchers from existing store state before
+// calling Watch.
+func (w *Watchers[E]) SeedIfAbsent(id policy.ID, evt E) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if _, ok := w.lastEvt[id]; !ok {
+		w.lastEvt[id] = evt
 	}
 }
 

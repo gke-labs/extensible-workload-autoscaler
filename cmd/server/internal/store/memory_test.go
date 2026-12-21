@@ -12,6 +12,7 @@ import (
 	"github.com/google/go-cmp/cmp"
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"google.golang.org/protobuf/proto"
+	"google.golang.org/protobuf/testing/protocmp"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
@@ -447,6 +448,7 @@ func TestDump(t *testing.T) {
         }
       }
     },
+    "Events": [],
     "ArbitratedRecommendation": {
       "replicas": 2
     },
@@ -1596,4 +1598,250 @@ func TestOwnedMetricStatuses(t *testing.T) {
 	if diff := cmp.Diff(want, got); diff != "" {
 		t.Errorf("MetricStatuses mismatch (-want +got):\n%s", diff)
 	}
+}
+
+func TestArbitrateWorkloadOnlyWithLabelledAndPodRecommenders(t *testing.T) {
+	t.Run("daemonset_plus_vpa_merges_workload_only_into_every_label_slice_without_contaminating_from_fallback", func(t *testing.T) {
+		s := NewMemoryStore()
+		id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("ns"), Name: new("multi")}.Build()
+		pol := pb.Policy_builder{
+			Id: id,
+			Scaling: []*pb.RecommenderDefinition{
+				pb.RecommenderDefinition_builder{Name: new("ds_mem"), Type: new("DaemonSet"), Mode: new("Active")}.Build(),
+				pb.RecommenderDefinition_builder{Name: new("vpa_cpu"), Type: new("VPA"), Mode: new("Active")}.Build(),
+				pb.RecommenderDefinition_builder{Name: new("vpa_dry"), Type: new("VPA"), Mode: new("DryRun")}.Build(),
+			},
+		}.Build()
+		mustUpdatePolicy(t, s, "default", pol)
+
+		// DaemonSet emits per-node memory plus a max fallback (512Mi) in WorkloadResources.
+		if err := s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
+			Id:              id,
+			RecommenderName: new("ds_mem"),
+			Recommendation: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					pb.ContainerResource_builder{ContainerName: new("agent"), Requests: map[string]string{"memory": "512Mi"}}.Build(),
+				},
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					pb.LabelledContainerResource_builder{
+						Label:              pb.MetricLabel_builder{Key: new("kubernetes.io/hostname"), Value: new("node-a")}.Build(),
+						ContainerResources: pb.ContainerResource_builder{ContainerName: new("agent"), Requests: map[string]string{"memory": "128Mi"}}.Build(),
+					}.Build(),
+					pb.LabelledContainerResource_builder{
+						Label:              pb.MetricLabel_builder{Key: new("kubernetes.io/hostname"), Value: new("node-b")}.Build(),
+						ContainerResources: pb.ContainerResource_builder{ContainerName: new("agent"), Requests: map[string]string{"memory": "512Mi"}}.Build(),
+					}.Build(),
+				},
+			}.Build(),
+		}.Build()); err != nil {
+			t.Fatalf("UpdateRecommenderState(ds_mem) error = %v", err)
+		}
+
+		// VPA emits workload-wide CPU (+ limit) and a memory floor (256Mi) on agent, plus sidecar CPU.
+		if err := s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
+			Id:              id,
+			RecommenderName: new("vpa_cpu"),
+			Recommendation: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					pb.ContainerResource_builder{
+						ContainerName: new("agent"),
+						Requests:      map[string]string{"cpu": "1500m", "memory": "256Mi"},
+						Limits:        map[string]string{"cpu": "3"},
+					}.Build(),
+					pb.ContainerResource_builder{
+						ContainerName: new("sidecar"),
+						Requests:      map[string]string{"cpu": "200m"},
+					}.Build(),
+				},
+			}.Build(),
+		}.Build()); err != nil {
+			t.Fatalf("UpdateRecommenderState(vpa_cpu) error = %v", err)
+		}
+
+		// DryRun VPA must be ignored.
+		if err := s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
+			Id:              id,
+			RecommenderName: new("vpa_dry"),
+			Recommendation: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					pb.ContainerResource_builder{
+						ContainerName: new("agent"),
+						Requests:      map[string]string{"cpu": "99", "memory": "99Gi"},
+					}.Build(),
+				},
+			}.Build(),
+		}.Build()); err != nil {
+			t.Fatalf("UpdateRecommenderState(vpa_dry) error = %v", err)
+		}
+
+		arb, ok := s.GetArbitratedRecommendation(id)
+		if !ok {
+			t.Fatal("GetArbitratedRecommendation() = false, want true")
+		}
+		rec := arb.GetRecommendation()
+
+		// Workload fallback keeps max across ds_mem fallback (512Mi) and vpa_cpu (1500m/3, sidecar 200m).
+		wantWorkload := []*pb.ContainerResource{
+			pb.ContainerResource_builder{
+				ContainerName: new("agent"),
+				Requests:      map[string]string{"cpu": "1500m", "memory": "512Mi"},
+				Limits:        map[string]string{"cpu": "3"},
+			}.Build(),
+			pb.ContainerResource_builder{
+				ContainerName: new("sidecar"),
+				Requests:      map[string]string{"cpu": "200m"},
+			}.Build(),
+		}
+		if diff := cmp.Diff(wantWorkload, rec.GetWorkloadResources(), protocmp.Transform()); diff != "" {
+			t.Errorf("WorkloadResources mismatch (-want +got):\n%s", diff)
+		}
+
+		// Labeled slices merge vpa_cpu (max(128Mi,256Mi)=256Mi on node-a, max(512Mi,256Mi)=512Mi on node-b)
+		// plus sidecar, without pulling ds_mem's 512Mi fallback into node-a.
+		wantLabelled := []*pb.LabelledContainerResource{
+			pb.LabelledContainerResource_builder{
+				Label: pb.MetricLabel_builder{Key: new("kubernetes.io/hostname"), Value: new("node-a")}.Build(),
+				ContainerResources: pb.ContainerResource_builder{
+					ContainerName: new("agent"),
+					Requests:      map[string]string{"cpu": "1500m", "memory": "256Mi"},
+					Limits:        map[string]string{"cpu": "3"},
+				}.Build(),
+			}.Build(),
+			pb.LabelledContainerResource_builder{
+				Label: pb.MetricLabel_builder{Key: new("kubernetes.io/hostname"), Value: new("node-b")}.Build(),
+				ContainerResources: pb.ContainerResource_builder{
+					ContainerName: new("agent"),
+					Requests:      map[string]string{"cpu": "1500m", "memory": "512Mi"},
+					Limits:        map[string]string{"cpu": "3"},
+				}.Build(),
+			}.Build(),
+			pb.LabelledContainerResource_builder{
+				Label: pb.MetricLabel_builder{Key: new("kubernetes.io/hostname"), Value: new("node-a")}.Build(),
+				ContainerResources: pb.ContainerResource_builder{
+					ContainerName: new("sidecar"),
+					Requests:      map[string]string{"cpu": "200m"},
+				}.Build(),
+			}.Build(),
+			pb.LabelledContainerResource_builder{
+				Label: pb.MetricLabel_builder{Key: new("kubernetes.io/hostname"), Value: new("node-b")}.Build(),
+				ContainerResources: pb.ContainerResource_builder{
+					ContainerName: new("sidecar"),
+					Requests:      map[string]string{"cpu": "200m"},
+				}.Build(),
+			}.Build(),
+		}
+		if diff := cmp.Diff(wantLabelled, rec.GetLabelledContainerResources(), protocmp.Transform()); diff != "" {
+			t.Errorf("LabelledContainerResources mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("pod_level_daemonset_plus_container_vpa_keeps_both_targets_per_slice", func(t *testing.T) {
+		s := NewMemoryStore()
+		id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("ns"), Name: new("pod-plus-ctr")}.Build()
+		pol := pb.Policy_builder{
+			Id: id,
+			Scaling: []*pb.RecommenderDefinition{
+				pb.RecommenderDefinition_builder{Name: new("ds_pod"), Type: new("DaemonSet"), Mode: new("Active")}.Build(),
+				pb.RecommenderDefinition_builder{Name: new("vpa_ctr"), Type: new("VPA"), Mode: new("Active")}.Build(),
+			},
+		}.Build()
+		mustUpdatePolicy(t, s, "default", pol)
+
+		if err := s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
+			Id:              id,
+			RecommenderName: new("ds_pod"),
+			Recommendation: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					pb.LabelledContainerResource_builder{
+						Label:              pb.MetricLabel_builder{Key: new("kubernetes.io/hostname"), Value: new("node-a")}.Build(),
+						ContainerResources: pb.ContainerResource_builder{ContainerName: new(""), Requests: map[string]string{"memory": "256Mi"}}.Build(),
+					}.Build(),
+				},
+			}.Build(),
+		}.Build()); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
+			Id:              id,
+			RecommenderName: new("vpa_ctr"),
+			Recommendation: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					pb.ContainerResource_builder{ContainerName: new("agent"), Requests: map[string]string{"cpu": "500m"}}.Build(),
+				},
+			}.Build(),
+		}.Build()); err != nil {
+			t.Fatal(err)
+		}
+
+		arb, ok := s.GetArbitratedRecommendation(id)
+		if !ok {
+			t.Fatal("GetArbitratedRecommendation() = false")
+		}
+		want := []*pb.LabelledContainerResource{
+			pb.LabelledContainerResource_builder{
+				Label:              pb.MetricLabel_builder{Key: new("kubernetes.io/hostname"), Value: new("node-a")}.Build(),
+				ContainerResources: pb.ContainerResource_builder{ContainerName: new(""), Requests: map[string]string{"memory": "256Mi"}}.Build(),
+			}.Build(),
+			pb.LabelledContainerResource_builder{
+				Label:              pb.MetricLabel_builder{Key: new("kubernetes.io/hostname"), Value: new("node-a")}.Build(),
+				ContainerResources: pb.ContainerResource_builder{ContainerName: new("agent"), Requests: map[string]string{"cpu": "500m"}}.Build(),
+			}.Build(),
+		}
+		if diff := cmp.Diff(want, arb.GetRecommendation().GetLabelledContainerResources(), protocmp.Transform()); diff != "" {
+			t.Errorf("LabelledContainerResources mismatch (-want +got):\n%s", diff)
+		}
+	})
+
+	t.Run("pod_resources_plus_workload_only_vpa_merges_into_every_pod", func(t *testing.T) {
+		s := NewMemoryStore()
+		id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("ns"), Name: new("pod-vpa")}.Build()
+		pol := pb.Policy_builder{
+			Id: id,
+			Scaling: []*pb.RecommenderDefinition{
+				pb.RecommenderDefinition_builder{Name: new("per_pod"), Type: new("Custom"), Mode: new("Active")}.Build(),
+				pb.RecommenderDefinition_builder{Name: new("vpa"), Type: new("VPA"), Mode: new("Active")}.Build(),
+			},
+		}.Build()
+		mustUpdatePolicy(t, s, "default", pol)
+
+		if err := s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
+			Id:              id,
+			RecommenderName: new("per_pod"),
+			Recommendation: pb.Recommendation_builder{
+				PodContainerResources: []*pb.PodContainerResource{
+					pb.PodContainerResource_builder{
+						PodName:            new("web-0"),
+						ContainerResources: pb.ContainerResource_builder{ContainerName: new("app"), Requests: map[string]string{"memory": "128Mi"}}.Build(),
+					}.Build(),
+				},
+			}.Build(),
+		}.Build()); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.UpdateRecommenderState(pb.UpdateRecommenderStateRequest_builder{
+			Id:              id,
+			RecommenderName: new("vpa"),
+			Recommendation: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					pb.ContainerResource_builder{ContainerName: new("app"), Requests: map[string]string{"cpu": "400m"}}.Build(),
+				},
+			}.Build(),
+		}.Build()); err != nil {
+			t.Fatal(err)
+		}
+
+		arb, ok := s.GetArbitratedRecommendation(id)
+		if !ok {
+			t.Fatal("GetArbitratedRecommendation() = false")
+		}
+		want := []*pb.PodContainerResource{
+			pb.PodContainerResource_builder{
+				PodName:            new("web-0"),
+				ContainerResources: pb.ContainerResource_builder{ContainerName: new("app"), Requests: map[string]string{"cpu": "400m", "memory": "128Mi"}}.Build(),
+			}.Build(),
+		}
+		if diff := cmp.Diff(want, arb.GetRecommendation().GetPodContainerResources(), protocmp.Transform()); diff != "" {
+			t.Errorf("PodContainerResources mismatch (-want +got):\n%s", diff)
+		}
+	})
 }

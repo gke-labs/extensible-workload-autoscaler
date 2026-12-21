@@ -62,6 +62,24 @@ type TimeWindow interface {
 	AddSample(sample Sample)
 }
 
+// DurableTimeWindow is implemented by time windows backed by a long-running
+// DecayingHistogram that should survive server restarts.
+type DurableTimeWindow interface {
+	TimeWindow
+	// HasData reports whether the window has accumulated non-empty histogram
+	// weight without cloning buckets. Must not mutate the window.
+	HasData() bool
+	// DurableHistogram returns a deep copy of the underlying decaying
+	// histogram, or nil if empty. Must not mutate the window.
+	DurableHistogram() *DecayingHistogram
+	// RestoreHistogram replaces the window's decaying histogram with a deep
+	// copy of h after verifying half-life and bucket size compatibility.
+	RestoreHistogram(h *DecayingHistogram) error
+	// IsExpired reports whether the histogram has decayed away or exceeded
+	// maxIdle as of now. Must not mutate the window.
+	IsExpired(now time.Time, maxIdle time.Duration) bool
+}
+
 // Series holds the state of a single metric stream
 type Series struct {
 	// The name of the resource this metric describes (e.g. "cpu" or "memory").

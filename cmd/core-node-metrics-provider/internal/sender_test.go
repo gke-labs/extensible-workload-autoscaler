@@ -48,15 +48,23 @@ func (r *recordingSend) sent() []string {
 	return append([]string(nil), r.names...)
 }
 
-// TestSenderDropsOldest checks that a full queue drops its oldest request.
+// TestSenderDropsOldest checks that a full queue drops its oldest request and
+// notifies onDropped with the evicted item.
 func TestSenderDropsOldest(t *testing.T) {
 	rec := &recordingSend{}
 	s := newSender(2, time.Second, rec.send)
+	var dropped []string
+	s.onDropped = func(req *pb.IngestMetricsRequest) {
+		dropped = append(dropped, req.GetClusterName())
+	}
 	for _, name := range []string{"a", "b", "c"} {
 		s.enqueue(testRequest(name)) // Must not block.
 	}
 	if got := s.dropped.Load(); got != 1 {
 		t.Errorf("dropped = %d, want 1", got)
+	}
+	if !slices.Equal(dropped, []string{"a"}) {
+		t.Errorf("onDropped = %v, want [a]", dropped)
 	}
 
 	// Shutting down flushes what's left: b and c, in order.
@@ -127,19 +135,21 @@ func TestSenderSendsQueuedOnShutdown(t *testing.T) {
 func TestSenderRetries(t *testing.T) {
 	unavailable := status.Error(codes.Unavailable, "")
 	tests := []struct {
-		name      string
-		errs      []error // The error of each send; nil once exhausted.
-		wantSends int
+		name        string
+		errs        []error // The error of each send; nil once exhausted.
+		wantSends   int
+		wantDropped bool
 	}{
 		{name: "success", wantSends: 1},
 		{name: "unavailable_then_success", errs: []error{unavailable, unavailable}, wantSends: 3},
 		{name: "deadline_exceeded_then_success", errs: []error{status.Error(codes.DeadlineExceeded, "")}, wantSends: 2},
-		{name: "not_found_not_retried", errs: []error{status.Error(codes.NotFound, "policy not found")}, wantSends: 1},
-		{name: "invalid_argument_not_retried", errs: []error{status.Error(codes.InvalidArgument, "")}, wantSends: 1},
+		{name: "not_found_not_retried", errs: []error{status.Error(codes.NotFound, "policy not found")}, wantSends: 1, wantDropped: true},
+		{name: "invalid_argument_not_retried", errs: []error{status.Error(codes.InvalidArgument, "")}, wantSends: 1, wantDropped: true},
 		{
-			name:      "gives_up_after_last_attempt",
-			errs:      []error{unavailable, unavailable, unavailable, unavailable, unavailable, unavailable},
-			wantSends: defaultRetryBackoff.Steps,
+			name:        "gives_up_after_last_attempt",
+			errs:        []error{unavailable, unavailable, unavailable, unavailable, unavailable, unavailable},
+			wantSends:   defaultRetryBackoff.Steps,
+			wantDropped: true,
 		},
 	}
 	for _, tc := range tests {
@@ -153,9 +163,24 @@ func TestSenderRetries(t *testing.T) {
 					}
 					return nil
 				})
-				s.sendWithRetry(t.Context(), testRequest("a"))
+				var dropped []*pb.IngestMetricsRequest
+				s.onDropped = func(req *pb.IngestMetricsRequest) {
+					dropped = append(dropped, req)
+				}
+				req := testRequest("a")
+				s.sendWithRetry(t.Context(), req)
 				if sends != tc.wantSends {
-					t.Errorf("sent %d times, want %d", sends, tc.wantSends)
+					t.Errorf("Sent %d times, want %d", sends, tc.wantSends)
+				}
+				wantDroppedCount := 0
+				if tc.wantDropped {
+					wantDroppedCount = 1
+				}
+				if len(dropped) != wantDroppedCount {
+					t.Errorf("onDropped called %d times, want %d", len(dropped), wantDroppedCount)
+				}
+				if tc.wantDropped && len(dropped) == 1 && dropped[0] != req {
+					t.Errorf("onDropped got %v, want %v", dropped[0], req)
 				}
 			})
 		})
@@ -173,9 +198,16 @@ func TestSenderRetryStopsOnCancel(t *testing.T) {
 			cancel()
 			return status.Error(codes.Unavailable, "")
 		})
+		dropped := 0
+		s.onDropped = func(*pb.IngestMetricsRequest) {
+			dropped++
+		}
 		s.sendWithRetry(ctx, testRequest("a"))
 		if sends != 1 {
-			t.Errorf("sent %d times, want 1", sends)
+			t.Errorf("Sent %d times, want 1", sends)
+		}
+		if dropped != 1 {
+			t.Errorf("onDropped called %d times on cancel, want 1", dropped)
 		}
 	})
 }

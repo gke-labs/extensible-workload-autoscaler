@@ -9,8 +9,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"k8s.io/apimachinery/pkg/util/wait"
-
-	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 )
 
 // defaultRetryBackoff is the backoff of the retries of a failed send: the
@@ -34,24 +32,25 @@ func retryable(err error) bool {
 	return false
 }
 
-// sender sends the IngestMetrics requests of the scrapers from a single
-// goroutine, so that scraping never waits on the Server. The requests wait in
-// a bounded queue: when it's full, the oldest request is dropped.
+// sender sends queued requests from a single goroutine, so that producers
+// (scrapers, event handlers) never wait on the Server. Requests wait in a
+// bounded queue: when it's full, the oldest request is dropped.
 //
 // A send that fails with a retryable error is retried with exponential
 // backoff, up to a number of attempts.
-type sender struct {
-	send         func(ctx context.Context, req *pb.IngestMetricsRequest) error
-	queue        chan *pb.IngestMetricsRequest
+type sender[T any] struct {
+	send         func(ctx context.Context, req T) error
+	onDropped    func(req T)
+	queue        chan T
 	flushTimeout time.Duration
 	backoff      wait.Backoff
 	dropped      atomic.Int64
 }
 
-func newSender(queueSize int, flushTimeout time.Duration, send func(ctx context.Context, req *pb.IngestMetricsRequest) error) *sender {
-	return &sender{
+func newSender[T any](queueSize int, flushTimeout time.Duration, send func(ctx context.Context, req T) error) *sender[T] {
+	return &sender[T]{
 		send:         send,
-		queue:        make(chan *pb.IngestMetricsRequest, queueSize),
+		queue:        make(chan T, queueSize),
 		flushTimeout: flushTimeout,
 		backoff:      defaultRetryBackoff,
 	}
@@ -59,7 +58,7 @@ func newSender(queueSize int, flushTimeout time.Duration, send func(ctx context.
 
 // enqueue queues a request without blocking. If the queue is full, the oldest
 // request is dropped to make room. It is safe for concurrent use.
-func (s *sender) enqueue(req *pb.IngestMetricsRequest) {
+func (s *sender[T]) enqueue(req T) {
 	for {
 		select {
 		case s.queue <- req:
@@ -67,9 +66,12 @@ func (s *sender) enqueue(req *pb.IngestMetricsRequest) {
 		default:
 		}
 		select {
-		case <-s.queue:
+		case old := <-s.queue:
 			n := s.dropped.Add(1)
 			slog.Warn("Send queue full: dropped the oldest request", "droppedTotal", n)
+			if s.onDropped != nil {
+				s.onDropped(old)
+			}
 		default:
 		}
 	}
@@ -77,7 +79,7 @@ func (s *sender) enqueue(req *pb.IngestMetricsRequest) {
 
 // run sends the queued requests, in order, until the context is cancelled.
 // It then sends the requests left in the queue, for up to flushTimeout.
-func (s *sender) run(ctx context.Context) {
+func (s *sender[T]) run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -97,7 +99,7 @@ func (s *sender) run(ctx context.Context) {
 
 // sendWithRetry sends a request, retrying it with s.backoff while the error
 // is retryable, until the last attempt or until the context is done.
-func (s *sender) sendWithRetry(ctx context.Context, req *pb.IngestMetricsRequest) {
+func (s *sender[T]) sendWithRetry(ctx context.Context, req T) {
 	attempts := 0
 	err := wait.ExponentialBackoffWithContext(ctx, s.backoff, func(ctx context.Context) (bool, error) {
 		attempts++
@@ -113,14 +115,19 @@ func (s *sender) sendWithRetry(ctx context.Context, req *pb.IngestMetricsRequest
 		}
 	})
 	// A request dropped on shutdown isn't a failure.
-	if err != nil && ctx.Err() == nil {
-		slog.Error("Failed to send batch", "attempts", attempts, "error", err)
+	if err != nil {
+		if ctx.Err() == nil {
+			slog.Error("Failed to send batch", "attempts", attempts, "error", err)
+		}
+		if s.onDropped != nil {
+			s.onDropped(req)
+		}
 	}
 }
 
 // flush sends the given requests, then the requests left in the queue, for up
 // to flushTimeout.
-func (s *sender) flush(first ...*pb.IngestMetricsRequest) {
+func (s *sender[T]) flush(first ...T) {
 	ctx, cancel := context.WithTimeout(context.Background(), s.flushTimeout)
 	defer cancel()
 	for _, req := range first {

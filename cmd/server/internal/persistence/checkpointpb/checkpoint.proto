@@ -1,0 +1,72 @@
+edition = "2024";
+
+package xas.server.persistence;
+
+import "api/server/v1alpha/server.proto";
+import "google/protobuf/duration.proto";
+import "google/protobuf/timestamp.proto";
+
+option go_package = "github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/persistence/checkpointpb";
+
+// StoreMetadata is written once at <prefix>/metadata.pb to guard immutable
+// deployment parameters (such as num_shards) across restarts.
+message StoreMetadata {
+  uint32 schema_version = 1;
+  uint32 num_shards = 2;
+  uint32 hash_version = 3;
+}
+
+// VShardCheckpoint persists all durable state of a single virtual shard at
+// <prefix>/vshards/<id:04d>/state.pb.gz.
+message VShardCheckpoint {
+  uint32 schema_version = 1;
+  uint32 vshard_id = 2;
+  google.protobuf.Timestamp created_at = 3;
+  repeated PolicyCheckpoint policies = 4;
+}
+
+// PolicyCheckpoint persists the durable histograms and pod lifecycle events of
+// a single ScalingPolicy.
+message PolicyCheckpoint {
+  xas.server.v1alpha.PolicyId id = 1;
+  repeated MetricCheckpoint metrics = 2;
+  // Set when this policy was still unattached (hydrated-only) at checkpoint
+  // time, so orphan_retention is not reset across repeated restarts.
+  google.protobuf.Timestamp orphaned_since = 3;
+  // Active pod lifecycle events retained within event_retention.
+  repeated xas.server.v1alpha.PodEvent events = 4;
+}
+
+// MetricCheckpoint persists durable decaying histograms of a single metric
+// definition.
+message MetricCheckpoint {
+  string name = 1;
+  string owner = 2;
+  // Full metric definition compared via proto.Equal on hydration.
+  xas.server.v1alpha.MetricDefinition definition = 3;
+  string resource_name = 4;
+  string sample_type = 5;
+  // Set for per-series decaying histograms.
+  repeated SeriesCheckpoint series = 6;
+  // Preserved if this metric remained unattached (e.g. waiting for a
+  // recommender to register its owned metrics) at checkpoint time.
+  google.protobuf.Timestamp orphaned_since = 7;
+}
+
+// SeriesCheckpoint persists one series' decaying histogram and liveness metadata.
+message SeriesCheckpoint {
+  map<string, string> labels = 1;
+  google.protobuf.Timestamp last_raw_timestamp = 2;
+  google.protobuf.Duration last_raw_window = 3;
+  google.protobuf.Timestamp last_ingested = 4;
+  HistogramCheckpoint histogram = 5;
+}
+
+// HistogramCheckpoint serializes model.DecayingHistogram.
+message HistogramCheckpoint {
+  google.protobuf.Duration half_life = 1;
+  double bucket_size = 2;
+  google.protobuf.Timestamp reference_time = 3;
+  double total_weight = 4;
+  map<int64, double> buckets = 5;
+}

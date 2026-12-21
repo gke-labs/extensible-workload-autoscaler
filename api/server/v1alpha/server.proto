@@ -65,6 +65,23 @@ service XASServer {
   // --- Ingestion (Agent -> Server) ---
   // Push raw metric samples from an Agent (Node).
   rpc IngestMetrics(IngestMetricsRequest) returns (IngestMetricsResponse);
+
+  // --- Lifecycle Events (Built-in Provider <-> Server <-> Recommender) ---
+  // Push discrete pod lifecycle events observed for managed policies.
+  // Idempotent on PodEvent.id; the server retains the latest active event per
+  // (pod_name, container_name, event_type).
+  rpc IngestEvents(IngestEventsRequest) returns (IngestEventsResponse);
+
+  // List active (non-expired) pod lifecycle events for a policy, coalesced to
+  // the latest per (pod_name, container_name, event_type) and ordered by
+  // (timestamp, id), using cursor pagination.
+  rpc ListEvents(ListEventsRequest) returns (ListEventsResponse);
+
+  // Stream pod lifecycle events for all policies in a cluster.
+  // On connect, the server streams active events in bounded chunks followed by
+  // a synced marker, then streams newly accepted events and policy deletions
+  // incrementally.
+  rpc WatchEvents(WatchEventsRequest) returns (stream WatchEventsResponse);
 }
 
 // =============================================================================
@@ -696,4 +713,145 @@ message Histogram {
 message IngestMetricsResponse { 
   // Whether ingestion was successful.
   bool success = 1; 
+}
+
+// --- Lifecycle Events ---
+
+// IngestEventsRequest pushes a batch of pod lifecycle events to the Server.
+message IngestEventsRequest {
+  // The cluster name where the events originated.
+  string cluster_name = 1 [(google.api.field_behavior) = REQUIRED];
+  // Events grouped by policy.
+  repeated PolicyEventBatch policy_events = 2 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// PolicyEventBatch groups lifecycle events belonging to a single policy.
+message PolicyEventBatch {
+  // The namespace of the policy.
+  string namespace = 1 [(google.api.field_behavior) = REQUIRED];
+  // The name of the policy.
+  string name = 2 [(google.api.field_behavior) = REQUIRED];
+  // Lifecycle events observed for pods of this policy.
+  repeated PodEvent events = 3 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// IngestEventsResponse acknowledges event ingestion.
+message IngestEventsResponse {
+  // Number of new (non-duplicate) events accepted.
+  int32 accepted = 1;
+}
+
+// ListEventsRequest retrieves active pod lifecycle events for a single policy
+// using cursor pagination.
+message ListEventsRequest {
+  // The policy to list events for.
+  PolicyId id = 1 [(google.api.field_behavior) = REQUIRED];
+  // Maximum number of events to return. Unset or 0 uses the server default.
+  int32 page_size = 2 [(google.api.field_behavior) = OPTIONAL];
+  // Opaque cursor returned by a previous ListEventsResponse.
+  string page_token = 3 [(google.api.field_behavior) = OPTIONAL];
+}
+
+// ListEventsResponse contains one page of active pod lifecycle events.
+message ListEventsResponse {
+  // Active (non-expired) pod lifecycle events, ordered by (timestamp, id).
+  repeated PodEvent events = 1;
+  // Server's current retention window for pod lifecycle events.
+  google.protobuf.Duration event_retention = 2;
+  // Token for the next page; empty on the last page.
+  string next_page_token = 3;
+}
+
+// WatchEventsRequest subscribes to pod lifecycle events for all policies in
+// the requested cluster.
+message WatchEventsRequest {
+  string cluster_name = 1 [(google.api.field_behavior) = REQUIRED];
+}
+
+// WatchEventsResponse is streamed by WatchEvents.
+//
+// Protocol:
+//   1. Upon opening a stream, the server sends zero or more `added` batches
+//      covering all active events in the cluster (chunked per policy to stay
+//      bounded under gRPC message size limits), followed by a `synced` marker.
+//   2. Thereafter, the server sends `added` deltas whenever newer events are
+//      accepted (or hydrated events attach to a newly created policy), and
+//      `policy_deleted` when a policy is deleted.
+//   3. Clients should coalesce events by (pod_name, container_name, event_type)
+//      keeping the latest timestamp (ignoring duplicate `id`s and breaking
+//      timestamp ties deterministically by higher `id`), expire cached events
+//      locally using `event_retention`, and replace their cache on reconnect
+//      once `synced` is received.
+//   4. When the server reloads `event_retention` live, it may send a
+//      WatchEventsResponse with only `event_retention` populated (no `event`
+//      oneof); clients should update their local retention and expire stale
+//      entries immediately.
+message WatchEventsResponse {
+  // Server's current retention window for pod lifecycle events so clients can
+  // expire cached events locally.
+  google.protobuf.Duration event_retention = 1;
+
+  oneof event {
+    // One or more active events for a single policy (initial sync chunk or
+    // incremental delta).
+    PolicyEventsAdded added = 2;
+    // Marks the end of the initial snapshot on a newly opened stream.
+    WatchEventsSynced synced = 3;
+    // Reports that a policy was deleted and its cached events should be dropped.
+    PolicyId policy_deleted = 4;
+  }
+}
+
+// PolicyEventsAdded carries a batch of pod lifecycle events for one policy.
+message PolicyEventsAdded {
+  PolicyId id = 1;
+  repeated PodEvent events = 2;
+}
+
+// WatchEventsSynced marks the completion of the initial WatchEvents snapshot.
+message WatchEventsSynced {}
+
+// PodEvent represents a discrete, recommender-agnostic historical pod or
+// container lifecycle fact (currently OOMKills; extensible via `details` for
+// future historical events).
+//
+// For each policy, the server retains only the latest active event per
+// (pod_name, container_name, event_type) within `event_retention`.
+message PodEvent {
+  // Deterministic idempotency key used to deduplicate collector resyncs and
+  // retries (e.g. "<pod_uid>/<container>/oom/<container_id_or_finished_at>").
+  string id = 1 [(google.api.field_behavior) = REQUIRED];
+  // When the event occurred (e.g. Terminated.FinishedAt).
+  google.protobuf.Timestamp timestamp = 2 [(google.api.field_behavior) = REQUIRED];
+  // Name of the pod.
+  string pod_name = 3 [(google.api.field_behavior) = REQUIRED];
+  // UID of the pod, if known.
+  string pod_uid = 4 [(google.api.field_behavior) = OPTIONAL];
+  // Node where the pod was scheduled, if known.
+  string node_name = 5 [(google.api.field_behavior) = OPTIONAL];
+
+  // Event-specific details; the scope (pod vs container) is defined by the
+  // concrete variant.
+  oneof details {
+    // Container-scoped: a container was terminated due to out-of-memory.
+    OOMKilledEvent oom_killed = 10;
+  }
+}
+
+// OOMKilledEvent records a container termination caused by out-of-memory.
+message OOMKilledEvent {
+  // Name of the OOM-killed container.
+  string container_name = 1 [(google.api.field_behavior) = REQUIRED];
+  // Container memory limit at the time of OOM (0 if unset).
+  int64 container_memory_limit_bytes = 2 [(google.api.field_behavior) = OPTIONAL];
+  // Pod-level memory limit at the time of OOM (0 if unset).
+  int64 pod_memory_limit_bytes = 3 [(google.api.field_behavior) = OPTIONAL];
+  // Last observed container memory working set on the node before OOM (0 if unknown).
+  int64 memory_usage_bytes = 4 [(google.api.field_behavior) = OPTIONAL];
+  // Container exit code (typically 137).
+  int32 exit_code = 5 [(google.api.field_behavior) = OPTIONAL];
+  // Container memory request at the time of OOM (0 if unset).
+  int64 container_memory_request_bytes = 6 [(google.api.field_behavior) = OPTIONAL];
+  // Pod-level memory request at the time of OOM (0 if unset).
+  int64 pod_memory_request_bytes = 7 [(google.api.field_behavior) = OPTIONAL];
 }

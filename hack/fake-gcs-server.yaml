@@ -1,0 +1,61 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fake-gcs-server
+  namespace: xas-system
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: fake-gcs-server
+  template:
+    metadata:
+      labels:
+        app: fake-gcs-server
+    spec:
+      initContainers:
+        - name: init-bucket
+          image: busybox:1.37
+          command: ["sh", "-c", "mkdir -p /data/xas"]
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      containers:
+        - name: fake-gcs-server
+          image: fsouza/fake-gcs-server:1.56.1
+          args:
+            - "-scheme=http"
+            - "-port=4443"
+            - "-external-url=http://fake-gcs-server.xas-system.svc.cluster.local:4443"
+            - "-backend=filesystem"
+            - "-filesystem-root=/data"
+          ports:
+            - name: http
+              containerPort: 4443
+          readinessProbe:
+            httpGet:
+              path: /storage/v1/b/xas
+              port: 4443
+            initialDelaySeconds: 1
+            periodSeconds: 2
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          emptyDir: {}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fake-gcs-server
+  namespace: xas-system
+spec:
+  selector:
+    app: fake-gcs-server
+  ports:
+    - name: http
+      port: 4443
+      targetPort: 4443

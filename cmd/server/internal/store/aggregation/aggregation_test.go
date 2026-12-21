@@ -502,3 +502,72 @@ func TestRateTemporalTimeWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestRestoreHistogramCompatibility(t *testing.T) {
+	makeHist := func(halfLife time.Duration, bucketSize float64) *model.DecayingHistogram {
+		h, err := model.NewDecayingHistogram(t0, halfLife, bucketSize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.Add(5.0, t0)
+		return h
+	}
+
+	for _, tc := range []struct {
+		name    string
+		hist    *model.DecayingHistogram
+		wantErr bool
+	}{
+		{name: "matching", hist: makeHist(time.Hour, 1.0), wantErr: false},
+		{name: "nil_histogram", hist: nil, wantErr: true},
+		{name: "half_life_mismatch", hist: makeHist(2*time.Hour, 1.0), wantErr: true},
+		{name: "bucket_size_mismatch", hist: makeHist(time.Hour, 2.0), wantErr: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w, err := NewDecayingDistributionTimeWindow(time.Hour, &DecayingDistribution{BucketSize: 1.0, Percentile: 0.9})
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = w.RestoreHistogram(tc.hist)
+			if gotErr := err != nil; gotErr != tc.wantErr {
+				t.Errorf("RestoreHistogram() error = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestAddControlMetricDeterministicOrder(t *testing.T) {
+	makeCM := func() *pb.ControlMetrics {
+		cm := pb.ControlMetrics_builder{
+			Values:              make(map[string]float64),
+			PodMetrics:          make(map[string]*pb.MetricValues),
+			PodContainerMetrics: make(map[string]*pb.ContainerMetrics),
+			ContainerMetrics: pb.ContainerMetrics_builder{
+				ContainerMetrics: make(map[string]*pb.MetricValues),
+			}.Build(),
+		}.Build()
+		AddControlMetric(cm, "memory", []*SeriesAggregate{
+			{labels: map[string]string{label.Container: "app", label.Hostname: "node-b"}, sample: model.Sample{Value: 200}},
+			{labels: map[string]string{label.Hostname: "node-a", label.Container: "app"}, sample: model.Sample{Value: 100}},
+		})
+		AddControlMetric(cm, "cpu", []*SeriesAggregate{
+			{labels: map[string]string{label.Container: "sidecar", label.Hostname: "node-b"}, sample: model.Sample{Value: 0.2}},
+			{labels: map[string]string{label.Hostname: "node-a", label.Container: "app"}, sample: model.Sample{Value: 0.1}},
+		})
+		return cm
+	}
+
+	first := makeCM()
+	for range 25 {
+		got := makeCM()
+		if diff := cmp.Diff(first, got, protocmp.Transform()); diff != "" {
+			t.Fatalf("AddControlMetric() produced non-deterministic proto ordering (-first +got):\n%s", diff)
+		}
+	}
+	if len(first.GetLabelledMetrics()) != 4 {
+		t.Fatalf("len(LabelledMetrics) = %d, want 4", len(first.GetLabelledMetrics()))
+	}
+	if first.GetLabelledMetrics()[0].GetName() != "cpu" || first.GetLabelledMetrics()[0].GetLabels()[0].GetKey() != label.Hostname {
+		t.Errorf("Expected sorted (name, label key) order, got %+v", first.GetLabelledMetrics()[0])
+	}
+}

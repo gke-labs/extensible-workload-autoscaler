@@ -33,6 +33,9 @@ const (
 	XASServer_GetArbitratedRecommendation_FullMethodName    = "/xas.server.v1alpha.XASServer/GetArbitratedRecommendation"
 	XASServer_WatchArbitratedRecommendations_FullMethodName = "/xas.server.v1alpha.XASServer/WatchArbitratedRecommendations"
 	XASServer_IngestMetrics_FullMethodName                  = "/xas.server.v1alpha.XASServer/IngestMetrics"
+	XASServer_IngestEvents_FullMethodName                   = "/xas.server.v1alpha.XASServer/IngestEvents"
+	XASServer_ListEvents_FullMethodName                     = "/xas.server.v1alpha.XASServer/ListEvents"
+	XASServer_WatchEvents_FullMethodName                    = "/xas.server.v1alpha.XASServer/WatchEvents"
 )
 
 // XASServerClient is the client API for XASServer service.
@@ -82,6 +85,20 @@ type XASServerClient interface {
 	// --- Ingestion (Agent -> Server) ---
 	// Push raw metric samples from an Agent (Node).
 	IngestMetrics(ctx context.Context, in *IngestMetricsRequest, opts ...grpc.CallOption) (*IngestMetricsResponse, error)
+	// --- Lifecycle Events (Built-in Provider <-> Server <-> Recommender) ---
+	// Push discrete pod lifecycle events observed for managed policies.
+	// Idempotent on PodEvent.id; the server retains the latest active event per
+	// (pod_name, container_name, event_type).
+	IngestEvents(ctx context.Context, in *IngestEventsRequest, opts ...grpc.CallOption) (*IngestEventsResponse, error)
+	// List active (non-expired) pod lifecycle events for a policy, coalesced to
+	// the latest per (pod_name, container_name, event_type) and ordered by
+	// (timestamp, id), using cursor pagination.
+	ListEvents(ctx context.Context, in *ListEventsRequest, opts ...grpc.CallOption) (*ListEventsResponse, error)
+	// Stream pod lifecycle events for all policies in a cluster.
+	// On connect, the server streams active events in bounded chunks followed by
+	// a synced marker, then streams newly accepted events and policy deletions
+	// incrementally.
+	WatchEvents(ctx context.Context, in *WatchEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchEventsResponse], error)
 }
 
 type xASServerClient struct {
@@ -240,6 +257,45 @@ func (c *xASServerClient) IngestMetrics(ctx context.Context, in *IngestMetricsRe
 	return out, nil
 }
 
+func (c *xASServerClient) IngestEvents(ctx context.Context, in *IngestEventsRequest, opts ...grpc.CallOption) (*IngestEventsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(IngestEventsResponse)
+	err := c.cc.Invoke(ctx, XASServer_IngestEvents_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *xASServerClient) ListEvents(ctx context.Context, in *ListEventsRequest, opts ...grpc.CallOption) (*ListEventsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListEventsResponse)
+	err := c.cc.Invoke(ctx, XASServer_ListEvents_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *xASServerClient) WatchEvents(ctx context.Context, in *WatchEventsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[WatchEventsResponse], error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	stream, err := c.cc.NewStream(ctx, &XASServer_ServiceDesc.Streams[2], XASServer_WatchEvents_FullMethodName, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	x := &grpc.GenericClientStream[WatchEventsRequest, WatchEventsResponse]{ClientStream: stream}
+	if err := x.ClientStream.SendMsg(in); err != nil {
+		return nil, err
+	}
+	if err := x.ClientStream.CloseSend(); err != nil {
+		return nil, err
+	}
+	return x, nil
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type XASServer_WatchEventsClient = grpc.ServerStreamingClient[WatchEventsResponse]
+
 // XASServerServer is the server API for XASServer service.
 // All implementations must embed UnimplementedXASServerServer
 // for forward compatibility.
@@ -287,6 +343,20 @@ type XASServerServer interface {
 	// --- Ingestion (Agent -> Server) ---
 	// Push raw metric samples from an Agent (Node).
 	IngestMetrics(context.Context, *IngestMetricsRequest) (*IngestMetricsResponse, error)
+	// --- Lifecycle Events (Built-in Provider <-> Server <-> Recommender) ---
+	// Push discrete pod lifecycle events observed for managed policies.
+	// Idempotent on PodEvent.id; the server retains the latest active event per
+	// (pod_name, container_name, event_type).
+	IngestEvents(context.Context, *IngestEventsRequest) (*IngestEventsResponse, error)
+	// List active (non-expired) pod lifecycle events for a policy, coalesced to
+	// the latest per (pod_name, container_name, event_type) and ordered by
+	// (timestamp, id), using cursor pagination.
+	ListEvents(context.Context, *ListEventsRequest) (*ListEventsResponse, error)
+	// Stream pod lifecycle events for all policies in a cluster.
+	// On connect, the server streams active events in bounded chunks followed by
+	// a synced marker, then streams newly accepted events and policy deletions
+	// incrementally.
+	WatchEvents(*WatchEventsRequest, grpc.ServerStreamingServer[WatchEventsResponse]) error
 	mustEmbedUnimplementedXASServerServer()
 }
 
@@ -335,6 +405,15 @@ func (UnimplementedXASServerServer) WatchArbitratedRecommendations(*WatchArbitra
 }
 func (UnimplementedXASServerServer) IngestMetrics(context.Context, *IngestMetricsRequest) (*IngestMetricsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method IngestMetrics not implemented")
+}
+func (UnimplementedXASServerServer) IngestEvents(context.Context, *IngestEventsRequest) (*IngestEventsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method IngestEvents not implemented")
+}
+func (UnimplementedXASServerServer) ListEvents(context.Context, *ListEventsRequest) (*ListEventsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListEvents not implemented")
+}
+func (UnimplementedXASServerServer) WatchEvents(*WatchEventsRequest, grpc.ServerStreamingServer[WatchEventsResponse]) error {
+	return status.Error(codes.Unimplemented, "method WatchEvents not implemented")
 }
 func (UnimplementedXASServerServer) mustEmbedUnimplementedXASServerServer() {}
 func (UnimplementedXASServerServer) testEmbeddedByValue()                   {}
@@ -577,6 +656,53 @@ func _XASServer_IngestMetrics_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _XASServer_IngestEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(IngestEventsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(XASServerServer).IngestEvents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: XASServer_IngestEvents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(XASServerServer).IngestEvents(ctx, req.(*IngestEventsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _XASServer_ListEvents_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListEventsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(XASServerServer).ListEvents(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: XASServer_ListEvents_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(XASServerServer).ListEvents(ctx, req.(*ListEventsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _XASServer_WatchEvents_Handler(srv interface{}, stream grpc.ServerStream) error {
+	m := new(WatchEventsRequest)
+	if err := stream.RecvMsg(m); err != nil {
+		return err
+	}
+	return srv.(XASServerServer).WatchEvents(m, &grpc.GenericServerStream[WatchEventsRequest, WatchEventsResponse]{ServerStream: stream})
+}
+
+// This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
+type XASServer_WatchEventsServer = grpc.ServerStreamingServer[WatchEventsResponse]
+
 // XASServer_ServiceDesc is the grpc.ServiceDesc for XASServer service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -628,6 +754,14 @@ var XASServer_ServiceDesc = grpc.ServiceDesc{
 			MethodName: "IngestMetrics",
 			Handler:    _XASServer_IngestMetrics_Handler,
 		},
+		{
+			MethodName: "IngestEvents",
+			Handler:    _XASServer_IngestEvents_Handler,
+		},
+		{
+			MethodName: "ListEvents",
+			Handler:    _XASServer_ListEvents_Handler,
+		},
 	},
 	Streams: []grpc.StreamDesc{
 		{
@@ -638,6 +772,11 @@ var XASServer_ServiceDesc = grpc.ServiceDesc{
 		{
 			StreamName:    "WatchArbitratedRecommendations",
 			Handler:       _XASServer_WatchArbitratedRecommendations_Handler,
+			ServerStreams: true,
+		},
+		{
+			StreamName:    "WatchEvents",
+			Handler:       _XASServer_WatchEvents_Handler,
 			ServerStreams: true,
 		},
 	},

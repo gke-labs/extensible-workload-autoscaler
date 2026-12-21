@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/podevent"
 )
 
 const (
@@ -90,4 +91,69 @@ func decodePageToken(token, clusterName string) (*pageCursor, error) {
 		return nil, status.Errorf(codes.InvalidArgument, "page_token was issued for a different cluster_name")
 	}
 	return &c, nil
+}
+
+type eventPageCursor struct {
+	Cluster       string `json:"c"`
+	Namespace     string `json:"ns"`
+	Name          string `json:"n"`
+	Seconds       int64  `json:"s"`
+	Nanos         int32  `json:"ns_t"`
+	EventID       string `json:"id"`
+	PodName       string `json:"p"`
+	ContainerName string `json:"cn,omitempty"`
+	Kind          uint32 `json:"k"`
+}
+
+func (c eventPageCursor) encode() (string, error) {
+	b, err := json.Marshal(c)
+	if err != nil {
+		return "", err
+	}
+	return base64.URLEncoding.EncodeToString(b), nil
+}
+
+func decodeEventPageToken(token string, id *pb.PolicyId) (*eventPageCursor, error) {
+	if token == "" {
+		return nil, nil
+	}
+	b, err := base64.URLEncoding.DecodeString(token)
+	if err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid page_token")
+	}
+	var c eventPageCursor
+	if err := json.Unmarshal(b, &c); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid page_token")
+	}
+	if c.EventID == "" || c.PodName == "" || c.Nanos < 0 || c.Nanos >= 1_000_000_000 {
+		return nil, status.Errorf(codes.InvalidArgument, "invalid page_token")
+	}
+	if c.Cluster != id.GetClusterName() || c.Namespace != id.GetNamespace() || c.Name != id.GetName() {
+		return nil, status.Errorf(codes.InvalidArgument, "page_token was issued for a different policy")
+	}
+	return &c, nil
+}
+
+// eventStartIndex returns the index of the first event sorted after cursor in
+// events, which must be sorted by podevent.Compare.
+func eventStartIndex(events []*pb.PodEvent, cursor *eventPageCursor) int {
+	if cursor == nil {
+		return 0
+	}
+	i, found := slices.BinarySearchFunc(events, cursor, func(e *pb.PodEvent, c *eventPageCursor) int {
+		ts := e.GetTimestamp()
+		k := podevent.SlotKeyFor(e)
+		return cmp.Or(
+			cmp.Compare(ts.GetSeconds(), c.Seconds),
+			cmp.Compare(ts.GetNanos(), c.Nanos),
+			cmp.Compare(e.GetId(), c.EventID),
+			cmp.Compare(k.PodName, c.PodName),
+			cmp.Compare(k.ContainerName, c.ContainerName),
+			cmp.Compare(k.Kind, c.Kind),
+		)
+	})
+	if found {
+		return i + 1
+	}
+	return i
 }

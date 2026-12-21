@@ -277,6 +277,64 @@ func TestDecayingHistogram_EdgeCases(t *testing.T) {
 			t.Errorf("Expected 0 weight after massive decay, got %v", h.TotalWeight)
 		}
 	})
+
+	t.Run("far_past_sample_does_not_insert_zero_bucket", func(t *testing.T) {
+		h, err := NewDecayingHistogram(start, 10*time.Second, 1.0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tNow := start.Add(24 * time.Hour)
+		h.Add(5.0, tNow)
+		// 24h earlier on a 10s half-life underflows 2^(-8640) to 0.0; must be dropped.
+		h.Add(99.0, start)
+
+		if _, exists := h.Buckets[99]; exists {
+			t.Errorf("Far-past sample inserted bucket 99 with weight %v, want absent", h.Buckets[99])
+		}
+		if _, err := RestoreDecayingHistogram(h.HalfLife, h.BucketSize, h.ReferenceTime, h.TotalWeight, h.Buckets); err != nil {
+			t.Errorf("RestoreDecayingHistogram() after far-past Add error = %v, want nil", err)
+		}
+	})
+
+	t.Run("multi_step_decay_prunes_buckets_and_resets_total_weight", func(t *testing.T) {
+		h, err := NewDecayingHistogram(start, time.Minute, 1.0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.Add(5.0, start)
+
+		// Two 10-half-life steps each have decayFactor = 2^-10 > 1e-6, while
+		// the combined weight 2^-20 < 1e-6 prunes bucket 5. TotalWeight must
+		// drop to 0 alongside the empty Buckets map.
+		t1 := start.Add(10 * time.Minute)
+		h.Percentile(0.9, t1)
+		t2 := t1.Add(10 * time.Minute)
+		if got := h.Percentile(0.9, t2); got != 0 {
+			t.Errorf("Percentile() after multi-step decay = %v, want 0", got)
+		}
+		if len(h.Buckets) != 0 {
+			t.Errorf("Buckets after multi-step decay = %v, want empty", h.Buckets)
+		}
+		if h.TotalWeight != 0 {
+			t.Errorf("TotalWeight after multi-step decay = %v, want 0", h.TotalWeight)
+		}
+
+		// When an outlier bucket is pruned while another bucket survives,
+		// TotalWeight must equal the surviving bucket weight (no ghost weight).
+		h2, err := NewDecayingHistogram(start, time.Minute, 1.0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h2.Add(100.0, start)
+		h2.Add(5.0, start.Add(15*time.Minute))
+		// Advance 6 more half-lives: bucket 100 (21 half-lives old) is pruned,
+		// bucket 5 (6 half-lives old) survives with weight 2^-6.
+		h2.Percentile(0.9, start.Add(21*time.Minute))
+		wantWeight := math.Pow(0.5, 6)
+		if math.Abs(h2.TotalWeight-wantWeight) > 1e-12 {
+			t.Errorf("TotalWeight after outlier prune = %v, want %v", h2.TotalWeight, wantWeight)
+		}
+	})
 }
 
 func TestNewDecayingHistogram(t *testing.T) {
@@ -344,6 +402,184 @@ func TestNewDecayingHistogram(t *testing.T) {
 			}
 			if h.HalfLife != tc.halfLife {
 				t.Errorf("HalfLife = %v, want %v", h.HalfLife, tc.halfLife)
+			}
+		})
+	}
+}
+
+func TestDecayingHistogramClone(t *testing.T) {
+	var nilHist *DecayingHistogram
+	if got := nilHist.Clone(); got != nil {
+		t.Fatalf("Clone(nil) = %v, want nil", got)
+	}
+
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	h, err := NewDecayingHistogram(t0, time.Hour, 0.5)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Add(1.2, t0)
+
+	cp := h.Clone()
+	cp.Buckets[2] = 99
+	cp.TotalWeight = 99
+	if h.Buckets[2] != 1.0 || h.TotalWeight != 1.0 {
+		t.Errorf("Mutating clone affected original: buckets=%v totalWeight=%v", h.Buckets, h.TotalWeight)
+	}
+}
+
+func TestDecayingHistogramIsExpired(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	makeLive := func(halfLife time.Duration, ref time.Time) *DecayingHistogram {
+		return &DecayingHistogram{
+			HalfLife:      halfLife,
+			BucketSize:    1,
+			Buckets:       map[int]float64{1: 1.0},
+			ReferenceTime: ref,
+			TotalWeight:   1.0,
+		}
+	}
+
+	for _, tc := range []struct {
+		name    string
+		h       *DecayingHistogram
+		now     time.Time
+		maxIdle time.Duration
+		want    bool
+	}{
+		{name: "nil", h: nil, now: t0, maxIdle: time.Hour, want: true},
+		{name: "empty_buckets", h: &DecayingHistogram{HalfLife: time.Hour, ReferenceTime: t0, TotalWeight: 1}, now: t0, maxIdle: time.Hour, want: true},
+		{name: "zero_weight", h: &DecayingHistogram{HalfLife: time.Hour, ReferenceTime: t0, Buckets: map[int]float64{1: 1}}, now: t0, maxIdle: time.Hour, want: true},
+		{name: "zero_ref_time_with_positive_weight", h: makeLive(time.Hour, time.Time{}), now: t0, maxIdle: time.Hour, want: true},
+		{name: "non_positive_half_life_even_when_now_equals_ref", h: makeLive(0, t0), now: t0, maxIdle: time.Hour, want: true},
+		{name: "future_ref_time_not_expired", h: makeLive(time.Hour, t0.Add(time.Minute)), now: t0, maxIdle: time.Hour, want: false},
+		{name: "within_max_idle_and_decay", h: makeLive(time.Hour, t0), now: t0.Add(time.Hour), maxIdle: time.Hour, want: false},
+		{name: "past_max_idle", h: makeLive(24*time.Hour, t0), now: t0.Add(time.Hour + time.Second), maxIdle: time.Hour, want: true},
+		{name: "decayed_below_threshold", h: makeLive(time.Minute, t0), now: t0.Add(25 * time.Minute), maxIdle: 24 * time.Hour, want: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.h.IsExpired(tc.now, tc.maxIdle); got != tc.want {
+				t.Errorf("IsExpired() = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestRestoreDecayingHistogram(t *testing.T) {
+	t0 := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name        string
+		halfLife    time.Duration
+		bucketSize  float64
+		refTime     time.Time
+		totalWeight float64
+		buckets     map[int]float64
+		wantErr     bool
+	}{
+		{
+			name:        "valid",
+			halfLife:    time.Hour,
+			bucketSize:  0.1,
+			refTime:     t0,
+			totalWeight: 2.5,
+			buckets:     map[int]float64{1: 1.0, 2: 1.5},
+		},
+		{
+			name:        "negative_total_weight",
+			halfLife:    time.Hour,
+			bucketSize:  0.1,
+			refTime:     t0,
+			totalWeight: -1,
+			wantErr:     true,
+		},
+		{
+			name:        "nan_total_weight",
+			halfLife:    time.Hour,
+			bucketSize:  0.1,
+			refTime:     t0,
+			totalWeight: math.NaN(),
+			wantErr:     true,
+		},
+		{
+			name:        "zero_ref_time_with_positive_weight",
+			halfLife:    time.Hour,
+			bucketSize:  0.1,
+			refTime:     time.Time{},
+			totalWeight: 1.0,
+			buckets:     map[int]float64{1: 1.0},
+			wantErr:     true,
+		},
+		{
+			name:        "zero_bucket_weight",
+			halfLife:    time.Hour,
+			bucketSize:  0.1,
+			refTime:     t0,
+			totalWeight: 1.0,
+			buckets:     map[int]float64{1: 0},
+			wantErr:     true,
+		},
+		{
+			name:        "negative_bucket_weight",
+			halfLife:    time.Hour,
+			bucketSize:  0.1,
+			refTime:     t0,
+			totalWeight: 1.0,
+			buckets:     map[int]float64{1: -0.5},
+			wantErr:     true,
+		},
+		{
+			name:        "inf_bucket_weight",
+			halfLife:    time.Hour,
+			bucketSize:  0.1,
+			refTime:     t0,
+			totalWeight: 1.0,
+			buckets:     map[int]float64{1: math.Inf(1)},
+			wantErr:     true,
+		},
+		{
+			name:        "empty_buckets_with_positive_weight",
+			halfLife:    time.Hour,
+			bucketSize:  0.1,
+			refTime:     t0,
+			totalWeight: 1.0,
+			buckets:     map[int]float64{},
+			wantErr:     true,
+		},
+		{
+			name:        "non_empty_buckets_with_zero_weight",
+			halfLife:    time.Hour,
+			bucketSize:  0.1,
+			refTime:     t0,
+			totalWeight: 0,
+			buckets:     map[int]float64{1: 1.0},
+			wantErr:     true,
+		},
+		{
+			name:        "mismatched_total_weight",
+			halfLife:    time.Hour,
+			bucketSize:  0.1,
+			refTime:     t0,
+			totalWeight: 100.0,
+			buckets:     map[int]float64{1: 1.0, 2: 1.5},
+			wantErr:     true,
+		},
+		{
+			name:        "bucket_sum_overflow_inf",
+			halfLife:    time.Hour,
+			bucketSize:  0.1,
+			refTime:     t0,
+			totalWeight: math.MaxFloat64,
+			buckets:     map[int]float64{1: math.MaxFloat64, 2: math.MaxFloat64},
+			wantErr:     true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, err := RestoreDecayingHistogram(tc.halfLife, tc.bucketSize, tc.refTime, tc.totalWeight, tc.buckets)
+			if gotErr := err != nil; gotErr != tc.wantErr {
+				t.Fatalf("RestoreDecayingHistogram() error = %v, wantErr %v", err, tc.wantErr)
+			}
+			if !tc.wantErr && (h.TotalWeight != tc.totalWeight || len(h.Buckets) != len(tc.buckets)) {
+				t.Errorf("Restored histogram = (weight=%v, buckets=%v), want (weight=%v, buckets=%v)", h.TotalWeight, h.Buckets, tc.totalWeight, tc.buckets)
 			}
 		})
 	}

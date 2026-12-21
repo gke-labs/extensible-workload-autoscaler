@@ -472,7 +472,7 @@ func TestSyncRecommenderMetricsPerPodVerticalRejectsNonDecaying(t *testing.T) {
 					pb.RecommenderDefinition_builder{
 						Name:        new("ppv"),
 						Recommender: new("ppv-class"),
-						Params:      map[string]string{"container": "app", "cpu-metric": "pod_cpu_custom"},
+						Params:      map[string]string{"containers": "app", "cpuMetric": "pod_cpu_custom"},
 					}.Build(),
 				},
 			}.Build()

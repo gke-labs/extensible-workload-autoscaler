@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"maps"
 	"os"
-	"strings"
 	"time"
 
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
@@ -24,13 +23,13 @@ import (
 	corelisters "k8s.io/client-go/listers/core/v1"
 	"k8s.io/client-go/scale"
 	"k8s.io/client-go/tools/cache"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/client-go/util/workqueue"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"google.golang.org/protobuf/proto"
@@ -178,29 +177,54 @@ func (c *Controller) handleRecommendations(ctx context.Context, ch <-chan *pb.Ar
 	}
 }
 
+// getLivePolicy returns the cached ScalingPolicy if it still exists and is not
+// marked for deletion.
+func (c *Controller) getLivePolicy(id policy.ID) (*xasv1.ScalingPolicy, bool, error) {
+	pol, err := c.policiesLister.ScalingPolicies(id.Namespace).Get(id.Name)
+	if err != nil {
+		if errors.IsNotFound(err) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if !pol.ObjectMeta.DeletionTimestamp.IsZero() {
+		return nil, false, nil
+	}
+	return pol, true, nil
+}
+
 // handleRecommendation applies a single streamed recommendation: it resolves
-// the policy and its target deployment, then runs actuate and updateStatus.
+// the policy and its target workload, caches selector and recommendation state,
+// then runs actuate and updateStatus.
 func (c *Controller) handleRecommendation(resp *pb.ArbitratedRecommendationsEvent) error {
 	id := policy.IDFromProto(resp.GetId())
 
-	policy, err := c.policiesLister.ScalingPolicies(id.Namespace).Get(id.Name)
+	unlock := c.state.lockPolicy(id)
+	defer unlock()
+
+	pol, ok, err := c.getLivePolicy(id)
 	if err != nil {
 		return fmt.Errorf("getting policy: %w", err)
 	}
-	if !policy.ObjectMeta.DeletionTimestamp.IsZero() {
-		return nil // Policy is being deleted; nothing to actuate.
-	}
-
-	// The pod selector is cached by reconcilePolicy, which is the only writer.
-	selector, ok := c.state.getSelector(id)
 	if !ok {
-		return fmt.Errorf("no cached selector for policy; it has not been reconciled yet")
+		return nil // Policy was deleted or is being deleted; nothing to actuate.
 	}
 
-	target, err := c.getTargetState(policy)
+	target, err := c.getTargetState(pol)
 	if err != nil {
 		return err
 	}
+	// Re-check lister after network I/O so a concurrent deletion cannot be
+	// resurrected in local state.
+	pol, ok, err = c.getLivePolicy(id)
+	if err != nil {
+		return fmt.Errorf("getting policy: %w", err)
+	}
+	if !ok {
+		return nil
+	}
+	selector := target.selector
+	c.state.setSelector(id, selector)
 
 	// actuate and updateStatus operate on a ArbitratedRecommendation, which
 	// carries the same payload as the streamed message minus the policy id.
@@ -210,15 +234,89 @@ func (c *Controller) handleRecommendation(resp *pb.ArbitratedRecommendationsEven
 		MetricStatuses: resp.GetMetricStatuses(),
 	}.Build()
 
+	return c.applyRecommendation(id, pol, target, selector, recResp)
+}
+
+func (c *Controller) applyRecommendation(id policy.ID, pol *xasv1.ScalingPolicy, target *targetState, selector string, recResp *pb.ArbitratedRecommendation) error {
 	if recResp.HasRecommendation() {
 		c.state.setRecommendation(id, recResp.GetRecommendation())
-		if err := c.actuate(policy, target, selector, recResp.GetRecommendation()); err != nil {
+		if err := c.actuate(pol, target, selector, recResp.GetRecommendation()); err != nil {
 			return fmt.Errorf("actuating: %w", err)
 		}
 	} else {
 		c.state.setRecommendation(id, nil)
 	}
-	return c.updateStatus(policy, target, selector, recResp)
+	return c.updateStatus(pol, target, selector, recResp)
+}
+
+func (c *Controller) syncInitialRecommendation(id policy.ID, pol *xasv1.ScalingPolicy, target *targetState, selector string) error {
+	unlock := c.state.lockPolicy(id)
+	defer unlock()
+
+	live, ok, err := c.getLivePolicy(id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	pol = live
+
+	if c.state.isRecommendationSynced(id) {
+		return nil
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	recResp, err := c.grpcClient.GetArbitratedRecommendation(ctx, pb.GetArbitratedRecommendationRequest_builder{
+		Id: id.Proto(),
+	}.Build())
+	if err != nil {
+		if status.Code(err) == codes.NotFound {
+			return nil
+		}
+		return err
+	}
+	// Re-check lister after gRPC round-trip so a concurrent deletion cannot be
+	// resurrected in local state.
+	live, ok, err = c.getLivePolicy(id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	pol = live
+
+	if !recResp.HasRecommendation() && len(recResp.GetExplanation()) == 0 && len(recResp.GetMetricStatuses()) == 0 {
+		c.state.setRecommendation(id, nil)
+		return nil
+	}
+	return c.applyRecommendation(id, pol, target, selector, recResp)
+}
+
+// reconcileVerticalActuation re-applies vertical actuation against the policy's
+// cached recommendation so asynchronous kubelet Infeasible/Deferred resize
+// conditions (EvictOnFailure) and pods that missed initial actuation are
+// handled promptly even when the recommendation itself has not changed.
+func (c *Controller) reconcileVerticalActuation(id policy.ID, selector string) {
+	unlock := c.state.lockPolicy(id)
+	defer unlock()
+
+	live, ok, err := c.getLivePolicy(id)
+	if err != nil {
+		slog.Error("Failed to look up policy for vertical reconciliation", "policy", id, "error", err)
+		return
+	}
+	if !ok {
+		return
+	}
+	rec, synced := c.state.cachedRecommendation(id)
+	if !synced {
+		return
+	}
+	c.actuateVertical(live, selector, rec)
 }
 
 // targetState holds the selector and replica count of the workload targeted by
@@ -346,8 +444,10 @@ func (c *Controller) validateReferences(p *xasv1.ScalingPolicy) error {
 }
 
 func (c *Controller) reconcileDelete(id policy.ID) error {
+	unlock := c.state.lockPolicy(id)
+	defer unlock()
+
 	slog.Info("Policy deleted in K8s, syncing deletion to Server", "policy", id)
-	c.state.delete(id)
 	req := pb.DeletePolicyRequest_builder{
 		Id: id.Proto(),
 	}.Build()
@@ -355,6 +455,7 @@ func (c *Controller) reconcileDelete(id policy.ID) error {
 	defer cancel()
 
 	_, err := c.grpcClient.DeletePolicy(ctx, req)
+	c.state.delete(id)
 	return err
 }
 
@@ -371,8 +472,9 @@ func (c *Controller) reconcilePolicy(policy *xasv1.ScalingPolicy) error {
 			}
 
 			// remove our finalizer from the list and update it.
-			policy.ObjectMeta.Finalizers = removeString(policy.ObjectMeta.Finalizers, xasFinalizer)
-			if _, err := c.xasclientset.XASV1().ScalingPolicies(policy.Namespace).Update(context.TODO(), policy, metav1.UpdateOptions{}); err != nil {
+			policyCopy := policy.DeepCopy()
+			policyCopy.ObjectMeta.Finalizers = removeString(policyCopy.ObjectMeta.Finalizers, xasFinalizer)
+			if _, err := c.xasclientset.XASV1().ScalingPolicies(policyCopy.Namespace).Update(context.TODO(), policyCopy, metav1.UpdateOptions{}); err != nil {
 				return err
 			}
 		}
@@ -381,10 +483,13 @@ func (c *Controller) reconcilePolicy(policy *xasv1.ScalingPolicy) error {
 
 	// Add finalizer if missing
 	if !containsString(policy.ObjectMeta.Finalizers, xasFinalizer) {
-		policy.ObjectMeta.Finalizers = append(policy.ObjectMeta.Finalizers, xasFinalizer)
-		if _, err := c.xasclientset.XASV1().ScalingPolicies(policy.Namespace).Update(context.TODO(), policy, metav1.UpdateOptions{}); err != nil {
+		policyCopy := policy.DeepCopy()
+		policyCopy.ObjectMeta.Finalizers = append(policyCopy.ObjectMeta.Finalizers, xasFinalizer)
+		updated, err := c.xasclientset.XASV1().ScalingPolicies(policyCopy.Namespace).Update(context.TODO(), policyCopy, metav1.UpdateOptions{})
+		if err != nil {
 			return err
 		}
+		policy = updated
 	}
 
 	// 0. Warn about unknown recommenders or metric providers.
@@ -399,8 +504,20 @@ func (c *Controller) reconcilePolicy(policy *xasv1.ScalingPolicy) error {
 	if err != nil {
 		return err
 	}
+	id := c.policyIDOf(policy)
 	selector := target.selector
-	c.state.setSelector(c.policyIDOf(policy), selector)
+	unlock := c.state.lockPolicy(id)
+	_, live, err := c.getLivePolicy(id)
+	if err != nil {
+		unlock()
+		return err
+	}
+	if !live {
+		unlock()
+		return nil
+	}
+	c.state.setSelector(id, selector)
+	unlock()
 
 	// 2. Push Policy to Server
 	if err := c.pushPolicy(policy, selector); err != nil {
@@ -412,6 +529,19 @@ func (c *Controller) reconcilePolicy(policy *xasv1.ScalingPolicy) error {
 	if err := c.syncWorkload(policy, selector); err != nil {
 		slog.Error("Failed to sync workload", "error", err)
 		return nil
+	}
+
+	// 4. Seed cached recommendation on first sync, or re-reconcile vertical
+	// actuation against the cached recommendation so asynchronous kubelet
+	// Infeasible/Deferred resize conditions (EvictOnFailure) and pods that
+	// missed initial actuation are handled promptly while the recommendation
+	// itself stays unchanged.
+	if !c.state.isRecommendationSynced(id) {
+		if err := c.syncInitialRecommendation(id, policy, target, selector); err != nil {
+			slog.Error("Failed to sync initial recommendation", "namespace", policy.Namespace, "name", policy.Name, "error", err)
+		}
+	} else {
+		c.reconcileVerticalActuation(id, selector)
 	}
 	return nil
 }
@@ -447,20 +577,16 @@ func (c *Controller) actuate(policy *xasv1.ScalingPolicy, target *targetState, s
 
 // updateStatus populates the ScalingPolicy status from the target workload's
 // state and the server's recommendation response, then persists it via
-// UpdateStatus.
-func (c *Controller) updateStatus(policy *xasv1.ScalingPolicy, target *targetState, selector string, resp *pb.ArbitratedRecommendation) error {
+// UpdateStatus, retrying with a fresh API server Get on 409 Conflict so rapid
+// back-to-back recommendation updates never lose status changes.
+func (c *Controller) updateStatus(pol *xasv1.ScalingPolicy, target *targetState, selector string, resp *pb.ArbitratedRecommendation) error {
 	rec := resp.GetRecommendation()
-	policyCopy := policy.DeepCopy()
-	policyCopy.Status.CurrentReplicas = target.currentReplicas
+	desiredReplicas := target.currentReplicas
 	if rec.HasReplicas() && target.scale != nil {
-		policyCopy.Status.DesiredReplicas = rec.GetReplicas()
-	} else {
-		policyCopy.Status.DesiredReplicas = target.currentReplicas
+		desiredReplicas = rec.GetReplicas()
 	}
-	policyCopy.Status.LastUpdated = time.Now().Format(time.RFC3339)
-	policyCopy.Status.Selector = selector
 
-	policyCopy.Status.Recommendations = make([]xasv1.RecommendationStatus, len(resp.GetExplanation()))
+	recs := make([]xasv1.RecommendationStatus, len(resp.GetExplanation()))
 	for i, d := range resp.GetExplanation() {
 		var wrr []xasv1.ResourceRecommendation
 		for _, wr := range d.GetWorkloadResources() {
@@ -479,18 +605,18 @@ func (c *Controller) updateStatus(policy *xasv1.ScalingPolicy, target *targetSta
 			if pr == nil {
 				continue
 			}
-			rec := xasv1.PodResourceRecommendation{PodName: pr.GetPodName()}
+			podRec := xasv1.PodResourceRecommendation{PodName: pr.GetPodName()}
 			if cr := pr.GetContainerResources(); cr != nil {
-				rec.Resources = &xasv1.ResourceRecommendation{
+				podRec.Resources = &xasv1.ResourceRecommendation{
 					ContainerName: cr.GetContainerName(),
 					Requests:      cr.GetRequests(),
 					Limits:        cr.GetLimits(),
 				}
 			}
-			prr = append(prr, rec)
+			prr = append(prr, podRec)
 		}
 
-		policyCopy.Status.Recommendations[i] = xasv1.RecommendationStatus{
+		recs[i] = xasv1.RecommendationStatus{
 			RecommenderName:   d.GetName(),
 			Type:              d.GetType(),
 			Mode:              d.GetMode(),
@@ -501,9 +627,9 @@ func (c *Controller) updateStatus(policy *xasv1.ScalingPolicy, target *targetSta
 		}
 	}
 
-	policyCopy.Status.MetricStatuses = make([]xasv1.MetricStatus, len(resp.GetMetricStatuses()))
+	metricStatuses := make([]xasv1.MetricStatus, len(resp.GetMetricStatuses()))
 	for i, ms := range resp.GetMetricStatuses() {
-		policyCopy.Status.MetricStatuses[i] = xasv1.MetricStatus{
+		metricStatuses[i] = xasv1.MetricStatus{
 			Name:        ms.GetName(),
 			LastUpdated: ms.GetTimestamp().AsTime().Format(time.RFC3339),
 			Value:       fmt.Sprintf("%g", ms.GetValue()),
@@ -511,72 +637,37 @@ func (c *Controller) updateStatus(policy *xasv1.ScalingPolicy, target *targetSta
 		}
 	}
 
-	_, err := c.xasclientset.XASV1().ScalingPolicies(policy.Namespace).UpdateStatus(context.TODO(), policyCopy, metav1.UpdateOptions{})
-	return err
+	newStatus := xasv1.ScalingPolicyStatus{
+		CurrentReplicas: target.currentReplicas,
+		DesiredReplicas: desiredReplicas,
+		LastUpdated:     time.Now().Format(time.RFC3339),
+		Selector:        selector,
+		Recommendations: recs,
+		MetricStatuses:  metricStatuses,
+	}
+
+	attempt := 0
+	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var policyCopy *xasv1.ScalingPolicy
+		if attempt == 0 {
+			policyCopy = pol.DeepCopy()
+		} else {
+			latest, err := c.xasclientset.XASV1().ScalingPolicies(pol.Namespace).Get(context.TODO(), pol.Name, metav1.GetOptions{})
+			if err != nil {
+				return err
+			}
+			policyCopy = latest.DeepCopy()
+		}
+		attempt++
+		policyCopy.Status = newStatus
+		_, err := c.xasclientset.XASV1().ScalingPolicies(pol.Namespace).UpdateStatus(context.TODO(), policyCopy, metav1.UpdateOptions{})
+		return err
+	})
 }
 
 func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
-	gv := p.Spec.ScaleTargetRef.APIVersion
-	var group, version string
-	if strings.Contains(gv, "/") {
-		parts := strings.Split(gv, "/")
-		group = parts[0]
-		version = parts[1]
-	} else {
-		group = ""
-		version = gv
-	}
-
-	var metrics []*pb.MetricDefinition
-	for _, m := range p.Spec.Metrics {
-		pm := pb.MetricDefinition_builder{
-			Name:     new(m.Name),
-			Provider: new(m.Provider),
-			Params:   m.Params,
-			Scope:    new(m.Scope),
-		}.Build()
-		if m.Label != nil {
-			pm.SetLabel(pb.LabelFiltering_builder{
-				Filter: m.Label.Filter,
-				Drop:   m.Label.Drop,
-			}.Build())
-		}
-		if m.Eligibility != nil {
-			e := pb.MetricDefinition_Eligibility_builder{
-				StartupSamples: new(m.Eligibility.StartupSamples),
-			}.Build()
-			if m.Eligibility.StartupGracePeriod != nil {
-				e.SetStartupGracePeriod(durationpb.New(m.Eligibility.StartupGracePeriod.Duration))
-			}
-			pm.SetEligibility(e)
-		}
-
-		if m.Aggregation != nil {
-			agg := pb.Aggregation_builder{}.Build()
-			if m.Aggregation.Temporal != nil {
-				t := pb.TemporalAggregation_builder{
-					Op: new(m.Aggregation.Temporal.Op),
-				}.Build()
-				if m.Aggregation.Temporal.Window.Duration != 0 {
-					t.SetWindow(durationpb.New(m.Aggregation.Temporal.Window.Duration))
-				}
-				agg.SetTemporal(t)
-			}
-			if len(m.Aggregation.Series) > 0 {
-				series := make([]*pb.SeriesAggregation, 0, len(m.Aggregation.Series))
-				for _, s := range m.Aggregation.Series {
-					series = append(series, pb.SeriesAggregation_builder{
-						Op:    new(s.Op),
-						Label: new(s.Label),
-					}.Build())
-				}
-				agg.SetSeries(series)
-			}
-			pm.SetAggregation(agg)
-		}
-
-		metrics = append(metrics, pm)
-	}
+	group, version := policy.SplitAPIVersion(p.Spec.ScaleTargetRef.APIVersion)
+	metrics := policy.MetricsToProto(p.Spec.Metrics)
 
 	var scaling []*pb.RecommenderDefinition
 	for _, r := range p.Spec.Scaling {

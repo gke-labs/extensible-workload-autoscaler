@@ -2,7 +2,7 @@ IMAGE_TAG ?= latest
 IMAGE_NAME ?= xas
 ENVTEST_K8S_VERSION ?= 1.33.0
 GO_VERSION := $(shell awk '$$1 == "go" {print $$2}' "$$(go env GOMOD)")
-GEN_PATHS := pkg/client manifests/crd api/xas/v1/deepcopy_generated.go api/server/v1alpha $(wildcard cmd/*/internal/config/configpb)
+GEN_PATHS := pkg/client manifests/crd api/xas/v1/deepcopy_generated.go api/server/v1alpha $(wildcard cmd/*/internal/config/configpb) cmd/server/internal/persistence/checkpointpb
 
 .PHONY: build
 build:
@@ -11,6 +11,7 @@ build:
 	go build -o bin/server ./cmd/server
 	go build -o bin/controller ./cmd/controller
 	go build -o bin/core-recommenders ./cmd/core-recommenders
+	go build -o bin/kubectl-xas ./cmd/kubectl-xas
 
 .PHONY: test
 test:

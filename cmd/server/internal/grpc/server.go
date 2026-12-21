@@ -5,25 +5,71 @@ import (
 	"errors"
 	"log/slog"
 	"slices"
+	"sync/atomic"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/emptypb"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/clock"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/podevent"
 )
 
 type Server struct {
 	pb.UnimplementedXASServerServer
-	store store.ServerStore
-	clock clock.Clock
+	store       store.ServerStore
+	clock       clock.Clock
+	servingDone <-chan struct{}
 }
 
-func NewServer(s store.ServerStore, c clock.Clock) *Server {
-	return &Server{store: s, clock: c}
+// ServerOption configures optional Server lifecycle behaviors.
+type ServerOption func(*Server)
+
+// WithServingContext binds open Watch streams to ctx so canceling ctx on
+// shutdown immediately terminates streams with Unavailable.
+func WithServingContext(ctx context.Context) ServerOption {
+	return func(s *Server) {
+		if ctx != nil {
+			s.servingDone = ctx.Done()
+		}
+	}
+}
+
+func NewServer(s store.ServerStore, c clock.Clock, opts ...ServerOption) *Server {
+	srv := &Server{
+		store: s,
+		clock: c,
+	}
+	for _, opt := range opts {
+		opt(srv)
+	}
+	return srv
+}
+
+// UnaryReadinessInterceptor rejects all unary RPCs with Unavailable while
+// ready is false (e.g. during startup hydration or shutdown).
+func UnaryReadinessInterceptor(ready *atomic.Bool) grpc.UnaryServerInterceptor {
+	return func(ctx context.Context, req any, _ *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
+		if !ready.Load() {
+			return nil, status.Error(codes.Unavailable, "server is not ready")
+		}
+		return handler(ctx, req)
+	}
+}
+
+// StreamReadinessInterceptor rejects all streaming RPCs with Unavailable while
+// ready is false.
+func StreamReadinessInterceptor(ready *atomic.Bool) grpc.StreamServerInterceptor {
+	return func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+		if !ready.Load() {
+			return status.Error(codes.Unavailable, "server is not ready")
+		}
+		return handler(srv, ss)
+	}
 }
 
 // --- Policy Management ---
@@ -42,7 +88,7 @@ func (s *Server) CreatePolicy(ctx context.Context, req *pb.CreatePolicyRequest) 
 	if err != nil {
 		return nil, err
 	}
-	s.store.CalculateAll()
+	s.store.CalculatePolicy(created.GetId())
 	return created, nil
 }
 
@@ -61,7 +107,7 @@ func (s *Server) UpdatePolicy(ctx context.Context, req *pb.UpdatePolicyRequest) 
 	if err != nil {
 		return nil, err
 	}
-	s.store.CalculateAll()
+	s.store.CalculatePolicy(updated.GetId())
 	return updated, nil
 }
 
@@ -153,9 +199,9 @@ func (s *Server) GetControlMetrics(ctx context.Context, req *pb.GetControlMetric
 
 // WatchControlMetrics streams the control metrics of every policy in the
 // requested cluster, together with the number of ready replicas they were
-// calculated against. The stream stays open until the client cancels it, or
-// until the client falls too far behind, in which case it is terminated with
-// ResourceExhausted and must be reopened.
+// calculated against. The stream stays open until the client cancels it, the
+// server shuts down (Unavailable), or the client falls too far behind, in
+// which case it is terminated with ResourceExhausted and must be reopened.
 func (s *Server) WatchControlMetrics(req *pb.WatchControlMetricsRequest, stream grpc.ServerStreamingServer[pb.ControlMetricsEvent]) error {
 	if err := validateWatchControlMetricsRequest(req); err != nil {
 		return err
@@ -166,7 +212,7 @@ func (s *Server) WatchControlMetrics(req *pb.WatchControlMetricsRequest, stream 
 	events, unwatch := s.store.WatchControlMetrics(req.GetClusterName())
 	defer unwatch()
 
-	return serveWatch(stream, events, func(evt store.ControlMetricEvent) *pb.ControlMetricsEvent {
+	return serveWatch(s.servingDone, stream, events, func(evt store.ControlMetricEvent) *pb.ControlMetricsEvent {
 		return pb.ControlMetricsEvent_builder{
 			Id:                        evt.ID,
 			ControlMetrics:            evt.ControlMetrics,
@@ -179,9 +225,9 @@ func (s *Server) WatchControlMetrics(req *pb.WatchControlMetricsRequest, stream 
 // WatchArbitratedRecommendations streams the arbitrated recommendation of every policy
 // in the requested cluster each time it changes, together with its
 // explanation and the status of the metrics it was calculated from. The
-// stream stays open until the client cancels it, or until the client falls
-// too far behind, in which case it is terminated with ResourceExhausted and
-// must be reopened.
+// stream stays open until the client cancels it, the server shuts down
+// (Unavailable), or the client falls too far behind, in which case it is
+// terminated with ResourceExhausted and must be reopened.
 func (s *Server) WatchArbitratedRecommendations(req *pb.WatchArbitratedRecommendationsRequest, stream grpc.ServerStreamingServer[pb.ArbitratedRecommendationsEvent]) error {
 	if err := validateWatchArbitratedRecommendationsRequest(req); err != nil {
 		return err
@@ -192,7 +238,7 @@ func (s *Server) WatchArbitratedRecommendations(req *pb.WatchArbitratedRecommend
 	events, unwatch := s.store.WatchArbitratedRecommendations(req.GetClusterName())
 	defer unwatch()
 
-	return serveWatch(stream, events, func(evt store.RecommendationEvent) *pb.ArbitratedRecommendationsEvent {
+	return serveWatch(s.servingDone, stream, events, func(evt store.RecommendationEvent) *pb.ArbitratedRecommendationsEvent {
 		return pb.ArbitratedRecommendationsEvent_builder{
 			Id:             evt.ID,
 			Recommendation: evt.Recommendation,
@@ -203,12 +249,18 @@ func (s *Server) WatchArbitratedRecommendations(req *pb.WatchArbitratedRecommend
 }
 
 // serveWatch streams the events of a store watch to the client, converting
-// each with toResponse, until the client cancels the stream. The headers are
-// sent right away so that the client knows the watch is registered. The
-// store closes the events channel when the watcher is too slow and events
-// were dropped: the stream is then terminated with ResourceExhausted and the
-// client must reopen it.
-func serveWatch[E any, R any](stream grpc.ServerStreamingServer[R], events <-chan E, toResponse func(E) *R) error {
+// each with toResponse, until the client cancels the stream or servingDone
+// closes on server shutdown (Unavailable). The headers are sent right away so
+// that the client knows the watch is registered. The store closes the events
+// channel when the watcher is too slow and events were dropped: the stream is
+// then terminated with ResourceExhausted and the client must reopen it.
+func serveWatch[E any, R any](servingDone <-chan struct{}, stream grpc.ServerStreamingServer[R], events <-chan E, toResponse func(E) *R) error {
+	select {
+	case <-servingDone:
+		return status.Error(codes.Unavailable, "server shutting down")
+	default:
+	}
+
 	if err := stream.SendHeader(nil); err != nil {
 		return err
 	}
@@ -218,6 +270,8 @@ func serveWatch[E any, R any](stream grpc.ServerStreamingServer[R], events <-cha
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-servingDone:
+			return status.Error(codes.Unavailable, "server shutting down")
 		case evt, ok := <-events:
 			if !ok {
 				return status.Errorf(codes.ResourceExhausted, "watcher too slow, events were dropped: reopen the stream")
@@ -291,4 +345,135 @@ func (s *Server) IngestMetrics(ctx context.Context, req *pb.IngestMetricsRequest
 		return nil, status.Errorf(codes.InvalidArgument, "%v", err)
 	}
 	return pb.IngestMetricsResponse_builder{Success: new(true)}.Build(), nil
+}
+
+func (s *Server) IngestEvents(ctx context.Context, req *pb.IngestEventsRequest) (*pb.IngestEventsResponse, error) {
+	if err := validateIngestEventsRequest(req); err != nil {
+		return nil, err
+	}
+	slog.Debug("IngestEvents", "cluster", req.GetClusterName(), "policies", len(req.GetPolicyEvents()))
+	accepted, err := s.store.AddEvents(req)
+	if err != nil {
+		if errors.Is(err, store.ErrUnknownPolicy) {
+			return nil, status.Errorf(codes.NotFound, "%v", err)
+		}
+		return nil, status.Errorf(codes.InvalidArgument, "%v", err)
+	}
+	return pb.IngestEventsResponse_builder{Accepted: new(accepted)}.Build(), nil
+}
+
+func (s *Server) ListEvents(ctx context.Context, req *pb.ListEventsRequest) (*pb.ListEventsResponse, error) {
+	if err := validateListEventsRequest(req); err != nil {
+		return nil, err
+	}
+	cursor, err := decodeEventPageToken(req.GetPageToken(), req.GetId())
+	if err != nil {
+		return nil, err
+	}
+	events, retention, ok := s.store.ListEvents(req.GetId())
+	if !ok {
+		return nil, status.Errorf(codes.NotFound, "policy not found")
+	}
+
+	events = events[eventStartIndex(events, cursor):]
+	size := effectivePageSize(req.GetPageSize())
+	if len(events) <= size {
+		return pb.ListEventsResponse_builder{
+			Events:         events,
+			EventRetention: durationpb.New(retention),
+		}.Build(), nil
+	}
+
+	page := events[:size]
+	last := page[len(page)-1]
+	slot := podevent.SlotKeyFor(last)
+	token, err := eventPageCursor{
+		Cluster:       req.GetId().GetClusterName(),
+		Namespace:     req.GetId().GetNamespace(),
+		Name:          req.GetId().GetName(),
+		Seconds:       last.GetTimestamp().GetSeconds(),
+		Nanos:         last.GetTimestamp().GetNanos(),
+		EventID:       last.GetId(),
+		PodName:       slot.PodName,
+		ContainerName: slot.ContainerName,
+		Kind:          slot.Kind,
+	}.encode()
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "encoding page token: %v", err)
+	}
+	return pb.ListEventsResponse_builder{
+		Events:         page,
+		EventRetention: durationpb.New(retention),
+		NextPageToken:  new(token),
+	}.Build(), nil
+}
+
+func (s *Server) WatchEvents(req *pb.WatchEventsRequest, stream grpc.ServerStreamingServer[pb.WatchEventsResponse]) error {
+	if err := validateWatchEventsRequest(req); err != nil {
+		return err
+	}
+	select {
+	case <-s.servingDone:
+		return status.Error(codes.Unavailable, "server shutting down")
+	default:
+	}
+
+	slog.Debug("WatchEvents: Started", "cluster", req.GetClusterName())
+	defer slog.Debug("WatchEvents: Stopped", "cluster", req.GetClusterName())
+
+	initial, live, unwatch := s.store.WatchEvents(req.GetClusterName())
+	defer unwatch()
+
+	if err := stream.SendHeader(nil); err != nil {
+		return err
+	}
+
+	ctx := stream.Context()
+	for _, msg := range initial {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-s.servingDone:
+			return status.Error(codes.Unavailable, "server shutting down")
+		default:
+		}
+		if err := stream.Send(toWatchEventsResponse(msg)); err != nil {
+			return err
+		}
+	}
+
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-s.servingDone:
+			return status.Error(codes.Unavailable, "server shutting down")
+		case msg, ok := <-live:
+			if !ok {
+				return status.Errorf(codes.ResourceExhausted, "watcher too slow, events were dropped: reopen the stream")
+			}
+			if err := stream.Send(toWatchEventsResponse(msg)); err != nil {
+				return err
+			}
+		}
+	}
+}
+
+func toWatchEventsResponse(msg store.PodEventWatchMsg) *pb.WatchEventsResponse {
+	b := pb.WatchEventsResponse_builder{}
+	if msg.Retention > 0 {
+		b.EventRetention = durationpb.New(msg.Retention)
+	}
+	switch {
+	case msg.Synced:
+		b.Synced = pb.WatchEventsSynced_builder{}.Build()
+	case msg.PolicyDeleted != nil:
+		b.PolicyDeleted = msg.PolicyDeleted
+	case msg.AddedID != nil:
+		b.Added = pb.PolicyEventsAdded_builder{
+			Id:     msg.AddedID,
+			Events: msg.Added,
+		}.Build()
+	}
+	return b.Build()
 }

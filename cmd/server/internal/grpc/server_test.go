@@ -1788,7 +1788,8 @@ func TestGetWorkloadGRPC(t *testing.T) {
 // Steps:
 //  1. Create a policy with a policy-wide gauge and a recommender-owned gauge.
 //  2. Register the workload, ingest metrics and calculate.
-//  3. Open a watch and recalculate without changes: nothing must be streamed.
+//  3. Open a watch: the existing calculated state is streamed immediately as
+//     the initial snapshot, and recalculating without changes streams nothing.
 //  4. Ingest a new value: the change must be streamed, including the
 //     recommender-owned metrics and the ready replicas.
 //  5. Add a ready pod without changing the metrics: the change in ready
@@ -1853,9 +1854,9 @@ func TestWatchControlMetricsGRPC(t *testing.T) {
 	ingest(5, 50)
 	memStore.CalculateAll()
 
-	// 3. Watch, then recalculate. Nothing is streamed: nothing was published
-	// for the cluster before the watch, and recalculating does not publish by
-	// itself.
+	// 3. Watch, then recalculate. Opening the watch primes the stream with the
+	// already-calculated ControlMetrics (5, 50); recalculating without changes
+	// does not publish a duplicate.
 	stream, err := client.WatchControlMetrics(ctx, pb.WatchControlMetricsRequest_builder{
 		ClusterName: new("default"),
 	}.Build())
@@ -1869,8 +1870,8 @@ func TestWatchControlMetricsGRPC(t *testing.T) {
 	}
 	memStore.CalculateAll()
 
-	// 4. Ingesting new samples publishes the recomputed policy right away, so
-	// the first message received must be the changed one.
+	// 4. Read the seeded initial state, then ingest new samples and verify the
+	// recomputed policy is published right away.
 	recv := func() *pb.ControlMetricsEvent {
 		t.Helper()
 		res, err := stream.Recv()
@@ -1890,6 +1891,9 @@ func TestWatchControlMetricsGRPC(t *testing.T) {
 		}.Build()
 	}
 	opts := []cmp.Option{protocmp.Transform(), protocmp.IgnoreDefaultScalars(), protocmp.IgnoreEmptyMessages()}
+	if diff := cmp.Diff(wantResponse(1, 5, 50), recv(), opts...); diff != "" {
+		t.Errorf("initial seeded state mismatch (-want +got):\n%s", diff)
+	}
 	clk.Advance(10 * time.Second)
 	ingest(7, 70)
 	if diff := cmp.Diff(wantResponse(1, 7, 70), recv(), opts...); diff != "" {

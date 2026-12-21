@@ -35,6 +35,9 @@ func (c *Controller) actuateVertical(policy *xasv1.ScalingPolicy, selector strin
 
 	for i := range pods.Items {
 		pod := &pods.Items[i]
+		if pod.DeletionTimestamp != nil || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
 		if evictOnFailure && isInPlaceResizeFailed(pod) {
 			slog.Info("Evicting pod due to failed or pending in-place resize", "pod", pod.Name)
 			if err := c.kubeclientset.CoreV1().Pods(policy.Namespace).Delete(context.TODO(), pod.Name, metav1.DeleteOptions{}); err != nil {
@@ -73,10 +76,13 @@ func (c *Controller) patchPodResize(namespace string, pod *corev1.Pod, container
 	if patchBytes == nil {
 		return true
 	}
-	_, err = c.kubeclientset.CoreV1().Pods(namespace).Patch(context.TODO(), pod.Name, types.StrategicMergePatchType, patchBytes, metav1.PatchOptions{}, "resize")
+	updated, err := c.kubeclientset.CoreV1().Pods(namespace).Patch(context.TODO(), pod.Name, types.StrategicMergePatchType, patchBytes, metav1.PatchOptions{}, "resize")
 	if err != nil {
 		slog.Error("Failed to patch pod resize", "pod", pod.Name, "container", containerName, "error", err)
 		return !(apierrors.IsInvalid(err) || apierrors.IsBadRequest(err))
+	}
+	if updated != nil && len(updated.Spec.Containers) > 0 {
+		*pod = *updated
 	}
 	slog.Info("Patched pod resize successfully", "pod", pod.Name, "container", containerName, "patch", string(patchBytes))
 	return true

@@ -60,16 +60,17 @@ spec:
     kind: Deployment
     name: pod-level-consumer
 
-  # per-pod-vertical creates the DecayingDistribution metrics it needs (P90
-  # over a 24h half-life, summing containers per pod) for both CPU and memory.
+  # No manual metrics needed: per-pod-vertical auto-provisions per-pod
+  # decaying distribution histograms aggregated across all containers.
   scaling:
     - recommender: "per-pod-vertical"
       name: "pod_level_vpa"
       params:
-        resourceLevel: "Pod" # size pod.spec.resources from the sum of all containers
-        safetyMargin: "1.2" # 20% headroom
-        # Pod limit = 2 x pod request
-        limitRatio: "2"
+        resourceLevel: "Pod" # size pod.spec.resources across all containers
+        controlledResources: "cpu"
+        cpuSafetyMargin: "1.2" # 20% headroom
+        # Pod CPU limit = 2 x pod CPU request
+        cpuLimitRatio: "2"
         # Min/max CPU request per pod
         minCpu: "200m"
         maxCpu: "3"

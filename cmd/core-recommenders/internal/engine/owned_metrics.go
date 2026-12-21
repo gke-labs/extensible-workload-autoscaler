@@ -22,9 +22,10 @@ type MetricsOwner interface {
 	// the metrics the user declared). The returned definitions are owned by
 	// def.Name; the engine stamps the owner on them.
 	//
-	// An error means the definition is invalid: the engine then drops the
-	// metrics the recommender owns, logs the error and skips the whole policy,
-	// i.e. none of its recommenders run until the definition is fixed.
+	// An error means the definition is invalid: the engine drops the metrics
+	// that recommender owns, publishes its error status, and skips that
+	// recommender while allowing other valid recommenders on the same policy
+	// to continue running.
 	OwnedMetrics(def *pb.RecommenderDefinition, policyMetrics []*pb.MetricDefinition, workloadRef *pb.WorkloadRef) ([]*pb.MetricDefinition, error)
 }
 
@@ -41,8 +42,14 @@ type MetricsOwner interface {
 // Only the metrics of the recommenders this binary manages (e.g. 'linear') are
 // updated; others are left untouched.
 func (e *Engine) syncRecommenderMetrics(pol *pb.Policy) (*pb.Policy, error) {
+	updated, _, err := e.syncRecommenderMetricsWithErrors(pol)
+	return updated, err
+}
+
+func (e *Engine) syncRecommenderMetricsWithErrors(pol *pb.Policy) (*pb.Policy, []namedRecommendation, error) {
 	owned := make(map[string]*pb.MetricDefinitionList)
 	errs := []error{}
+	var errRecs []namedRecommendation
 
 	for _, recDef := range pol.GetScaling() {
 		rec, err := e.recommenderFor(recDef.GetRecommender())
@@ -57,6 +64,10 @@ func (e *Engine) syncRecommenderMetrics(pol *pb.Policy) (*pb.Policy, error) {
 		ownedMetrics, err := owner.OwnedMetrics(recDef, pol.GetMetrics(), pol.GetWorkload())
 		if err != nil {
 			errs = append(errs, fmt.Errorf("policy %s metric %s: getting owned metrics: %w", pol.GetId().String(), recDef.GetName(), err))
+			errRecs = append(errRecs, namedRecommendation{
+				name:           recDef.GetName(),
+				recommendation: pb.Recommendation_builder{Message: new(err.Error())}.Build(),
+			})
 			ownedMetrics = nil
 		}
 		stamped := make([]*pb.MetricDefinition, 0, len(ownedMetrics))
@@ -92,7 +103,7 @@ func (e *Engine) syncRecommenderMetrics(pol *pb.Policy) (*pb.Policy, error) {
 	}
 	configErr := errors.Join(errs...)
 	if len(changed) == 0 {
-		return pol, configErr
+		return pol, errRecs, configErr
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -117,9 +128,9 @@ func (e *Engine) syncRecommenderMetrics(pol *pb.Policy) (*pb.Policy, error) {
 	updated, err := e.client.UpdatePolicy(ctx, req)
 	if err != nil {
 		slog.Error("Failed to register recommender owned metrics", "policy", pol.GetId().GetName(), "error", err)
-		return pol, configErr
+		return pol, errRecs, configErr
 	}
 	slog.Debug("Registered recommender owned metrics", "policy", pol.GetId().GetName(), "recommenders", len(changed))
 
-	return updated, configErr
+	return updated, errRecs, configErr
 }

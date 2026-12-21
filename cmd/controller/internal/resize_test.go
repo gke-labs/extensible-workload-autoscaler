@@ -37,6 +37,20 @@ func withContainer(name string, req, lim corev1.ResourceList) podOpt {
 	}
 }
 
+func withInitContainer(name string, restartable bool, req, lim corev1.ResourceList) podOpt {
+	return func(p *corev1.Pod) {
+		c := corev1.Container{
+			Name:      name,
+			Resources: corev1.ResourceRequirements{Requests: req, Limits: lim},
+		}
+		if restartable {
+			pAlways := corev1.ContainerRestartPolicyAlways
+			c.RestartPolicy = &pAlways
+		}
+		p.Spec.InitContainers = append(p.Spec.InitContainers, c)
+	}
+}
+
 func newPod(opts ...podOpt) *corev1.Pod {
 	p := &corev1.Pod{}
 	p.Name = "p"
@@ -91,6 +105,59 @@ func TestBuildResizePatch_PodLevel(t *testing.T) {
 			wantPatch: map[string]map[string]string{"requests": {"cpu": "250m"}},
 		},
 		{
+			name: "Requests raised to regular init container peak",
+			pod: newPod(
+				withPodResources(rl("cpu", "400m", "memory", "256Mi"), rl("cpu", "1", "memory", "512Mi")),
+				withInitContainer("setup", false /* restartable */, rl("cpu", "300m", "memory", "200Mi"), rl("cpu", "600m", "memory", "300Mi")),
+				withContainer("app", rl("cpu", "100m", "memory", "64Mi"), nil),
+			),
+			requests:  map[string]string{"cpu": "50m", "memory": "64Mi"},
+			wantPatch: map[string]map[string]string{"requests": {"cpu": "300m", "memory": "200Mi"}},
+		},
+		{
+			name: "Requests raised to preceding restartable sidecar plus regular init container peak",
+			pod: newPod(
+				withPodResources(rl("cpu", "500m"), rl("cpu", "1")),
+				withInitContainer("sidecar", true /* restartable */, rl("cpu", "100m"), nil),
+				withInitContainer("setup", false /* restartable */, rl("cpu", "300m"), nil),
+				withContainer("app", rl("cpu", "100m"), nil),
+			),
+			requests:  map[string]string{"cpu": "250m"},
+			wantPatch: map[string]map[string]string{"requests": {"cpu": "400m"}},
+		},
+		{
+			name: "Guaranteed pod-level resize clamps requests and limits to container limits",
+			pod: newPod(
+				withQoS(corev1.PodQOSGuaranteed),
+				withPodResources(rl("cpu", "500m", "memory", "512Mi"), rl("cpu", "500m", "memory", "512Mi")),
+				withContainer("app", rl("cpu", "100m", "memory", "64Mi"), rl("cpu", "400m", "memory", "400Mi")),
+			),
+			requests: map[string]string{"cpu": "50m", "memory": "64Mi"},
+			wantPatch: map[string]map[string]string{
+				"requests": {"cpu": "400m", "memory": "400Mi"},
+				"limits":   {"cpu": "400m", "memory": "400Mi"},
+			},
+		},
+		{
+			name: "Pod-level limits without requests preserve current pod requests floor",
+			pod: newPod(
+				withPodResources(rl("cpu", "300m"), rl("cpu", "500m")),
+				withContainer("app", rl("cpu", "100m"), nil),
+			),
+			limits:    map[string]string{"cpu": "200m"},
+			wantPatch: map[string]map[string]string{"limits": {"cpu": "300m"}},
+		},
+		{
+			name: "Container with limits only defaults effective request for pod bounds",
+			pod: newPod(
+				withPodResources(rl("cpu", "500m"), rl("cpu", "1")),
+				withInitContainer("setup", false /* restartable */, nil, rl("cpu", "400m")),
+				withContainer("app", nil, rl("cpu", "300m")),
+			),
+			requests:  map[string]string{"cpu": "100m"},
+			wantPatch: map[string]map[string]string{"requests": {"cpu": "400m"}},
+		},
+		{
 			name:      "Limits raised to the requests and to the largest container limit",
 			pod:       newPod(withContainer("a", rl("cpu", "100m"), rl("cpu", "700m"))),
 			requests:  map[string]string{"cpu": "400m"},
@@ -111,6 +178,31 @@ func TestBuildResizePatch_PodLevel(t *testing.T) {
 			wantPatch: map[string]map[string]string{"requests": {"cpu": "300m"}, "limits": {"cpu": "300m"}},
 		},
 		{
+			name: "Guaranteed pod without spec.resources seeds missing memory on CPU-only pod-level resize",
+			pod: newPod(
+				withQoS(corev1.PodQOSGuaranteed),
+				withContainer("app", rl("cpu", "100m", "memory", "64Mi"), rl("cpu", "100m", "memory", "64Mi")),
+			),
+			requests: map[string]string{"cpu": "200m"},
+			wantPatch: map[string]map[string]string{
+				"requests": {"cpu": "200m", "memory": "64Mi"},
+				"limits":   {"cpu": "200m", "memory": "64Mi"},
+			},
+		},
+		{
+			name: "Guaranteed pod without spec.resources seeds missing CPU from init peak on memory-only OOM resize",
+			pod: newPod(
+				withQoS(corev1.PodQOSGuaranteed),
+				withInitContainer("setup", false /* restartable */, rl("cpu", "250m", "memory", "64Mi"), rl("cpu", "250m", "memory", "64Mi")),
+				withContainer("app", rl("cpu", "100m", "memory", "64Mi"), rl("cpu", "100m", "memory", "64Mi")),
+			),
+			requests: map[string]string{"memory": "128Mi"},
+			wantPatch: map[string]map[string]string{
+				"requests": {"cpu": "250m", "memory": "128Mi"},
+				"limits":   {"cpu": "250m", "memory": "128Mi"},
+			},
+		},
+		{
 			name:     "Burstable pod is not turned into a Guaranteed one",
 			pod:      newPod(withContainer("a", nil, nil), withPodResources(rl("cpu", "200m", "memory", "64Mi"), rl("cpu", "400m", "memory", "64Mi"))),
 			requests: map[string]string{"cpu": "300m"},
@@ -118,6 +210,12 @@ func TestBuildResizePatch_PodLevel(t *testing.T) {
 			// The limit equal to the request is dropped; the existing 400m
 			// limit is kept by the strategic merge, so the pod stays Burstable.
 			wantPatch: map[string]map[string]string{"requests": {"cpu": "300m"}},
+		},
+		{
+			name:     "Burstable pod-level resize skipped when raising existing limit would make it Guaranteed",
+			pod:      newPod(withContainer("a", nil, nil), withPodResources(rl("cpu", "100m", "memory", "64Mi"), rl("cpu", "100m", "memory", "128Mi"))),
+			requests: map[string]string{"cpu": "100m", "memory": "200Mi"},
+			wantSkip: "Guaranteed",
 		},
 		{
 			name:     "No patch when already at the recommended values",
@@ -242,6 +340,28 @@ func TestBuildResizePatch_Container(t *testing.T) {
 			wantSkip:  "Guaranteed",
 		},
 		{
+			name: "Burstable pod skipped when raising existing limit above current limit would make it Guaranteed",
+			pod: newPod(
+				withContainer("agent", rl("cpu", "100m", "memory", "64Mi"), rl("cpu", "100m", "memory", "128Mi")),
+			),
+			container: "agent",
+			requests:  map[string]string{"cpu": "100m", "memory": "200Mi"},
+			wantSkip:  "Guaranteed",
+		},
+		{
+			name: "Burstable pod with non-Guaranteed init container stays Burstable when app raises limit to match request",
+			pod: newPod(
+				withInitContainer("setup", false /* restartable */, rl("cpu", "50m"), nil),
+				withContainer("agent", rl("cpu", "100m", "memory", "64Mi"), rl("cpu", "100m", "memory", "128Mi")),
+			),
+			container: "agent",
+			requests:  map[string]string{"cpu": "100m", "memory": "200Mi"},
+			wantPatch: map[string]map[string]string{
+				"requests": {"cpu": "100m", "memory": "200Mi"},
+				"limits":   {"memory": "200Mi"},
+			},
+		},
+		{
 			name: "Pod-level resources cap the container request and limit",
 			pod: newPod(
 				withContainer("main", rl("cpu", "100m"), nil),
@@ -267,15 +387,47 @@ func TestBuildResizePatch_Container(t *testing.T) {
 			wantPatch: map[string]map[string]string{"requests": {"cpu": "500m"}, "limits": {"cpu": "1"}},
 		},
 		{
-			name: "Pod-level request already used by other containers",
+			name: "Pod-level limit only caps container request when pod-level request is unset",
 			pod: newPod(
-				withContainer("main", rl("cpu", "100m"), nil),
+				withContainer("main", rl("memory", "64Mi"), nil),
+				withContainer("sidecar", rl("memory", "32Mi"), nil),
+				withPodResources(nil, rl("memory", "128Mi")),
+			),
+			container: "main",
+			requests:  map[string]string{"memory": "150Mi"},
+			wantPatch: map[string]map[string]string{"requests": {"memory": "96Mi"}},
+		},
+		{
+			name: "Pod-level request already used by other containers drops saturated resource as no-op",
+			pod: newPod(
+				withContainer("main", nil, nil),
 				withContainer("sidecar", rl("cpu", "1"), nil),
 				withPodResources(rl("cpu", "1"), nil),
 			),
 			container: "main",
 			requests:  map[string]string{"cpu": "500m"},
-			wantSkip:  "no cpu left",
+		},
+		{
+			name: "Pod-level memory saturated still resizes CPU without skipping",
+			pod: newPod(
+				withContainer("a", rl("cpu", "100m", "memory", "200Mi"), rl("memory", "256Mi")),
+				withContainer("b", nil, nil),
+				withPodResources(rl("cpu", "200m", "memory", "200Mi"), rl("cpu", "400m", "memory", "256Mi")),
+			),
+			container: "b",
+			requests:  map[string]string{"cpu": "100m", "memory": "220Mi"},
+			limits:    map[string]string{"memory": "330Mi"},
+			wantPatch: map[string]map[string]string{"requests": {"cpu": "100m"}},
+		},
+		{
+			name: "Clamping request under pod-level budget does not needlessly inflate container limit",
+			pod: newPod(
+				withContainer("main", rl("cpu", "50m"), rl("cpu", "150m")),
+				withPodResources(rl("cpu", "100m"), nil),
+			),
+			container: "main",
+			requests:  map[string]string{"cpu": "200m"},
+			wantPatch: map[string]map[string]string{"requests": {"cpu": "100m"}},
 		},
 		{
 			name:      "No patch when already at the recommended values",
