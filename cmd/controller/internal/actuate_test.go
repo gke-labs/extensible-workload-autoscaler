@@ -640,6 +640,46 @@ func TestActuate(t *testing.T) {
 			wantResizes:   map[string]map[string]map[string]map[string]string{},
 			wantEvictions: nil,
 		},
+		{
+			name: "multi_container_under_pod_resources_drops_saturated_memory_without_eviction",
+			policy: &xasv1.ScalingPolicy{
+				ObjectMeta: metav1.ObjectMeta{Namespace: "default", Name: "multi-unset"},
+				Spec: xasv1.ScalingPolicySpec{
+					Vertical: &xasv1.VerticalScaling{
+						ActuationPolicy: &xasv1.ActuationPolicy{InPlaceFallback: "EvictOnFailure"},
+					},
+				},
+			},
+			pods: []runtime.Object{
+				newPod(
+					withMeta("default", "multi-unset-1", map[string]string{"app": "multi-unset"}),
+					withNodeName("worker-1"),
+					withQoS(corev1.PodQOSBurstable),
+					withPodResources(rl("cpu", "200m", "memory", "200Mi"), rl("cpu", "400m", "memory", "256Mi")),
+					withContainer("a", nil, nil),
+					withContainer("b", nil, nil),
+				),
+			},
+			selector: "app=multi-unset",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Hostname, "worker-1", "a", map[string]string{"cpu": "100m", "memory": "220Mi"}, map[string]string{"memory": "330Mi"}),
+					labelledContainerRes(label.Hostname, "worker-1", "b", map[string]string{"cpu": "100m", "memory": "220Mi"}, map[string]string{"memory": "330Mi"}),
+				},
+			}.Build(),
+			wantResizes: map[string]map[string]map[string]map[string]string{
+				"multi-unset-1": {
+					"a": {
+						"requests": {"cpu": "100m", "memory": "200Mi"},
+						"limits":   {"memory": "256Mi"},
+					},
+					"b": {
+						"requests": {"cpu": "100m"},
+					},
+				},
+			},
+			wantEvictions: nil,
+		},
 	}
 
 	for _, tc := range tests {

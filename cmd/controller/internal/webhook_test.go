@@ -156,6 +156,219 @@ func TestWebhookAdmitPod(t *testing.T) {
 				},
 			},
 		},
+		{
+			name:     "pod_level_admission_clamps_to_container_requests_and_limits",
+			policyID: policy.ID{Namespace: "default", Name: "pod-agent"},
+			selector: "app=pod-agent",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Hostname, "worker-1", "",
+						map[string]string{"cpu": "58m", "memory": "32Mi"},
+						map[string]string{"cpu": "87m", "memory": "48Mi"},
+					),
+				},
+			}.Build(),
+			pod: newPod(
+				withMeta("default", "pod-agent-new", map[string]string{"app": "pod-agent"}),
+				withNodeAffinity(corev1.NodeSelectorTerm{
+					MatchFields: []corev1.NodeSelectorRequirement{
+						{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"worker-1"}},
+					},
+				}),
+				withPodResources(rl("cpu", "200m", "memory", "128Mi"), rl("cpu", "1", "memory", "256Mi")),
+				withContainer("app", rl("cpu", "100m", "memory", "64Mi"), rl("cpu", "500m", "memory", "128Mi")),
+			),
+			wantPatch: []jsonPatchOp{
+				{
+					Op:   "add",
+					Path: "/spec/resources",
+					Value: corev1.ResourceRequirements{
+						Requests: rl("cpu", "100m", "memory", "64Mi"),
+						Limits:   rl("cpu", "500m", "memory", "128Mi"),
+					},
+				},
+			},
+		},
+		{
+			name:     "pod_level_admission_clamps_to_init_container_requests",
+			policyID: policy.ID{Namespace: "default", Name: "init-pod-agent"},
+			selector: "app=init-pod-agent",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Hostname, "worker-1", "",
+						map[string]string{"cpu": "58m", "memory": "64Mi"},
+						nil,
+					),
+				},
+			}.Build(),
+			pod: newPod(
+				withMeta("default", "init-pod-agent-new", map[string]string{"app": "init-pod-agent"}),
+				withNodeAffinity(corev1.NodeSelectorTerm{
+					MatchFields: []corev1.NodeSelectorRequirement{
+						{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"worker-1"}},
+					},
+				}),
+				withPodResources(rl("cpu", "400m", "memory", "256Mi"), rl("cpu", "1", "memory", "512Mi")),
+				withInitContainer("setup", false /* restartable */, rl("cpu", "300m", "memory", "200Mi"), rl("cpu", "600m", "memory", "300Mi")),
+				withContainer("app", rl("cpu", "100m", "memory", "64Mi"), nil),
+			),
+			wantPatch: []jsonPatchOp{
+				{
+					Op:   "add",
+					Path: "/spec/resources",
+					Value: corev1.ResourceRequirements{
+						Requests: rl("cpu", "300m", "memory", "200Mi"),
+						Limits:   rl("cpu", "1", "memory", "512Mi"),
+					},
+				},
+			},
+		},
+		{
+			name:     "container_admission_clamps_under_pod_level_resources",
+			policyID: policy.ID{Namespace: "default", Name: "ctr-under-podres"},
+			selector: "app=ctr-under-podres",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Hostname, "worker-1", "app",
+						map[string]string{"cpu": "58m", "memory": "150Mi"},
+						map[string]string{"memory": "225Mi"},
+					),
+				},
+			}.Build(),
+			pod: newPod(
+				withMeta("default", "ctr-under-podres-new", map[string]string{"app": "ctr-under-podres"}),
+				withNodeAffinity(corev1.NodeSelectorTerm{
+					MatchFields: []corev1.NodeSelectorRequirement{
+						{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"worker-1"}},
+					},
+				}),
+				withPodResources(rl("cpu", "200m", "memory", "128Mi"), rl("cpu", "300m", "memory", "192Mi")),
+				withContainer("app", rl("cpu", "50m", "memory", "64Mi"), rl("cpu", "200m", "memory", "160Mi")),
+			),
+			wantPatch: []jsonPatchOp{
+				{
+					Op:   "add",
+					Path: "/spec/containers/0/resources",
+					Value: corev1.ResourceRequirements{
+						Requests: rl("cpu", "58m", "memory", "128Mi"),
+						Limits:   rl("cpu", "200m", "memory", "192Mi"),
+					},
+				},
+			},
+		},
+		{
+			name:     "multi_container_admission_tracks_cumulative_pod_level_headroom",
+			policyID: policy.ID{Namespace: "default", Name: "multi-ctr"},
+			selector: "app=multi-ctr",
+			rec: pb.Recommendation_builder{
+				LabelledContainerResources: []*pb.LabelledContainerResource{
+					labelledContainerRes(label.Hostname, "worker-1", "a", map[string]string{"memory": "150Mi"}, map[string]string{"memory": "225Mi"}),
+					labelledContainerRes(label.Hostname, "worker-1", "b", map[string]string{"memory": "150Mi"}, map[string]string{"memory": "225Mi"}),
+				},
+			}.Build(),
+			pod: newPod(
+				withMeta("default", "multi-ctr-new", map[string]string{"app": "multi-ctr"}),
+				withNodeAffinity(corev1.NodeSelectorTerm{
+					MatchFields: []corev1.NodeSelectorRequirement{
+						{Key: "metadata.name", Operator: corev1.NodeSelectorOpIn, Values: []string{"worker-1"}},
+					},
+				}),
+				withPodResources(rl("memory", "200Mi"), rl("memory", "256Mi")),
+				withContainer("a", rl("memory", "64Mi"), rl("memory", "128Mi")),
+				withContainer("b", rl("memory", "64Mi"), rl("memory", "128Mi")),
+			),
+			wantPatch: []jsonPatchOp{
+				{
+					Op:   "add",
+					Path: "/spec/containers/0/resources",
+					Value: corev1.ResourceRequirements{
+						Requests: rl("memory", "136Mi"),
+						Limits:   rl("memory", "225Mi"),
+					},
+				},
+				{
+					Op:   "add",
+					Path: "/spec/containers/1/resources",
+					Value: corev1.ResourceRequirements{
+						Requests: rl("memory", "64Mi"),
+						Limits:   rl("memory", "225Mi"),
+					},
+				},
+			},
+		},
+		{
+			name:     "guaranteed_pod_without_spec_resources_preserves_qos_on_cpu_only_pod_level_admission",
+			policyID: policy.ID{Namespace: "default", Name: "guaranteed-podlevel"},
+			selector: "app=guaranteed-podlevel",
+			rec: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					workloadContainerRes("", map[string]string{"cpu": "200m"}, nil),
+				},
+			}.Build(),
+			pod: newPod(
+				withMeta("default", "guaranteed-podlevel-1", map[string]string{"app": "guaranteed-podlevel"}),
+				withContainer("app", rl("cpu", "100m", "memory", "64Mi"), rl("cpu", "100m", "memory", "64Mi")),
+			),
+			wantPatch: []jsonPatchOp{
+				{
+					Op:   "add",
+					Path: "/spec/resources",
+					Value: corev1.ResourceRequirements{
+						Requests: rl("cpu", "200m", "memory", "64Mi"),
+						Limits:   rl("cpu", "200m", "memory", "64Mi"),
+					},
+				},
+			},
+		},
+		{
+			name:     "guaranteed_pod_with_spec_resources_preserves_qos_on_pod_level_scale_down",
+			policyID: policy.ID{Namespace: "default", Name: "guaranteed-scaledown"},
+			selector: "app=guaranteed-scaledown",
+			rec: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					workloadContainerRes("", map[string]string{"cpu": "200m"}, nil),
+				},
+			}.Build(),
+			pod: newPod(
+				withMeta("default", "guaranteed-scaledown-1", map[string]string{"app": "guaranteed-scaledown"}),
+				withPodResources(rl("cpu", "500m", "memory", "256Mi"), rl("cpu", "500m", "memory", "256Mi")),
+				withContainer("app", rl("cpu", "100m", "memory", "64Mi"), rl("cpu", "100m", "memory", "64Mi")),
+			),
+			wantPatch: []jsonPatchOp{
+				{
+					Op:   "add",
+					Path: "/spec/resources",
+					Value: corev1.ResourceRequirements{
+						Requests: rl("cpu", "200m", "memory", "256Mi"),
+						Limits:   rl("cpu", "200m", "memory", "256Mi"),
+					},
+				},
+			},
+		},
+		{
+			name:     "guaranteed_pod_container_level_admission_preserves_qos_on_scale_down",
+			policyID: policy.ID{Namespace: "default", Name: "guaranteed-ctr"},
+			selector: "app=guaranteed-ctr",
+			rec: pb.Recommendation_builder{
+				WorkloadResources: []*pb.ContainerResource{
+					workloadContainerRes("app", map[string]string{"cpu": "200m"}, nil),
+				},
+			}.Build(),
+			pod: newPod(
+				withMeta("default", "guaranteed-ctr-1", map[string]string{"app": "guaranteed-ctr"}),
+				withContainer("app", rl("cpu", "500m", "memory", "256Mi"), rl("cpu", "500m", "memory", "256Mi")),
+			),
+			wantPatch: []jsonPatchOp{
+				{
+					Op:   "add",
+					Path: "/spec/containers/0/resources",
+					Value: corev1.ResourceRequirements{
+						Requests: rl("cpu", "200m", "memory", "256Mi"),
+						Limits:   rl("cpu", "200m", "memory", "256Mi"),
+					},
+				},
+			},
+		},
 	}
 
 	for _, tc := range tests {

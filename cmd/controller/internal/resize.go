@@ -61,7 +61,65 @@ func buildContainerResizePatch(pod *corev1.Pod, containerName string, reqs, lims
 	podLevel := pod.Spec.Resources
 
 	// With pod-level resources, QoS is derived from them, so container
-	// resources only need to fit under them.
+	// resources only need to fit under them. Clamp to pod-level bounds BEFORE
+	// raising existing limits so a request clamped below current.Limits does
+	// not needlessly inflate limits.
+	if podLevel != nil {
+		others := aggregateRequestsExcept(pod, containerName)
+		for name, q := range reqs {
+			if podBudget, ok := podRequestBudget(podLevel, name); ok {
+				room := podBudget.DeepCopy()
+				room.Sub(others[name])
+				if room.Sign() <= 0 {
+					delete(reqs, name)
+					if _, hasCurReq := current.Requests[name]; !hasCurReq {
+						delete(lims, name)
+					}
+					continue
+				}
+				if q.Cmp(room) > 0 {
+					reqs[name] = room
+				}
+			}
+			if podLim, ok := podLevel.Limits[name]; ok {
+				if req := reqs[name]; req.Cmp(podLim) > 0 {
+					reqs[name] = podLim.DeepCopy()
+				}
+			}
+		}
+		for name, q := range lims {
+			if podLim, ok := podLevel.Limits[name]; ok && q.Cmp(podLim) > 0 {
+				lims[name] = podLim.DeepCopy()
+			}
+			// A limit without a container request defaults the container's
+			// request to that limit, so it must also fit within pod budget.
+			_, hasReq := reqs[name]
+			_, hasCurReq := current.Requests[name]
+			if !hasReq && !hasCurReq {
+				if podBudget, ok := podRequestBudget(podLevel, name); ok {
+					room := podBudget.DeepCopy()
+					room.Sub(others[name])
+					if room.Sign() <= 0 {
+						delete(lims, name)
+						continue
+					}
+					if lim := lims[name]; lim.Cmp(room) > 0 {
+						lims[name] = room
+					}
+				}
+			}
+		}
+		// Capping a limit may have brought it below its request.
+		for name, lim := range lims {
+			if req, ok := reqs[name]; ok && req.Cmp(lim) > 0 {
+				reqs[name] = lim.DeepCopy()
+			}
+		}
+		if len(reqs) == 0 && len(lims) == 0 {
+			return nil, "", nil
+		}
+	}
+
 	if pod.Status.QOSClass == corev1.PodQOSGuaranteed && podLevel == nil {
 		lims = corev1.ResourceList{}
 		for name, q := range reqs {
@@ -86,42 +144,22 @@ func buildContainerResizePatch(pod *corev1.Pod, containerName string, reqs, lims
 		}
 	}
 
-	if podLevel != nil {
-		others := aggregateRequestsExcept(pod, containerName)
-		for name, q := range reqs {
-			podReq, ok := podLevel.Requests[name]
-			if !ok {
-				continue
-			}
-			room := podReq.DeepCopy()
-			room.Sub(others[name])
-			if room.Sign() <= 0 {
-				return nil, fmt.Sprintf("no %s left under the pod-level request for container %q", name, containerName), nil
-			}
-			if q.Cmp(room) > 0 {
-				reqs[name] = room
-			}
-		}
-		for name, q := range lims {
-			if podLim, ok := podLevel.Limits[name]; ok && q.Cmp(podLim) > 0 {
-				lims[name] = podLim.DeepCopy()
-			}
-		}
-		// Capping a limit may have brought it below its request.
-		for name, lim := range lims {
-			if req, ok := reqs[name]; ok && req.Cmp(lim) > 0 {
-				reqs[name] = lim.DeepCopy()
-			}
-		}
-	}
-
 	if podLevel == nil && pod.Status.QOSClass != corev1.PodQOSGuaranteed &&
 		containersGuaranteed(pod, containerName, merge(current.Requests, reqs), merge(current.Limits, lims)) {
-		// Drop the recommended limits that would make the pod Guaranteed.
+		// Drop recommended limits that would make the pod Guaranteed, unless
+		// keeping the pod's existing limit would leave requests > limits.
 		for name, lim := range lims {
-			if req, ok := reqs[name]; ok && req.Cmp(lim) == 0 {
-				delete(lims, name)
+			req, ok := reqs[name]
+			if !ok {
+				req = current.Requests[name]
 			}
+			if req.Cmp(lim) != 0 {
+				continue
+			}
+			if curLim, hasCurLim := current.Limits[name]; hasCurLim && curLim.Cmp(req) < 0 {
+				continue
+			}
+			delete(lims, name)
 		}
 		if containersGuaranteed(pod, containerName, merge(current.Requests, reqs), merge(current.Limits, lims)) {
 			return nil, "resize would change the pod QoS class from Burstable to Guaranteed", nil
@@ -143,38 +181,100 @@ func buildContainerResizePatch(pod *corev1.Pod, containerName string, reqs, lims
 	return patch, "", err
 }
 
-// aggregateRequestsExcept returns the aggregate requests of the pod's
-// containers (including restartable init containers), leaving out the named
-// container.
-func aggregateRequestsExcept(pod *corev1.Pod, containerName string) corev1.ResourceList {
-	agg := corev1.ResourceList{}
-	add := func(c corev1.Container) {
-		if c.Name == containerName {
-			return
-		}
-		for name, q := range c.Resources.Requests {
-			sum := agg[name]
-			sum.Add(q)
-			agg[name] = sum
+// podRequestBudget returns the effective pod-level request ceiling for
+// resource name: podLevel.Requests[name] when set, otherwise
+// podLevel.Limits[name] (which Kubernetes enforces against aggregate container
+// requests when pod-level requests are omitted).
+func podRequestBudget(podLevel *corev1.ResourceRequirements, name corev1.ResourceName) (resource.Quantity, bool) {
+	if podLevel == nil {
+		return resource.Quantity{}, false
+	}
+	if q, ok := podLevel.Requests[name]; ok {
+		return q, true
+	}
+	if q, ok := podLevel.Limits[name]; ok {
+		return q, true
+	}
+	return resource.Quantity{}, false
+}
+
+// effectivePodRequests returns rr's effective resource requests, defaulting
+// unset requests from explicit limits to match Kubernetes Pod defaulting.
+func effectivePodRequests(rr corev1.ResourceRequirements) corev1.ResourceList {
+	out := corev1.ResourceList{}
+	for name, q := range rr.Limits {
+		out[name] = q.DeepCopy()
+	}
+	for name, q := range rr.Requests {
+		out[name] = q.DeepCopy()
+	}
+	return out
+}
+
+// isPodGuaranteed reports whether pod's spec yields the Guaranteed QoS class
+// (evaluating spec.resources when populated, or every container and init
+// container otherwise).
+func isPodGuaranteed(pod *corev1.Pod) bool {
+	if pod.Spec.Resources != nil && (len(pod.Spec.Resources.Requests) > 0 || len(pod.Spec.Resources.Limits) > 0) {
+		return isGuaranteed(effectivePodRequests(*pod.Spec.Resources), pod.Spec.Resources.Limits)
+	}
+	return len(pod.Spec.Containers) > 0 && containersGuaranteed(pod, "", nil, nil)
+}
+
+// effectiveContainerRequests returns c's effective resource requests,
+// defaulting unset requests from explicit limits to match Kubernetes Pod
+// defaulting and validation.
+func effectiveContainerRequests(c corev1.Container) corev1.ResourceList {
+	return effectivePodRequests(c.Resources)
+}
+
+func addResourceList(dst, src corev1.ResourceList) {
+	for name, q := range src {
+		sum := dst[name]
+		sum.Add(q)
+		dst[name] = sum
+	}
+}
+
+func mergeMaxResourceList(dst, src corev1.ResourceList) {
+	for name, q := range src {
+		if cur, ok := dst[name]; !ok || q.Cmp(cur) > 0 {
+			dst[name] = q.DeepCopy()
 		}
 	}
+}
+
+// aggregateRequestsExcept returns the aggregate effective requests of the
+// pod's containers (including restartable init containers), leaving out the
+// named container.
+func aggregateRequestsExcept(pod *corev1.Pod, containerName string) corev1.ResourceList {
+	agg := corev1.ResourceList{}
 	for _, c := range pod.Spec.Containers {
-		add(c)
+		if c.Name == containerName {
+			continue
+		}
+		addResourceList(agg, effectiveContainerRequests(c))
 	}
 	for _, c := range pod.Spec.InitContainers {
 		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
-			add(c)
+			addResourceList(agg, effectiveContainerRequests(c))
 		}
 	}
 	return agg
 }
 
 // containersGuaranteed reports whether, with the named container given the
-// requests and limits, every container of the pod would have CPU and memory
-// requests == limits, i.e. the pod would be Guaranteed.
+// requests and limits, every container (including init containers) of the pod
+// would have CPU and memory requests == limits, i.e. the pod would be
+// Guaranteed.
 func containersGuaranteed(pod *corev1.Pod, containerName string, reqs, lims corev1.ResourceList) bool {
+	for _, c := range pod.Spec.InitContainers {
+		if !isGuaranteed(effectiveContainerRequests(c), c.Resources.Limits) {
+			return false
+		}
+	}
 	for _, c := range pod.Spec.Containers {
-		r, l := c.Resources.Requests, c.Resources.Limits
+		r, l := effectiveContainerRequests(c), c.Resources.Limits
 		if c.Name == containerName {
 			r, l = reqs, lims
 		}
@@ -199,19 +299,54 @@ func buildPodLevelResizePatch(pod *corev1.Pod, reqs, lims corev1.ResourceList) (
 
 	aggReqs, maxLims := containerResourceBounds(pod)
 	for name, q := range reqs {
-		if agg, ok := aggReqs[name]; ok && q.Cmp(agg) < 0 {
-			reqs[name] = agg.DeepCopy()
+		floor := aggReqs[name]
+		if pod.Status.QOSClass == corev1.PodQOSGuaranteed {
+			// Guaranteed pod-level resize forces limits == requests, so
+			// requests must also be >= every container's explicit limit.
+			floor = maxQuantity(floor, maxLims[name])
+		}
+		if floor.Sign() > 0 && q.Cmp(floor) < 0 {
+			reqs[name] = floor.DeepCopy()
 		}
 	}
 
 	if pod.Status.QOSClass == corev1.PodQOSGuaranteed {
+		if len(reqs) > 0 {
+			// When spec.resources is absent or missing cpu/memory on a
+			// Guaranteed pod, Kubernetes derives QoS from spec.resources once
+			// set. Seed any missing Guaranteed resource from container bounds so
+			// spec.resources carries requests == limits for both cpu and memory
+			// and preserves Guaranteed QoS in-place.
+			for _, name := range []corev1.ResourceName{corev1.ResourceCPU, corev1.ResourceMemory} {
+				if _, ok := reqs[name]; ok {
+					continue
+				}
+				if _, ok := current.Requests[name]; ok {
+					continue
+				}
+				if _, ok := current.Limits[name]; ok {
+					continue
+				}
+				floor := maxQuantity(aggReqs[name], maxLims[name])
+				if floor.Sign() > 0 {
+					reqs[name] = floor
+				}
+			}
+		}
 		lims = corev1.ResourceList{}
 		for name, q := range reqs {
 			lims[name] = q.DeepCopy()
 		}
+		if len(reqs) > 0 && !isGuaranteed(merge(effectivePodRequests(current), reqs), merge(current.Limits, lims)) {
+			return nil, "resize would change the pod QoS class from Guaranteed to Burstable", nil
+		}
 	} else {
 		for name, q := range lims {
-			lims[name] = maxQuantity(q, reqs[name], maxLims[name])
+			req, ok := reqs[name]
+			if !ok {
+				req = current.Requests[name]
+			}
+			lims[name] = maxQuantity(q, req, aggReqs[name], maxLims[name])
 		}
 		// A request raised above an existing limit must raise the limit too.
 		for name, q := range reqs {
@@ -223,11 +358,22 @@ func buildPodLevelResizePatch(pod *corev1.Pod, reqs, lims corev1.ResourceList) (
 			}
 		}
 		if isGuaranteed(merge(current.Requests, reqs), merge(current.Limits, lims)) {
-			// Drop the recommended limits that would make the pod Guaranteed.
+			// Drop recommended limits that would make the pod Guaranteed,
+			// unless keeping the pod's existing limit would leave
+			// requests > limits or violate container bounds.
 			for name, lim := range lims {
-				if req, ok := reqs[name]; ok && req.Cmp(lim) == 0 {
-					delete(lims, name)
+				req, ok := reqs[name]
+				if !ok {
+					req = current.Requests[name]
 				}
+				if req.Cmp(lim) != 0 {
+					continue
+				}
+				minValidLim := maxQuantity(req, aggReqs[name], maxLims[name])
+				if curLim, hasCurLim := current.Limits[name]; hasCurLim && curLim.Cmp(minValidLim) < 0 {
+					continue
+				}
+				delete(lims, name)
 			}
 			if isGuaranteed(merge(current.Requests, reqs), merge(current.Limits, lims)) {
 				return nil, "resize would change the pod QoS class from Burstable to Guaranteed", nil
@@ -245,31 +391,40 @@ func buildPodLevelResizePatch(pod *corev1.Pod, reqs, lims corev1.ResourceList) (
 	return patch, "", err
 }
 
-// containerResourceBounds returns the aggregate requests of the pod's
-// containers (including restartable init containers, i.e. native sidecars,
-// which run alongside them), and the largest limit set by any container.
+// containerResourceBounds returns:
+//   - aggReqs: the effective aggregate container requests under Kubernetes'
+//     PodRequests formula:
+//     max(sum(regular containers) + sum(restartable init containers),
+//     max_i(regular init_i + sum(preceding restartable init containers)))
+//     defaulting unset container requests from explicit limits;
+//   - maxLims: the largest explicit limit set on any regular container or
+//     restartable init container.
 func containerResourceBounds(pod *corev1.Pod) (aggReqs, maxLims corev1.ResourceList) {
 	aggReqs, maxLims = corev1.ResourceList{}, corev1.ResourceList{}
-	add := func(c corev1.Container) {
-		for name, q := range c.Resources.Requests {
-			sum := aggReqs[name]
-			sum.Add(q)
-			aggReqs[name] = sum
-		}
-		for name, q := range c.Resources.Limits {
-			if cur, ok := maxLims[name]; !ok || q.Cmp(cur) > 0 {
-				maxLims[name] = q.DeepCopy()
-			}
-		}
-	}
-	for _, c := range pod.Spec.Containers {
-		add(c)
-	}
+	restartableSum := corev1.ResourceList{}
+	maxInit := corev1.ResourceList{}
+
 	for _, c := range pod.Spec.InitContainers {
+		effReq := effectiveContainerRequests(c)
 		if c.RestartPolicy != nil && *c.RestartPolicy == corev1.ContainerRestartPolicyAlways {
-			add(c)
+			addResourceList(restartableSum, effReq)
+			mergeMaxResourceList(maxInit, restartableSum)
+			mergeMaxResourceList(maxLims, c.Resources.Limits)
+		} else {
+			initPeak := restartableSum.DeepCopy()
+			addResourceList(initPeak, effReq)
+			mergeMaxResourceList(maxInit, initPeak)
 		}
 	}
+
+	appSum := restartableSum.DeepCopy()
+	for _, c := range pod.Spec.Containers {
+		addResourceList(appSum, effectiveContainerRequests(c))
+		mergeMaxResourceList(maxLims, c.Resources.Limits)
+	}
+
+	mergeMaxResourceList(aggReqs, appSum)
+	mergeMaxResourceList(aggReqs, maxInit)
 	return aggReqs, maxLims
 }
 
