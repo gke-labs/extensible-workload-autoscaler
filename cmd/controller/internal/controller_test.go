@@ -640,3 +640,84 @@ func TestSyncInitialRecommendationSkipsDeletingPolicy(t *testing.T) {
 		t.Errorf("Remaining policyStates after syncInitialRecommendation saw deletion = %d, want 0", remainingStates)
 	}
 }
+
+func TestReconcileVerticalActuationEvictsAsyncInfeasiblePod(t *testing.T) {
+	sp := &xasv1.ScalingPolicy{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "prod", Name: "agent-policy"},
+		Spec: xasv1.ScalingPolicySpec{
+			ScaleTargetRef: xasv1.CrossVersionObjectReference{
+				APIVersion: "apps/v1",
+				Kind:       "DaemonSet",
+				Name:       "agent",
+			},
+			Vertical: &xasv1.VerticalScaling{
+				ActuationPolicy: &xasv1.ActuationPolicy{
+					InPlaceFallback: "EvictOnFailure",
+				},
+			},
+		},
+	}
+	now := metav1.Now()
+	infeasiblePod := newPod(
+		withMeta("prod", "agent-infeasible", map[string]string{"app": "agent"}),
+		withContainer("app", rl("cpu", "500"), nil),
+		withCondition(corev1.PodResizePending, corev1.ConditionTrue, corev1.PodReasonInfeasible),
+	)
+	terminatingPod := newPod(
+		withMeta("prod", "agent-terminating", map[string]string{"app": "agent"}),
+		withContainer("app", rl("cpu", "500"), nil),
+		withCondition(corev1.PodResizePending, corev1.ConditionTrue, corev1.PodReasonInfeasible),
+	)
+	terminatingPod.DeletionTimestamp = &now
+	healthyPod := newPod(
+		withMeta("prod", "agent-healthy", map[string]string{"app": "agent"}),
+		withContainer("app", rl("cpu", "500"), nil),
+	)
+
+	indexer := cache.NewIndexer(cache.MetaNamespaceKeyFunc, cache.Indexers{cache.NamespaceIndex: cache.MetaNamespaceIndexFunc})
+	if err := indexer.Add(sp); err != nil {
+		t.Fatal(err)
+	}
+
+	kubeClient := k8sfake.NewClientset(infeasiblePod, terminatingPod, healthyPod)
+	var deletedPods []string
+	var patchedPods []string
+	kubeClient.PrependReactor("delete", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		deletedPods = append(deletedPods, action.(k8stesting.DeleteAction).GetName())
+		return false, nil, nil
+	})
+	kubeClient.PrependReactor("patch", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
+		patchedPods = append(patchedPods, action.(k8stesting.PatchAction).GetName())
+		return false, nil, nil
+	})
+
+	c := &Controller{
+		clusterName:    "default",
+		kubeclientset:  kubeClient,
+		policiesLister: xaslisters.NewScalingPolicyLister(indexer),
+		state:          NewState(),
+	}
+	id := policy.ID{Cluster: "default", Namespace: "prod", Name: "agent-policy"}
+	rec := pb.Recommendation_builder{
+		WorkloadResources: []*pb.ContainerResource{
+			pb.ContainerResource_builder{
+				ContainerName: new("app"),
+				Requests:      map[string]string{"cpu": "500"},
+			}.Build(),
+		},
+	}.Build()
+	c.state.setSelector(id, "app=agent")
+	c.state.setRecommendation(id, rec)
+
+	// Reconcile vertical actuation with unchanged steady-state recommendation:
+	// must evict agent-infeasible, skip already-terminating agent-terminating,
+	// and issue zero patches against already-matching agent-healthy.
+	c.reconcileVerticalActuation(id, "app=agent")
+
+	if len(deletedPods) != 1 || deletedPods[0] != "agent-infeasible" {
+		t.Errorf("Deleted pods = %v, want [agent-infeasible]", deletedPods)
+	}
+	if len(patchedPods) != 0 {
+		t.Errorf("Patched pods = %v, want none (healthy pod already matches recommendation)", patchedPods)
+	}
+}

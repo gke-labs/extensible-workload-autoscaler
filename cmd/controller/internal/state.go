@@ -122,6 +122,21 @@ func (s *State) isRecommendationSynced(id policy.ID) bool {
 	return ok && ps.recommendationSynced
 }
 
+// cachedRecommendation returns a clone of the cached recommendation for id and
+// whether a recommendation (including nil) has been synced into State.
+func (s *State) cachedRecommendation(id policy.ID) (*pb.Recommendation, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	ps, ok := s.policyStates[id]
+	if !ok || !ps.recommendationSynced {
+		return nil, false
+	}
+	if ps.recommendation == nil {
+		return nil, true
+	}
+	return proto.CloneOf(ps.recommendation), true
+}
+
 // recommendationForPod finds the cached recommendation of the policy whose
 // selector matches pod in the same namespace.
 func (s *State) recommendationForPod(pod *corev1.Pod) *pb.Recommendation {

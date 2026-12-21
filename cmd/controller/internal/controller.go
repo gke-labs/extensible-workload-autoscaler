@@ -298,6 +298,29 @@ func (c *Controller) syncInitialRecommendation(id policy.ID, pol *xasv1.ScalingP
 	return c.applyRecommendation(id, pol, target, selector, recResp)
 }
 
+// reconcileVerticalActuation re-applies vertical actuation against the policy's
+// cached recommendation so asynchronous kubelet Infeasible/Deferred resize
+// conditions (EvictOnFailure) and pods that missed initial actuation are
+// handled promptly even when the recommendation itself has not changed.
+func (c *Controller) reconcileVerticalActuation(id policy.ID, selector string) {
+	unlock := c.state.lockPolicy(id)
+	defer unlock()
+
+	live, ok, err := c.getLivePolicy(id)
+	if err != nil {
+		slog.Error("Failed to look up policy for vertical reconciliation", "policy", id, "error", err)
+		return
+	}
+	if !ok {
+		return
+	}
+	rec, synced := c.state.cachedRecommendation(id)
+	if !synced {
+		return
+	}
+	c.actuateVertical(live, selector, rec)
+}
+
 // targetState holds the selector and replica count of the workload targeted by
 // a ScalingPolicy, plus its /scale subresource when the target supports it.
 type targetState struct {
@@ -510,12 +533,17 @@ func (c *Controller) reconcilePolicy(policy *xasv1.ScalingPolicy) error {
 		return nil
 	}
 
-	// 4. Seed cached recommendation once if none has been applied yet (e.g.
-	// if a streamed startup event failed transiently before the target existed).
+	// 4. Seed cached recommendation on first sync, or re-reconcile vertical
+	// actuation against the cached recommendation so asynchronous kubelet
+	// Infeasible/Deferred resize conditions (EvictOnFailure) and pods that
+	// missed initial actuation are handled promptly while the recommendation
+	// itself stays unchanged.
 	if !c.state.isRecommendationSynced(id) {
 		if err := c.syncInitialRecommendation(id, policy, target, selector); err != nil {
 			slog.Error("Failed to sync initial recommendation", "namespace", policy.Namespace, "name", policy.Name, "error", err)
 		}
+	} else {
+		c.reconcileVerticalActuation(id, selector)
 	}
 	return nil
 }

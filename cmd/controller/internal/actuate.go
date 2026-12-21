@@ -35,6 +35,9 @@ func (c *Controller) actuateVertical(policy *xasv1.ScalingPolicy, selector strin
 
 	for i := range pods.Items {
 		pod := &pods.Items[i]
+		if pod.DeletionTimestamp != nil || pod.Status.Phase == corev1.PodSucceeded || pod.Status.Phase == corev1.PodFailed {
+			continue
+		}
 		if evictOnFailure && isInPlaceResizeFailed(pod) {
 			slog.Info("Evicting pod due to failed or pending in-place resize", "pod", pod.Name)
 			if err := c.kubeclientset.CoreV1().Pods(policy.Namespace).Delete(context.TODO(), pod.Name, metav1.DeleteOptions{}); err != nil {
