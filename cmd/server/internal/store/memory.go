@@ -589,6 +589,11 @@ func (s *MemoryStore) calculateArbitratedRecommendation(ps *PolicyState) {
 	}
 }
 
+type labelledSliceKey struct {
+	labelKey   string
+	labelValue string
+}
+
 type labelledResourceKey struct {
 	labelKey      string
 	labelValue    string
@@ -607,6 +612,11 @@ type labelledResourceKey struct {
 // For label-keyed recommendations (LabelledContainerResources):
 //   - Recommendations are grouped by "(labelKey, labelValue, containerName)".
 //
+// Workload-wide-only recommenders (emitting WorkloadResources without any
+// PodResources or LabelledContainerResources, such as VPA) are also arbitrated
+// into every pod and label slice so slice-keyed recommenders in the same policy
+// do not shadow them.
+//
 // If multiple recommenders specify resources for the same group, their requests
 // and limits are arbitrated by taking the maximum quantity for each resource.
 // Recommenders running in "DryRun" mode are excluded from arbitration.
@@ -615,19 +625,29 @@ func (s *MemoryStore) calculateArbitratedResources(ps *PolicyState) ([]*pb.Conta
 	workloadMap := make(map[string]*pb.ContainerResource)
 	workloadKeys := []string{}
 
+	// Map key: "containerName" -> ContainerResource from workload-wide-only recommenders.
+	workloadOnlyMap := make(map[string]*pb.ContainerResource)
+	workloadOnlyKeys := []string{}
+
 	// Map key: "podName|containerName" -> PodContainerResource
 	podMap := make(map[string]*pb.PodContainerResource)
 	podKeys := []string{} // Maintain insertion order for deterministic outputs
+	seenPods := make(map[string]struct{})
+	podOrder := []string{}
 
 	// Map key: (labelKey, labelValue, containerName) -> LabelledContainerResource
 	labelledMap := make(map[labelledResourceKey]*pb.LabelledContainerResource)
 	labelledKeys := []labelledResourceKey{}
+	seenSlices := make(map[labelledSliceKey]struct{})
+	sliceOrder := []labelledSliceKey{}
 
 	for _, recDef := range ps.Policy.GetScaling() {
 		d, ok := ps.RecommenderStatuses[recDef.GetName()]
 		if !ok || recDef.GetMode() == "DryRun" {
 			continue
 		}
+
+		isWorkloadOnly := len(d.GetPodResources()) == 0 && len(d.GetLabelledContainerResources()) == 0
 
 		for _, wr := range d.GetWorkloadResources() {
 			if wr == nil {
@@ -640,17 +660,30 @@ func (s *MemoryStore) calculateArbitratedResources(ps *PolicyState) ([]*pb.Conta
 			} else {
 				mergeContainerResources(existing, wr)
 			}
+			if isWorkloadOnly {
+				if existing, ok := workloadOnlyMap[cName]; !ok {
+					workloadOnlyMap[cName] = mergeContainerResources(nil, wr)
+					workloadOnlyKeys = append(workloadOnlyKeys, cName)
+				} else {
+					mergeContainerResources(existing, wr)
+				}
+			}
 		}
 
 		for _, pr := range d.GetPodResources() {
 			if pr == nil {
 				continue
 			}
+			podName := pr.GetPodName()
+			if _, seen := seenPods[podName]; !seen {
+				seenPods[podName] = struct{}{}
+				podOrder = append(podOrder, podName)
+			}
 			cName := pr.GetContainerResources().GetContainerName()
-			key := fmt.Sprintf("%s|%s", pr.GetPodName(), cName)
+			key := fmt.Sprintf("%s|%s", podName, cName)
 			if existing, ok := podMap[key]; !ok {
 				podMap[key] = pb.PodContainerResource_builder{
-					PodName:            new(pr.GetPodName()),
+					PodName:            new(podName),
 					ContainerResources: mergeContainerResources(nil, pr.GetContainerResources()),
 				}.Build()
 				podKeys = append(podKeys, key)
@@ -665,6 +698,11 @@ func (s *MemoryStore) calculateArbitratedResources(ps *PolicyState) ([]*pb.Conta
 			}
 			lblKey := lcr.GetLabel().GetKey()
 			lblVal := lcr.GetLabel().GetValue()
+			sliceKey := labelledSliceKey{labelKey: lblKey, labelValue: lblVal}
+			if _, seen := seenSlices[sliceKey]; !seen {
+				seenSlices[sliceKey] = struct{}{}
+				sliceOrder = append(sliceOrder, sliceKey)
+			}
 			cName := lcr.GetContainerResources().GetContainerName()
 			key := labelledResourceKey{labelKey: lblKey, labelValue: lblVal, containerName: cName}
 			if existing, ok := labelledMap[key]; !ok {
@@ -678,6 +716,44 @@ func (s *MemoryStore) calculateArbitratedResources(ps *PolicyState) ([]*pb.Conta
 				labelledKeys = append(labelledKeys, key)
 			} else {
 				mergeContainerResources(existing.GetContainerResources(), lcr.GetContainerResources())
+			}
+		}
+	}
+
+	// Merge workload-wide-only recommendations into every pod and label slice
+	// so controllers selecting slice recommendations still apply them.
+	if len(workloadOnlyKeys) > 0 {
+		for _, podName := range podOrder {
+			for _, cName := range workloadOnlyKeys {
+				wr := workloadOnlyMap[cName]
+				key := fmt.Sprintf("%s|%s", podName, cName)
+				if existing, ok := podMap[key]; !ok {
+					podMap[key] = pb.PodContainerResource_builder{
+						PodName:            new(podName),
+						ContainerResources: mergeContainerResources(nil, wr),
+					}.Build()
+					podKeys = append(podKeys, key)
+				} else {
+					mergeContainerResources(existing.GetContainerResources(), wr)
+				}
+			}
+		}
+		for _, sliceKey := range sliceOrder {
+			for _, cName := range workloadOnlyKeys {
+				wr := workloadOnlyMap[cName]
+				key := labelledResourceKey{labelKey: sliceKey.labelKey, labelValue: sliceKey.labelValue, containerName: cName}
+				if existing, ok := labelledMap[key]; !ok {
+					labelledMap[key] = pb.LabelledContainerResource_builder{
+						Label: pb.MetricLabel_builder{
+							Key:   new(sliceKey.labelKey),
+							Value: new(sliceKey.labelValue),
+						}.Build(),
+						ContainerResources: mergeContainerResources(nil, wr),
+					}.Build()
+					labelledKeys = append(labelledKeys, key)
+				} else {
+					mergeContainerResources(existing.GetContainerResources(), wr)
+				}
 			}
 		}
 	}
@@ -722,8 +798,22 @@ func mergeContainerResources(existing, src *pb.ContainerResource) *pb.ContainerR
 			Limits:        newLims,
 		}.Build()
 	}
-	arbitrateResourceMap(existing.GetRequests(), reqs)
-	arbitrateResourceMap(existing.GetLimits(), lims)
+	if len(reqs) > 0 {
+		dst := existing.GetRequests()
+		if dst == nil {
+			dst = make(map[string]string, len(reqs))
+			existing.SetRequests(dst)
+		}
+		arbitrateResourceMap(dst, reqs)
+	}
+	if len(lims) > 0 {
+		dst := existing.GetLimits()
+		if dst == nil {
+			dst = make(map[string]string, len(lims))
+			existing.SetLimits(dst)
+		}
+		arbitrateResourceMap(dst, lims)
+	}
 	return existing
 }
 
