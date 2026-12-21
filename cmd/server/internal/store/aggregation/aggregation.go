@@ -1,6 +1,7 @@
 package aggregation
 
 import (
+	"cmp"
 	"fmt"
 	"iter"
 	"maps"
@@ -162,6 +163,7 @@ func AddControlMetric(cm *pb.ControlMetrics, metricName string, aggregates []*Se
 		}.Build())
 	}
 	if len(labelled) > 0 {
+		slices.SortFunc(labelled, compareLabelledControlMetrics)
 		cm.SetLabelledMetrics(labelled)
 	}
 	return cm
@@ -169,13 +171,32 @@ func AddControlMetric(cm *pb.ControlMetrics, metricName string, aggregates []*Se
 
 func toProtoLabels(labels map[string]string) []*pb.MetricLabel {
 	res := make([]*pb.MetricLabel, 0, len(labels))
-	for k, v := range labels {
+	for _, k := range slices.Sorted(maps.Keys(labels)) {
 		res = append(res, pb.MetricLabel_builder{
 			Key:   new(k),
-			Value: new(v),
+			Value: new(labels[k]),
 		}.Build())
 	}
 	return res
+}
+
+func compareLabelledControlMetrics(a, b *pb.LabelledControlMetrics) int {
+	if c := cmp.Compare(a.GetName(), b.GetName()); c != 0 {
+		return c
+	}
+	la, lb := a.GetLabels(), b.GetLabels()
+	for i := range min(len(la), len(lb)) {
+		if c := cmp.Compare(la[i].GetKey(), lb[i].GetKey()); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(la[i].GetValue(), lb[i].GetValue()); c != 0 {
+			return c
+		}
+	}
+	if c := cmp.Compare(len(la), len(lb)); c != 0 {
+		return c
+	}
+	return cmp.Compare(a.GetValue(), b.GetValue())
 }
 
 // podMetricValues returns the MetricValues entry for containerName within

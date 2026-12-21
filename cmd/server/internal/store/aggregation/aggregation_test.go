@@ -502,3 +502,39 @@ func TestRateTemporalTimeWindow(t *testing.T) {
 		})
 	}
 }
+
+func TestAddControlMetricDeterministicOrder(t *testing.T) {
+	makeCM := func() *pb.ControlMetrics {
+		cm := pb.ControlMetrics_builder{
+			Values:              make(map[string]float64),
+			PodMetrics:          make(map[string]*pb.MetricValues),
+			PodContainerMetrics: make(map[string]*pb.ContainerMetrics),
+			ContainerMetrics: pb.ContainerMetrics_builder{
+				ContainerMetrics: make(map[string]*pb.MetricValues),
+			}.Build(),
+		}.Build()
+		AddControlMetric(cm, "memory", []*SeriesAggregate{
+			{labels: map[string]string{label.Container: "app", label.Hostname: "node-b"}, sample: model.Sample{Value: 200}},
+			{labels: map[string]string{label.Hostname: "node-a", label.Container: "app"}, sample: model.Sample{Value: 100}},
+		})
+		AddControlMetric(cm, "cpu", []*SeriesAggregate{
+			{labels: map[string]string{label.Container: "sidecar", label.Hostname: "node-b"}, sample: model.Sample{Value: 0.2}},
+			{labels: map[string]string{label.Hostname: "node-a", label.Container: "app"}, sample: model.Sample{Value: 0.1}},
+		})
+		return cm
+	}
+
+	first := makeCM()
+	for range 25 {
+		got := makeCM()
+		if diff := cmp.Diff(first, got, protocmp.Transform()); diff != "" {
+			t.Fatalf("AddControlMetric() produced non-deterministic proto ordering (-first +got):\n%s", diff)
+		}
+	}
+	if len(first.GetLabelledMetrics()) != 4 {
+		t.Fatalf("len(LabelledMetrics) = %d, want 4", len(first.GetLabelledMetrics()))
+	}
+	if first.GetLabelledMetrics()[0].GetName() != "cpu" || first.GetLabelledMetrics()[0].GetLabels()[0].GetKey() != label.Hostname {
+		t.Errorf("Expected sorted (name, label key) order, got %+v", first.GetLabelledMetrics()[0])
+	}
+}
