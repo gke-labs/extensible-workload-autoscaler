@@ -563,7 +563,7 @@ func TestResourceUtilizationPipeline(t *testing.T) {
 			}.Build(),
 		}.Build()
 
-		agg := CreateSeriesAggregation(def, "cpu", nil)
+		agg := CreateSeriesAggregation(def)
 		// p1: (0.08 + 0.04) / (0.1 + 0.1) = 0.6
 		s1 := newSeries(def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.08})
 		s2 := newSeries(def, "cpu", map[string]string{label.Pod: "p1", label.Container: "sidecar"}, model.Sample{Timestamp: t0, Value: 0.04})
@@ -598,7 +598,7 @@ func TestResourceUtilizationPipeline(t *testing.T) {
 			}.Build(),
 		}.Build()
 
-		agg := CreateSeriesAggregation(def, "memory", nil)
+		agg := CreateSeriesAggregation(def)
 		// p1 on node1: max(40Mi, 80Mi) + max(20Mi, 10Mi) = 100Mi / 200Mi = 0.5
 		s1 := newSeries(def, "memory", map[string]string{label.Pod: "p1", label.Container: "app", label.Hostname: "node1"},
 			model.Sample{Timestamp: t0, Value: 40 * mib}, model.Sample{Timestamp: at(10 * time.Second), Value: 80 * mib})
@@ -632,7 +632,7 @@ func TestResourceUtilizationPipeline(t *testing.T) {
 			}.Build(),
 		}.Build()
 
-		agg := CreateSeriesAggregation(def, "cpu", nil)
+		agg := CreateSeriesAggregation(def)
 		s1 := newSeries(def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.05})
 		s2 := newSeries(def, "cpu", map[string]string{label.Pod: "p2", label.Container: "app"}, model.Sample{Timestamp: t0, Value: 0.25})
 
@@ -662,7 +662,7 @@ func TestResourceUtilizationPipeline(t *testing.T) {
 			}.Build(),
 		}.Build()
 
-		agg := CreateSeriesAggregation(def, "cpu", nil)
+		agg := CreateSeriesAggregation(def)
 		s1 := newSeries(def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app", "mode": "user"}, model.Sample{Timestamp: t0, Value: 0.03})
 		s2 := newSeries(def, "cpu", map[string]string{label.Pod: "p1", label.Container: "app", "mode": "system"}, model.Sample{Timestamp: t0, Value: 0.02})
 

@@ -163,7 +163,7 @@ when merging gauges (not histograms).
 | `Min` | Gauge | Minimum value |
 | `Sum` | Gauge | Sum of all values |
 | `Avg` | Gauge and Histogram | Average value. For histograms, computes a weighted average. |
-| `Utilization` | Gauge[^1] | A Pod CPU or memory utilization. When aggregating the time series corresponding to containers in a Pod, computes this Pod utilization (i.e. the ratio between a resource usage and request). It supports common [container resources] as well as [Pod-level resources]. |
+| `Utilization` | Gauge[^1] | A Pod CPU or memory utilization. When aggregating the time series corresponding to containers in a Pod, computes this Pod utilization (i.e. the ratio between a resource usage and request). It supports common [container resources] as well as [Pod-level resources].<br><br>This operator requires metrics with of both `xas.dev/pod` and `xas.dev/container` labels |
 
 #### Default aggregation
 

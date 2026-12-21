@@ -203,10 +203,8 @@ message MetricDefinition {
   // labels from timeseries.
   LabelFiltering label = 18 [(google.api.field_behavior) = OPTIONAL];
 
-  // --- Intents ---
-  // At most one of rate or aggregation may be specified. If omitted, defaults
-  // to an empty aggregation.
-  Rate rate = 11 [(google.api.field_behavior) = OPTIONAL];
+  // Aggregation defines the temporal and cross-series aggregation. If omitted,
+  // defaults to an empty aggregation.
   Aggregation aggregation = 17 [(google.api.field_behavior) = OPTIONAL];
 
   // The scope of the metric: "Global" (default), "Pod", "PodContainer", or "Container".
@@ -238,14 +236,6 @@ message LabelFiltering {
   // aggregation, effectively merging timeseries. A dropped label cannot be
   // filtered on. Only supported for gauge metrics.
   repeated string drop = 2 [(google.api.field_behavior) = OPTIONAL];
-}
-
-message Rate {
-  // The temporal period for rate calculation. Zero computes the instantaneous
-  // rate, between the last two samples.
-  google.protobuf.Duration window = 1 [(google.api.field_behavior) = REQUIRED];
-  // Pod aggregation method: "Avg", "Sum", "Max", "Min".
-  string aggregation = 2 [(google.api.field_behavior) = OPTIONAL];
 }
 
 // Aggregation defines the temporal and cross-series aggregation.

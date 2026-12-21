@@ -115,9 +115,6 @@ type MetricDefinition struct {
 	// removal of labels from timeseries.
 	Label *LabelFiltering `json:"label,omitempty"`
 
-	// Rate consumes raw counters and calculates Delta Value / Delta Time.
-	Rate *Rate `json:"rate,omitempty"`
-
 	// Aggregation defines custom temporal and cross-series aggregation.
 	Aggregation *Aggregation `json:"aggregation,omitempty"`
 
@@ -155,17 +152,6 @@ type Eligibility struct {
 	// after it started, on top of the default rules, e.g. to ignore the usage
 	// of a warm-up. Off by default. Incompatible with StartupSamples.
 	StartupGracePeriod *metav1.Duration `json:"startupGracePeriod,omitempty"`
-}
-
-type Rate struct {
-	// Window defines the temporal period over which the rate is calculated.
-	// Example: "1m", "5m". "0s" calculates the instantaneous rate, between
-	// the last two samples.
-	Window metav1.Duration `json:"window"`
-
-	// Aggregation defines how to combine rates from multiple pods.
-	// Supported: "Avg", "Sum", "Max", "Min". Default: "Sum".
-	Aggregation string `json:"aggregation,omitempty"`
 }
 
 // Aggregation defines the temporal and cross-series aggregation. Aggregation

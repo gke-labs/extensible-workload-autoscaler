@@ -551,13 +551,6 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 			pm.SetEligibility(e)
 		}
 
-		// Sync Intents
-		if m.Rate != nil {
-			pm.SetRate(pb.Rate_builder{
-				Window:      durationpb.New(m.Rate.Window.Duration),
-				Aggregation: new(m.Rate.Aggregation),
-			}.Build())
-		}
 		if m.Aggregation != nil {
 			agg := pb.Aggregation_builder{}.Build()
 			if m.Aggregation.Temporal != nil {

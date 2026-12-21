@@ -244,43 +244,6 @@ func TestAddControlMetric(t *testing.T) {
 	}
 }
 
-func TestDimensionalSeriesAggregation_DoesNotMutateSeriesLabels(t *testing.T) {
-	def := pb.MetricDefinition_builder{
-		Name: new("reqs"),
-		Rate: pb.Rate_builder{Window: durationpb.New(time.Minute), Aggregation: new("Avg")}.Build(),
-	}.Build()
-	labels := map[string]string{
-		label.Pod:       "p1",
-		label.Container: "app",
-		"extra":         "v",
-	}
-	agg := CreateSeriesAggregation(def, "", labels)
-	w, err := NewTimeWindow(def, model.SampleTypeCounter)
-	if err != nil {
-		t.Fatalf("NewTimeWindow() = %v", err)
-	}
-	ser := model.NewSeries("", labels, model.SampleTypeCounter, w)
-	ser.AddSample(model.Sample{Timestamp: t0, Value: 0}, t0)
-	ser.AddSample(model.Sample{Timestamp: at(10 * time.Second), Value: 40}, at(10*time.Second))
-
-	workload := map[string]*pb.PodState{
-		"p1": pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build(),
-	}
-	res := agg.Reduce(slices.Values([]*model.Series{ser}), workload, at(10*time.Second))
-	if len(res) != 1 || res[0].sample.Value != 4.0 {
-		t.Fatalf("unexpected Reduce result: %+v", res)
-	}
-
-	wantLabels := map[string]string{
-		label.Pod:       "p1",
-		label.Container: "app",
-		"extra":         "v",
-	}
-	if diff := cmp.Diff(wantLabels, ser.Labels); diff != "" {
-		t.Errorf("Series.Labels mutated by Reduce (-want +got):\n%s", diff)
-	}
-}
-
 func TestPipelineSeriesAggregation(t *testing.T) {
 	workload := map[string]*pb.PodState{
 		"p1": pb.PodState_builder{Name: new("p1"), IsReady: new(true)}.Build(),
@@ -314,7 +277,7 @@ func TestPipelineSeriesAggregation(t *testing.T) {
 			}.Build(),
 		}.Build()
 
-		agg := CreateSeriesAggregation(def, "", nil)
+		agg := CreateSeriesAggregation(def)
 		s1 := newSeries(def, map[string]string{label.Pod: "p1", label.Container: "app"},
 			model.Sample{Timestamp: t0, Value: 10}, model.Sample{Timestamp: at(10 * time.Second), Value: 20})
 		s2 := newSeries(def, map[string]string{label.Pod: "p1", label.Container: "sidecar"},
@@ -348,7 +311,7 @@ func TestPipelineSeriesAggregation(t *testing.T) {
 			}.Build(),
 		}.Build()
 
-		agg := CreateSeriesAggregation(def, "", nil)
+		agg := CreateSeriesAggregation(def)
 		s1 := newSeries(def, map[string]string{label.Pod: "p1", label.Container: "app", "kubernetes.io/hostname": "node1"},
 			model.Sample{Timestamp: t0, Value: 10}, model.Sample{Timestamp: at(10 * time.Second), Value: 20}) // avg 15
 		s2 := newSeries(def, map[string]string{label.Pod: "p1", label.Container: "sidecar", "kubernetes.io/hostname": "node1"},
@@ -380,7 +343,7 @@ func TestPipelineSeriesAggregation(t *testing.T) {
 			}.Build(),
 		}.Build()
 
-		agg := CreateSeriesAggregation(def, "", nil)
+		agg := CreateSeriesAggregation(def)
 		s1 := newSeries(def, map[string]string{label.Pod: "p1", "method": "GET"}, model.Sample{Timestamp: t0, Value: 10})
 		s2 := newSeries(def, map[string]string{label.Pod: "p2", "method": "POST"}, model.Sample{Timestamp: t0, Value: 25})
 
@@ -395,7 +358,7 @@ func TestPipelineSeriesAggregation(t *testing.T) {
 			Name: new("external_metric"),
 		}.Build()
 
-		agg := CreateSeriesAggregation(def, "", nil)
+		agg := CreateSeriesAggregation(def)
 		s := newSeries(def, nil,
 			model.Sample{Timestamp: t0, Value: 10},
 			model.Sample{Timestamp: at(10 * time.Second), Value: 42},
@@ -434,7 +397,7 @@ func TestPipelineSeriesAggregation(t *testing.T) {
 			return s
 		}
 
-		agg := CreateSeriesAggregation(def, "", nil)
+		agg := CreateSeriesAggregation(def)
 		// p1 "/": 100 -> 200 in 10s = 10/s; p1 "/burn": 50 -> 20 (reset) in 10s = 2/s => p1 sum = 12/s.
 		s1 := newCounterSeries(map[string]string{label.Pod: "p1", "path": "/"},
 			model.Sample{Timestamp: t0, Value: 100}, model.Sample{Timestamp: at(10 * time.Second), Value: 200})

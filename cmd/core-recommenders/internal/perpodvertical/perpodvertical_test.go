@@ -172,13 +172,11 @@ func TestPerPodVerticalOwnedMetricsCustomMetrics(t *testing.T) {
 			wantErr:     `"pod_cpu_custom" must use a DecayingDistribution temporal aggregation`,
 		},
 		{
-			name:   "rejects_rate_custom_metric",
+			name:   "rejects_omitted_aggregation_custom_metric",
 			params: map[string]string{"container": "app", "cpu-metric": "pod_cpu_custom"},
 			policyMetrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{
-					Name:  new("pod_cpu_custom"),
-					Scope: new("PodContainer"),
-					Rate:  pb.Rate_builder{Window: durationpb.New(time.Minute)}.Build(),
+					Name: new("pod_cpu_custom"),
 				}.Build(),
 			},
 			workloadRef: pb.WorkloadRef_builder{Kind: new("Deployment"), Name: new("api")}.Build(),
