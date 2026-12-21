@@ -7,23 +7,6 @@ import (
 	"time"
 )
 
-// Metric scopes define the granularity at which a metric is reported.
-const (
-	// ScopeGlobal aggregates every series into a single policy-wide value,
-	// reported in ControlMetrics.Values. This is the default.
-	ScopeGlobal = "Global"
-	// ScopePod reports one value per pod in ControlMetrics.PodMetrics[pod].Values.
-	// Samples reported by individual containers are summed into their pod's value.
-	ScopePod = "Pod"
-	// ScopePodContainer reports one value per pod and container in
-	// ControlMetrics.PodContainerMetrics[pod].ContainerMetrics[container].
-	ScopePodContainer = "PodContainer"
-	// ScopeContainer reports one value per container name in
-	// ControlMetrics.ContainerMetrics.ContainerMetrics[container], averaged over
-	// every pod that reports that container.
-	ScopeContainer = "Container"
-)
-
 // SampleType is the type of the samples of a series, which all share it.
 type SampleType string
 

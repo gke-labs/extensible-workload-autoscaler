@@ -533,7 +533,6 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 			Name:     new(m.Name),
 			Provider: new(m.Provider),
 			Params:   m.Params,
-			Scope:    new(m.Scope),
 		}.Build()
 		if m.Label != nil {
 			pm.SetLabel(pb.LabelFiltering_builder{

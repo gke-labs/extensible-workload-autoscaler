@@ -127,39 +127,6 @@ func TestBuildScrapingOptions(t *testing.T) {
 			},
 		},
 		{
-			name:  "scope_pod_defaults_type_to_pods_when_type_is_unset",
-			class: promqlClass(map[string]string{"url": "http://prom:9090"}),
-			metric: pb.MetricDefinition_builder{
-				Name:     new("pod_qps"),
-				Provider: new("promql"),
-				Scope:    new("Pod"),
-				Params:   map[string]string{"query": "rate(req[1m])"},
-			}.Build(),
-			want: &scrapingOptions{
-				Policy:  policyRef,
-				Metric:  "pod_qps",
-				Scraper: &scraper.Options{Period: 15 * time.Second, Timeout: 10 * time.Second},
-				Fetcher: &promqlfetcher.Options{
-					ClusterName: "cluster-a",
-					Query:       "rate(req[1m])",
-					Backend:     "http://prom:9090",
-					Pod: &promqlfetcher.PodOptions{
-						Namespace: "app-ns",
-						Labels: promqlfetcher.Labels{
-							PodName:     promqlfetcher.DefaultPodNameLabel,
-							Namespace:   promqlfetcher.DefaultNamespaceLabel,
-							ClusterName: promqlfetcher.DefaultClusterNameLabel,
-						},
-					},
-				},
-				Exporter: &podexporter.Options{
-					Type:       podexporter.ExporterType,
-					Policy:     policyRef,
-					MetricName: "pod_qps",
-				},
-			},
-		},
-		{
 			name:  "short_scrape_interval_clamps_default_scrape_timeout",
 			class: promqlClass(map[string]string{"url": "http://prom:9090", "scrapeInterval": "5s"}),
 			metric: pb.MetricDefinition_builder{
@@ -503,39 +470,6 @@ func TestBuildScrapingOptions(t *testing.T) {
 				Name:     new("m"),
 				Provider: new("promql"),
 				Params:   map[string]string{"query": "up", "type": "Node"},
-			}.Build(),
-			wantErr: true,
-		},
-		{
-			name:  "errors_when_scope_pod_is_combined_with_type_external",
-			class: promqlClass(map[string]string{"url": "http://prom:9090"}),
-			metric: pb.MetricDefinition_builder{
-				Name:     new("m"),
-				Provider: new("promql"),
-				Scope:    new("Pod"),
-				Params:   map[string]string{"query": "up", "type": "External"},
-			}.Build(),
-			wantErr: true,
-		},
-		{
-			name:  "errors_on_unsupported_scope_container",
-			class: promqlClass(map[string]string{"url": "http://prom:9090"}),
-			metric: pb.MetricDefinition_builder{
-				Name:     new("m"),
-				Provider: new("promql"),
-				Scope:    new("Container"),
-				Params:   map[string]string{"query": "up", "type": "Pods"},
-			}.Build(),
-			wantErr: true,
-		},
-		{
-			name:  "errors_on_unsupported_scope_pod_container",
-			class: promqlClass(map[string]string{"url": "http://prom:9090"}),
-			metric: pb.MetricDefinition_builder{
-				Name:     new("m"),
-				Provider: new("promql"),
-				Scope:    new("PodContainer"),
-				Params:   map[string]string{"query": "up", "type": "Pods"},
 			}.Build(),
 			wantErr: true,
 		},

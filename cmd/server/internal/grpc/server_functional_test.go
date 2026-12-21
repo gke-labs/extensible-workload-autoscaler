@@ -121,28 +121,12 @@ func TestUpdatePolicy_Validation(t *testing.T) {
 	ctx := context.Background()
 
 	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("p1")}.Build()
-	req := pb.UpdatePolicyRequest_builder{
-		Policy: pb.Policy_builder{
-			Id: id,
-			Metrics: []*pb.MetricDefinition{
-				pb.MetricDefinition_builder{
-					Name:  new("m1"),
-					Scope: new("Pod"),
-				}.Build(),
-			},
-		}.Build(),
-	}.Build()
-
-	_, err := client.UpdatePolicy(ctx, req)
-	if status.Code(err) != codes.InvalidArgument {
-		t.Errorf("Expected InvalidArgument for incompatible scope, got %v", err)
-	}
 
 	for name, eligibility := range map[string]*pb.MetricDefinition_Eligibility{
 		"a negative startup grace period":                 pb.MetricDefinition_Eligibility_builder{StartupGracePeriod: durationpb.New(-time.Second)}.Build(),
 		"a startup grace period with the startup samples": pb.MetricDefinition_Eligibility_builder{StartupSamples: new(true), StartupGracePeriod: durationpb.New(time.Minute)}.Build(),
 	} {
-		req = pb.UpdatePolicyRequest_builder{
+		req := pb.UpdatePolicyRequest_builder{
 			Policy: pb.Policy_builder{
 				Id: id,
 				Metrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{
@@ -150,7 +134,7 @@ func TestUpdatePolicy_Validation(t *testing.T) {
 				}.Build()},
 			}.Build(),
 		}.Build()
-		_, err = client.UpdatePolicy(ctx, req)
+		_, err := client.UpdatePolicy(ctx, req)
 		if status.Code(err) != codes.InvalidArgument {
 			t.Errorf("Expected InvalidArgument for %s, got %v", name, err)
 		}
@@ -3518,23 +3502,6 @@ func TestValidateMetricDefinition_Aggregation(t *testing.T) {
 			metric: pb.MetricDefinition_builder{
 				Name: new("m"),
 			}.Build(),
-		},
-		{
-			name: "omitted_aggregation_incompatible_with_scope",
-			metric: pb.MetricDefinition_builder{
-				Name:  new("m"),
-				Scope: new("Pod"),
-			}.Build(),
-			wantErr: true,
-		},
-		{
-			name: "incompatible with Scope",
-			metric: pb.MetricDefinition_builder{
-				Name:        new("m"),
-				Scope:       new("Pod"),
-				Aggregation: pb.Aggregation_builder{}.Build(),
-			}.Build(),
-			wantErr: true,
 		},
 		{
 			name: "invalid temporal op",

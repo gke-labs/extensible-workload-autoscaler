@@ -99,8 +99,8 @@ func resolveSliceLabel(configured string, workloadRef *pb.WorkloadRef) string {
 // OwnedMetrics returns the decaying distribution metrics this recommender owns:
 // default CPU and memory decaying temporal aggregations (or only the controlled
 // resources) when not configured by the user, or copies of user-provided
-// DecayingDistribution temporal aggregation metrics when they need scope or
-// label.drop adjustments for the target slice label.
+// DecayingDistribution temporal aggregation metrics when they need label.drop
+// or container-sum adjustments for the target slice label.
 func (r *PerPodVerticalRecommender) OwnedMetrics(def *pb.RecommenderDefinition, policyMetrics []*pb.MetricDefinition, workloadRef *pb.WorkloadRef) ([]*pb.MetricDefinition, error) {
 	cfg, err := parseConfig(def)
 	if err != nil {
@@ -131,8 +131,7 @@ func (r *PerPodVerticalRecommender) OwnedMetrics(def *pb.RecommenderDefinition, 
 			}
 			needsDropPod := sliceLabel != label.Pod && !slices.Contains(m.GetLabel().GetDrop(), label.Pod)
 			needsSum := sumContainers && !hasContainerSumSeries(m)
-			needsClearScope := m.GetScope() != ""
-			if !needsDropPod && !needsSum && !needsClearScope {
+			if !needsDropPod && !needsSum {
 				continue
 			}
 			derived := cloneAsSlicedMetric(m, spec.name, sumContainers, sliceLabel)
@@ -198,8 +197,6 @@ func cloneAsSlicedMetric(src *pb.MetricDefinition, name string, sumContainers bo
 	cloned := proto.CloneOf(src)
 	cloned.SetName(name)
 	cloned.ClearOwner()
-	// Aggregation is incompatible with scope in the server validator.
-	cloned.ClearScope()
 	if sliceLabel != label.Pod && !slices.Contains(cloned.GetLabel().GetDrop(), label.Pod) {
 		lf := proto.CloneOf(cloned.GetLabel())
 		if lf == nil {
