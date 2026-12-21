@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"maps"
 	"os"
-	"strings"
 	"time"
 
 	autoscalingv1 "k8s.io/api/autoscaling/v1"
@@ -31,7 +30,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/types/known/durationpb"
 	"google.golang.org/protobuf/types/known/timestamppb"
 
 	"google.golang.org/protobuf/proto"
@@ -668,67 +666,8 @@ func (c *Controller) updateStatus(pol *xasv1.ScalingPolicy, target *targetState,
 }
 
 func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
-	gv := p.Spec.ScaleTargetRef.APIVersion
-	var group, version string
-	if strings.Contains(gv, "/") {
-		parts := strings.Split(gv, "/")
-		group = parts[0]
-		version = parts[1]
-	} else {
-		group = ""
-		version = gv
-	}
-
-	var metrics []*pb.MetricDefinition
-	for _, m := range p.Spec.Metrics {
-		pm := pb.MetricDefinition_builder{
-			Name:     new(m.Name),
-			Provider: new(m.Provider),
-			Params:   m.Params,
-			Scope:    new(m.Scope),
-		}.Build()
-		if m.Label != nil {
-			pm.SetLabel(pb.LabelFiltering_builder{
-				Filter: m.Label.Filter,
-				Drop:   m.Label.Drop,
-			}.Build())
-		}
-		if m.Eligibility != nil {
-			e := pb.MetricDefinition_Eligibility_builder{
-				StartupSamples: new(m.Eligibility.StartupSamples),
-			}.Build()
-			if m.Eligibility.StartupGracePeriod != nil {
-				e.SetStartupGracePeriod(durationpb.New(m.Eligibility.StartupGracePeriod.Duration))
-			}
-			pm.SetEligibility(e)
-		}
-
-		if m.Aggregation != nil {
-			agg := pb.Aggregation_builder{}.Build()
-			if m.Aggregation.Temporal != nil {
-				t := pb.TemporalAggregation_builder{
-					Op: new(m.Aggregation.Temporal.Op),
-				}.Build()
-				if m.Aggregation.Temporal.Window.Duration != 0 {
-					t.SetWindow(durationpb.New(m.Aggregation.Temporal.Window.Duration))
-				}
-				agg.SetTemporal(t)
-			}
-			if len(m.Aggregation.Series) > 0 {
-				series := make([]*pb.SeriesAggregation, 0, len(m.Aggregation.Series))
-				for _, s := range m.Aggregation.Series {
-					series = append(series, pb.SeriesAggregation_builder{
-						Op:    new(s.Op),
-						Label: new(s.Label),
-					}.Build())
-				}
-				agg.SetSeries(series)
-			}
-			pm.SetAggregation(agg)
-		}
-
-		metrics = append(metrics, pm)
-	}
+	group, version := policy.SplitAPIVersion(p.Spec.ScaleTargetRef.APIVersion)
+	metrics := policy.MetricsToProto(p.Spec.Metrics)
 
 	var scaling []*pb.RecommenderDefinition
 	for _, r := range p.Spec.Scaling {

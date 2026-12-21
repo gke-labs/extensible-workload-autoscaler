@@ -78,6 +78,9 @@ type ServerStore interface {
 	// DumpJSON returns a race-free JSON encoding of all policy states,
 	// marshaled per shard under each shard's read lock.
 	DumpJSON() ([]byte, error)
+	// DumpPolicyJSON returns a race-free JSON encoding of a single policy's
+	// state, acquiring only its owning shard's read lock.
+	DumpPolicyJSON(id *pb.PolicyId) ([]byte, bool, error)
 }
 
 type PolicyState struct {
@@ -1491,6 +1494,25 @@ func (s *MemoryStore) DumpJSON() ([]byte, error) {
 		sh.mu.RUnlock()
 	}
 	return json.MarshalIndent(raw, "", "  ")
+}
+
+// DumpPolicyJSON returns a race-free indented JSON rendering of a single
+// policy's state, acquiring only its owning virtual shard's read lock.
+func (s *MemoryStore) DumpPolicyJSON(id *pb.PolicyId) ([]byte, bool, error) {
+	key := policy.IDFromProto(id)
+	sh := s.shardFor(key)
+	sh.mu.RLock()
+	defer sh.mu.RUnlock()
+
+	ps, ok := sh.state[key]
+	if !ok || ps == nil || ps.Policy == nil {
+		return nil, false, nil
+	}
+	b, err := json.MarshalIndent(ps, "", "  ")
+	if err != nil {
+		return nil, false, fmt.Errorf("marshaling policy %s: %w", key, err)
+	}
+	return b, true, nil
 }
 
 func durableMetricExpired(m DurableMetricSnapshot, now time.Time, maxIdle time.Duration) bool {

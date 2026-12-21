@@ -101,16 +101,7 @@ func run(ctx context.Context, conf *config.Provider) error {
 		w.WriteHeader(http.StatusOK)
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	mux.HandleFunc("/storez", func(w http.ResponseWriter, _ *http.Request) {
-		data, err := metricsStore.DumpJSON()
-		if err != nil {
-			slog.Error("Failed to encode store state", "error", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-			return
-		}
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write(data)
-	})
+	mux.HandleFunc("/storez", newStorezHandler(metricsStore))
 
 	httpLis, err := net.Listen("tcp", fmt.Sprintf(":%d", metricsPort))
 	if err != nil {
@@ -276,6 +267,48 @@ func stopGRPCBounded(s *grpc.Server, timeout time.Duration) {
 		slog.Warn("gRPC GracefulStop timed out, forcing Stop", "timeout", timeout)
 		s.Stop()
 		<-done
+	}
+}
+
+func newStorezHandler(s store.ServerStore) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		if !q.Has("cluster") && !q.Has("namespace") && !q.Has("name") {
+			data, err := s.DumpJSON()
+			if err != nil {
+				slog.Error("Failed to encode store state", "error", err)
+				http.Error(w, "internal error", http.StatusInternalServerError)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write(data)
+			return
+		}
+		cluster, namespace, name := q.Get("cluster"), q.Get("namespace"), q.Get("name")
+		if namespace == "" || name == "" {
+			http.Error(w, "namespace and name query parameters are required when filtering /storez", http.StatusBadRequest)
+			return
+		}
+		if cluster == "" {
+			cluster = "default"
+		}
+		id := pb.PolicyId_builder{
+			ClusterName: new(cluster),
+			Namespace:   new(namespace),
+			Name:        new(name),
+		}.Build()
+		data, ok, err := s.DumpPolicyJSON(id)
+		if err != nil {
+			slog.Error("Failed to encode policy store state", "error", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+			return
+		}
+		if !ok {
+			http.Error(w, "policy not found", http.StatusNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write(data)
 	}
 }
 

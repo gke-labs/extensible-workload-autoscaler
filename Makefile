@@ -11,6 +11,7 @@ build:
 	go build -o bin/server ./cmd/server
 	go build -o bin/controller ./cmd/controller
 	go build -o bin/core-recommenders ./cmd/core-recommenders
+	go build -o bin/kubectl-xas ./cmd/kubectl-xas
 
 .PHONY: test
 test:
