@@ -64,9 +64,15 @@ spec:
       provider: "prometheus"
       params:
         metric: "http_requests_total"
-      rate:
-        window: "1m"
-        aggregation: "Sum" # Total QPS across all pods
+      aggregation:
+        temporal:
+          op: "Rate"
+          window: "1m"
+        series:
+          - op: "Sum"
+            label: "path"
+          - op: "Avg" # Average QPS per pod
+            label: "xas.dev/pod"
 
   scaling:
     - recommender: "linear"

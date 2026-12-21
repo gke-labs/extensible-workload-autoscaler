@@ -398,6 +398,14 @@ func newTemporalTimeWindow(t *pb.TemporalAggregation, typ model.SampleType) (mod
 			window = time.Minute
 		}
 		return NewLatestAggregation(window), nil
+	case t.GetOp() == "Rate":
+		if typ != model.SampleTypeCounter {
+			return nil, fmt.Errorf("rate: unsupported %s metric type", typ)
+		}
+		if window <= 0 {
+			return nil, fmt.Errorf("rate: window must be positive, got %v", window)
+		}
+		return NewRateAggregation(window, typ), nil
 	case strings.HasPrefix(t.GetOp(), "DecayingDistribution"):
 		dd, err := ParseDecayingDistribution(t.GetOp())
 		if err != nil {

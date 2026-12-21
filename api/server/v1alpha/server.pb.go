@@ -1956,12 +1956,12 @@ func (x *TemporalAggregation) ClearWindow() {
 type TemporalAggregation_builder struct {
 	_ [0]func() // Prevents comparability and use of unkeyed literals for the builder.
 
-	// The time window aggregation operator: "Avg", "Last", "Max", or
+	// The time window aggregation operator: "Avg", "Last", "Max", "Rate", or
 	// "DecayingDistribution(<bucketSize>,<percentile>)".
 	//
 	// For DecayingDistribution, <bucketSize> is a Kubernetes quantity (e.g.
 	// "100Mi", "0.1") and <percentile> is a percentile, e.g.
-	// "DecayingDistribution(10, p99)". Only supports gauge metrics.
+	// "DecayingDistribution(10, p99)".
 	Op *string
 	// The duration of the temporal aggregation window. For decaying
 	// distribution, it is its half-life.

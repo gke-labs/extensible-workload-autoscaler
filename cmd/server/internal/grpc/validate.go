@@ -110,10 +110,10 @@ func validateMetricDefinition(m *pb.MetricDefinition) error {
 				return status.Errorf(codes.InvalidArgument, "metric %s: 'Last' operator requires empty window", m.GetName())
 			}
 			if op != "Last" && window <= 0 {
-				return status.Errorf(codes.InvalidArgument, "metric %s: temporal aggregation window must not be negative", m.GetName())
+				return status.Errorf(codes.InvalidArgument, "metric %s: temporal aggregation window must be positive", m.GetName())
 			}
 			isDecayingDistribution := strings.HasPrefix(op, "DecayingDistribution")
-			if !slices.Contains([]string{"Avg", "Max", "Last"}, op) && !isDecayingDistribution {
+			if !slices.Contains([]string{"Avg", "Max", "Last", "Rate"}, op) && !isDecayingDistribution {
 				return status.Errorf(codes.InvalidArgument, "metric %s: unsupported temporal aggregation %q", m.GetName(), op)
 			}
 			if isDecayingDistribution {

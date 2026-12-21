@@ -43,6 +43,7 @@ const (
 	scopeGlobal = "Global"
 	scopePod    = "Pod"
 
+	opRate        = "Rate"
 	opUtilization = "Utilization"
 )
 
@@ -163,6 +164,9 @@ func buildPromQLScrapingOptions(
 func validatePromQLMetricIntent(m *pb.MetricDefinition, metricType string) error {
 	if m.HasRate() {
 		return promqlSpecError("promql provider does not support rate intent for metric %q (compute rate in PromQL instead)", m.GetName())
+	}
+	if m.GetAggregation().GetTemporal().GetOp() == opRate {
+		return promqlSpecError("promql provider does not support %s temporal aggregation for metric %q (compute rate in PromQL instead)", opRate, m.GetName())
 	}
 	if len(m.GetLabel().GetFilter()) > 0 || len(m.GetLabel().GetDrop()) > 0 {
 		return promqlSpecError("promql provider does not support metric label filtering for metric %q (filter labels within the PromQL query instead)", m.GetName())

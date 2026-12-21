@@ -344,6 +344,22 @@ func TestBuildScrapingOptions(t *testing.T) {
 			wantErr: true,
 		},
 		{
+			name:  "errors_when_aggregation_uses_temporal_rate",
+			class: promqlClass(map[string]string{"url": "http://prom:9090"}),
+			metric: pb.MetricDefinition_builder{
+				Name:     new("qps"),
+				Provider: new("promql"),
+				Params:   map[string]string{"query": "sum(http_requests_total)"},
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new("Rate"),
+						Window: durationpb.New(time.Minute),
+					}.Build(),
+				}.Build(),
+			}.Build(),
+			wantErr: true,
+		},
+		{
 			name:  "errors_when_aggregation_uses_utilization",
 			class: promqlClass(map[string]string{"url": "http://prom:9090"}),
 			metric: pb.MetricDefinition_builder{

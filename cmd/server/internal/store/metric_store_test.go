@@ -644,6 +644,51 @@ func TestIngestDecayingDistributionTemporal(t *testing.T) {
 		}
 	})
 
+	t.Run("rate_temporal_accepts_counters_and_rejects_other_types", func(t *testing.T) {
+		ratePolicy := pb.Policy_builder{Metrics: []*pb.MetricDefinition{
+			pb.MetricDefinition_builder{
+				Name: new("qps"),
+				Aggregation: pb.Aggregation_builder{
+					Temporal: pb.TemporalAggregation_builder{
+						Op:     new("Rate"),
+						Window: durationpb.New(time.Minute),
+					}.Build(),
+				}.Build(),
+			}.Build(),
+		}}.Build()
+
+		ms := NewMetricStore()
+		gaugeBatch := []*pb.MetricBatch{pb.MetricBatch_builder{
+			Samples: []*pb.MetricSample{pb.MetricSample_builder{Name: new("qps"), Gauge: new(10.0)}.Build()},
+		}.Build()}
+		if err := ms.IngestMetrics(ratePolicy, nil, gaugeBatch, t0); err == nil {
+			t.Fatalf("IngestMetrics() = nil, want error for gauge sample with Rate")
+		}
+		if metric := ms.Series[metricID{name: "qps"}]; !metric.isEmpty() {
+			t.Errorf("Got series %v for gauge sample with Rate, want none", metric)
+		}
+
+		histBatch := []*pb.MetricBatch{pb.MetricBatch_builder{
+			Samples: []*pb.MetricSample{pb.MetricSample_builder{
+				Name:      new("qps"),
+				Histogram: pb.Histogram_builder{Buckets: map[string]uint64{"1": 1}, Count: new(uint64(1)), Sum: new(1.0)}.Build(),
+			}.Build()},
+		}.Build()}
+		if err := ms.IngestMetrics(ratePolicy, nil, histBatch, t0); err == nil {
+			t.Fatalf("IngestMetrics() = nil, want error for histogram sample with Rate")
+		}
+		if metric := ms.Series[metricID{name: "qps"}]; !metric.isEmpty() {
+			t.Errorf("Got series %v for histogram sample with Rate, want none", metric)
+		}
+
+		ingestSample(t, ms, ratePolicy, newCounterSample("qps", t0, 100), t0)
+		ingestSample(t, ms, ratePolicy, newCounterSample("qps", at(10*time.Second), 250), at(10*time.Second))
+		ser := onlySeries(t, ms, "qps")
+		if got, want := apply(t, ser).Value, 15.0; got != want {
+			t.Errorf("Rate = %v, want %v", got, want)
+		}
+	})
+
 	t.Run("merges_pods_via_label_drop", func(t *testing.T) {
 		policy := newPolicy("DecayingDistribution(10Mi, p50)", 10*time.Second, []string{"xas.dev/pod"})
 		ms := NewMetricStore()
