@@ -31,6 +31,7 @@ type File[T proto.Message] struct {
 	validate func(T) error
 	cur      atomic.Pointer[T]
 
+	// mu serialises reloads and protects last.
 	mu   sync.Mutex
 	last []byte // contents of the file last read
 }
@@ -105,14 +106,14 @@ func (f *File[T]) Run(ctx context.Context, interval time.Duration) {
 // Reload re-reads the configuration file. If the configuration changed and is
 // valid, it replaces the current one; otherwise the current one is kept.
 func (f *File[T]) Reload() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+
 	data, err := os.ReadFile(f.path)
 	if err != nil {
 		slog.Error("Failed to read the config, keeping the current one", "path", f.path, "error", err)
 		return
 	}
-
-	f.mu.Lock()
-	defer f.mu.Unlock()
 	if bytes.Equal(data, f.last) {
 		return
 	}
