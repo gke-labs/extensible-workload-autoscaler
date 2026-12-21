@@ -1770,7 +1770,24 @@ func TestRecommenderMetricsValidationGRPC(t *testing.T) {
 			wantCode: codes.InvalidArgument,
 		},
 		{
-			name: "Owned metric without an intent",
+			name: "Owned metric with an invalid intent",
+			policy: pb.Policy_builder{
+				Id: id,
+				RecommenderMetrics: map[string]*pb.MetricDefinitionList{
+					"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{
+						pb.MetricDefinition_builder{
+							Name:        new("cpu"),
+							Owner:       new("vpa"),
+							Gauge:       &pb.Gauge{},
+							Aggregation: pb.Aggregation_builder{}.Build(),
+						}.Build(),
+					}}.Build(),
+				},
+			}.Build(),
+			wantCode: codes.InvalidArgument,
+		},
+		{
+			name: "Owned metric with omitted aggregation",
 			policy: pb.Policy_builder{
 				Id: id,
 				RecommenderMetrics: map[string]*pb.MetricDefinitionList{
@@ -1779,7 +1796,7 @@ func TestRecommenderMetricsValidationGRPC(t *testing.T) {
 					}}.Build(),
 				},
 			}.Build(),
-			wantCode: codes.InvalidArgument,
+			wantCode: codes.OK,
 		},
 		{
 			name: "Policy-wide metric claiming an owner",
@@ -1808,6 +1825,11 @@ func TestRecommenderMetricsValidationGRPC(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{Policy: tc.policy}.Build())
+			if err == nil {
+				t.Cleanup(func() {
+					_, _ = client.DeletePolicy(context.Background(), pb.DeletePolicyRequest_builder{Id: tc.policy.GetId()}.Build())
+				})
+			}
 			st, _ := status.FromError(err)
 			if st.Code() != tc.wantCode {
 				t.Errorf("Want code %v, got %v (err: %v)", tc.wantCode, st.Code(), err)

@@ -141,9 +141,11 @@ Each entry under the `series` field removes a time series label. Removing all
 the labels leaves a unique, dimensionless value such as for example an average
 CPU utilization for the whole workload.
 
-Leaving exactly one label for a uni-dimensional
-control metric is permitted. This is useful for example to control metrics sent
-to recommenders that require one value per Pod, or one value per cluster node.
+Leaving exactly one label for a uni-dimensional control metric is permitted.
+This is useful for example to control metrics sent to recommenders that require
+one value per Pod, or one value per cluster node.
+
+Given this, aggregation must be set up so that only 0 or 1 labels remain.
 
 #### Supported operators
 
@@ -162,6 +164,11 @@ when merging gauges (not histograms).
 | `Sum` | Gauge | Sum of all values |
 | `Avg` | Gauge and Histogram | Average value. For histograms, computes a weighted average. |
 | `Utilization` | Gauge[^1] | A Pod CPU or memory utilization. When aggregating the time series corresponding to containers in a Pod, computes this Pod utilization (i.e. the ratio between a resource usage and request). It supports common [container resources] as well as [Pod-level resources]. |
+
+#### Default aggregation
+
+If the `spec.metrics[].aggregation.series` field is not set, no cross time
+series aggregation is performed.
 
 
 <!-- References -->

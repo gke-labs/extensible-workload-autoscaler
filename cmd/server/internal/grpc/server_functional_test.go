@@ -126,7 +126,9 @@ func TestUpdatePolicy_Validation(t *testing.T) {
 			Id: id,
 			Metrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{
-					Name: new("m1"),
+					Name:        new("m1"),
+					Gauge:       pb.Gauge_builder{Aggregation: new("Avg")}.Build(),
+					Aggregation: pb.Aggregation_builder{}.Build(),
 				}.Build(),
 			},
 		}.Build(),
@@ -134,7 +136,7 @@ func TestUpdatePolicy_Validation(t *testing.T) {
 
 	_, err := client.UpdatePolicy(ctx, req)
 	if status.Code(err) != codes.InvalidArgument {
-		t.Errorf("Expected InvalidArgument for missing intent, got %v", err)
+		t.Errorf("Expected InvalidArgument for multiple intents, got %v", err)
 	}
 
 	for name, eligibility := range map[string]*pb.MetricDefinition_Eligibility{
@@ -3542,6 +3544,112 @@ func TestIntent_Aggregation(t *testing.T) {
 	}
 }
 
+func TestOmittedAggregation(t *testing.T) {
+	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
+	memStore, client, cleanup := setupFunctionalGRPCServer(t, clk)
+	defer cleanup()
+	ctx := t.Context()
+
+	id := pb.PolicyId_builder{ClusterName: new("c1"), Namespace: new("ns"), Name: new("p1")}.Build()
+	_, err := client.CreatePolicy(ctx, pb.CreatePolicyRequest_builder{
+		Policy: pb.Policy_builder{
+			Id: id,
+			Metrics: []*pb.MetricDefinition{
+				pb.MetricDefinition_builder{Name: new("external_metric")}.Build(),
+				pb.MetricDefinition_builder{Name: new("pod_metric")}.Build(),
+			},
+		}.Build(),
+	}.Build())
+	if err != nil {
+		t.Fatalf("CreatePolicy failed: %v", err)
+	}
+
+	if _, err := client.UpdateWorkload(ctx, pb.UpdateWorkloadRequest_builder{
+		Id: id,
+		Workload: pb.Workload_builder{
+			Pods: []*pb.PodState{
+				pb.PodState_builder{Name: new("pod1"), IsReady: new(true)}.Build(),
+				pb.PodState_builder{Name: new("pod2"), IsReady: new(true)}.Build(),
+			},
+		}.Build(),
+	}.Build()); err != nil {
+		t.Fatalf("UpdateWorkload failed: %v", err)
+	}
+
+	ts0 := clk.Now()
+	if _, err := client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
+		ClusterName: new("c1"), Timestamp: timestamppb.New(ts0),
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
+			Namespace: new("ns"), Name: new("p1"),
+			Batches: []*pb.MetricBatch{
+				pb.MetricBatch_builder{Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("external_metric"), Gauge: new(10.0)}.Build(),
+				}}.Build(),
+				pb.MetricBatch_builder{PodName: new("pod1"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("pod_metric"), Gauge: new(5.0)}.Build(),
+				}}.Build(),
+				pb.MetricBatch_builder{PodName: new("pod2"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("pod_metric"), Gauge: new(15.0)}.Build(),
+				}}.Build(),
+			},
+		}.Build()},
+	}.Build()); err != nil {
+		t.Fatalf("IngestMetrics t0 failed: %v", err)
+	}
+
+	clk.Advance(10 * time.Second)
+	ts1 := clk.Now()
+	if _, err := client.IngestMetrics(ctx, pb.IngestMetricsRequest_builder{
+		ClusterName: new("c1"), Timestamp: timestamppb.New(ts1),
+		PolicyMetrics: []*pb.PolicyMetricBatch{pb.PolicyMetricBatch_builder{
+			Namespace: new("ns"), Name: new("p1"),
+			Batches: []*pb.MetricBatch{
+				pb.MetricBatch_builder{Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("external_metric"), Gauge: new(42.0)}.Build(),
+				}}.Build(),
+				pb.MetricBatch_builder{PodName: new("pod1"), Samples: []*pb.MetricSample{
+					pb.MetricSample_builder{Name: new("pod_metric"), Gauge: new(20.0)}.Build(),
+				}}.Build(),
+			},
+		}.Build()},
+	}.Build()); err != nil {
+		t.Fatalf("IngestMetrics t1 failed: %v", err)
+	}
+
+	memStore.CalculateAll()
+	res := getControlMetrics(t, ctx, client, id)
+
+	wantRes := pb.GetControlMetricsResponse_builder{
+		Timestamp:     timestamppb.New(ts1),
+		ReadyReplicas: new(int32(2)),
+		ControlMetrics: pb.ControlMetrics_builder{
+			Values: map[string]float64{
+				"external_metric": 42.0,
+			},
+			PodMetrics: map[string]*pb.MetricValues{
+				"pod1": pb.MetricValues_builder{Values: map[string]float64{"pod_metric": 20.0}}.Build(),
+				"pod2": pb.MetricValues_builder{Values: map[string]float64{"pod_metric": 15.0}}.Build(),
+			},
+			LabelledMetrics: []*pb.LabelledControlMetrics{
+				pb.LabelledControlMetrics_builder{
+					Name:   new("pod_metric"),
+					Value:  new(20.0),
+					Labels: []*pb.MetricLabel{pb.MetricLabel_builder{Key: new(label.Pod), Value: new("pod1")}.Build()},
+				}.Build(),
+				pb.LabelledControlMetrics_builder{
+					Name:   new("pod_metric"),
+					Value:  new(15.0),
+					Labels: []*pb.MetricLabel{pb.MetricLabel_builder{Key: new(label.Pod), Value: new("pod2")}.Build()},
+				}.Build(),
+			},
+		}.Build(),
+	}.Build()
+
+	if diff := cmp.Diff(wantRes, res, protocmp.Transform(), protocmp.IgnoreDefaultScalars(), cmpopts.EquateApprox(0, 0.01), sortLabelledMetrics); diff != "" {
+		t.Errorf("ControlMetrics mismatch (-want +got):\n%s", diff)
+	}
+}
+
 func TestValidateMetricDefinition_Aggregation(t *testing.T) {
 	clk := &clock.FakeClock{CurrentTime: time.Unix(1000, 0)}
 	_, client, cleanup := setupFunctionalGRPCServer(t, clk)
@@ -3581,6 +3689,20 @@ func TestValidateMetricDefinition_Aggregation(t *testing.T) {
 				Name:        new("m"),
 				Aggregation: pb.Aggregation_builder{}.Build(),
 			}.Build(),
+		},
+		{
+			name: "valid_omitted_aggregation",
+			metric: pb.MetricDefinition_builder{
+				Name: new("m"),
+			}.Build(),
+		},
+		{
+			name: "omitted_aggregation_incompatible_with_scope",
+			metric: pb.MetricDefinition_builder{
+				Name:  new("m"),
+				Scope: new("Pod"),
+			}.Build(),
+			wantErr: true,
 		},
 		{
 			name: "mutually exclusive with Gauge",

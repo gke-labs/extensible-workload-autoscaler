@@ -372,9 +372,9 @@ const pageTemplate = `
                 d.intent = 'Distribution';
                 d.agg = def.distribution.percentile;
                 d.config = 'Agg: ' + (def.distribution.aggregation || 'Max');
-            } else if (def.aggregation) {
+            } else if (def.aggregation || def.name) {
                 d.intent = 'Aggregation';
-                const t = def.aggregation.temporal;
+                const t = def.aggregation && def.aggregation.temporal;
                 d.agg = t ? (t.op || 'Last') : 'Last';
                 if (t && t.window) {
                     d.config = 'Window: ' + formatDuration(t.window);
