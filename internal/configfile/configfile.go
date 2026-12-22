@@ -31,7 +31,7 @@ type File[T proto.Message] struct {
 	validate func(T) error
 	cur      atomic.Pointer[T]
 
-	// mu serialises reloads and protects last.
+	// mu protects reloads and last.
 	mu   sync.Mutex
 	last []byte // contents of the file last read
 }
