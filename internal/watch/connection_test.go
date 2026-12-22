@@ -160,3 +160,36 @@ func TestConnectionClose(t *testing.T) {
 		t.Errorf("second stream ctx.Err() after Close = %v, want %v", streamCtxs[1].Err(), context.Canceled)
 	}
 }
+
+func TestInitializeStreamCancelsFailedAttemptContext(t *testing.T) {
+	grpcConn := newIdleClientConn(t)
+
+	var attemptCtxs []context.Context
+	attempts := 0
+	conn := watch.NewConnection(grpcConn, "test-cluster", func(ctx context.Context, _ *grpc.ClientConn, _ string) (grpc.ServerStreamingClient[int], error) {
+		attempts++
+		attemptCtxs = append(attemptCtxs, ctx)
+		if attempts == 1 {
+			return nil, errors.New("transient open error")
+		}
+		return &fakeStream[int]{ctx: ctx, msgs: []int{42}}, nil
+	})
+	defer conn.Close()
+
+	got, err := conn.Recv(t.Context())
+	if err != nil {
+		t.Fatalf("Recv() error = %v, want nil", err)
+	}
+	if *got != 42 {
+		t.Errorf("Recv() = %d, want 42", *got)
+	}
+	if len(attemptCtxs) != 2 {
+		t.Fatalf("openStream attempts = %d, want 2", len(attemptCtxs))
+	}
+	if !errors.Is(attemptCtxs[0].Err(), context.Canceled) {
+		t.Errorf("failed attempt ctx.Err() = %v, want %v", attemptCtxs[0].Err(), context.Canceled)
+	}
+	if err := attemptCtxs[1].Err(); err != nil {
+		t.Errorf("active stream ctx.Err() = %v, want nil", err)
+	}
+}
