@@ -49,17 +49,21 @@ The attributes expected in the context are: `cluster`, `policy`, `metric` and
 Do not use `<Level>Context` functions if the context is not expected to hold
 attributes.
 
-## Attribute names
+## Attribute keys and values
 
 Use consistent, short attribute names. Use libraries and constants to enforce
-consistency.
+consistency. See [`attr.go`] for common attributes.
 
-See [`attr.go`] for some common attributes.
+Attribute values are typically strings, but other types such as `time.Duration`
+are serialized properly.
 
-For example:
+Sometimes a structured value representation is warranted. For instance,
+attributes that refer to a Kubernetes object (such as a ScalingPolicy or a Pod)
+should be represented by a `log.ObjectRef`. They will be serialized using a
+`name` and `namespace` couple:
 
 ```go
-slog.Warn("Missing pod", log.PodAttr(log.KRef("my-ns", "my-pod")))
+slog.Warn("Missing pod", log.PodAttr(log.KObj(pod)))
 
 // Outputs:
 // "message": "Missing pod", "pod": {"name": "my-pod", "namespace": "my-ns"}
@@ -71,7 +75,7 @@ Attributes that refer to a Kubernetes object (such as a ScalingPolicy) should
 be represented by a `log.ObjectRef`. They will be represented by a `name` and
 `namespace` couple:
 
-```json
+```
 policy: {
   name: "my-policy",
   namespace: "default"
