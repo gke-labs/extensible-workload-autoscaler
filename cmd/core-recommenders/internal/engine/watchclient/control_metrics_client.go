@@ -28,6 +28,7 @@ func NewControlMetricsClient(c *grpc.ClientConn, clusterName string) *ControlMet
 func (c *ControlMetricsClient) Run(ctx context.Context, ch chan *pb.ControlMetricsEvent) {
 	slog.Info("ControlMetrics watch client started")
 	defer slog.Info("ControlMetrics watch client stopped")
+	defer c.connection.Close()
 
 	for {
 		resp, err := c.connection.Recv(ctx)

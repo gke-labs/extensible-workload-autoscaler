@@ -28,6 +28,7 @@ func NewRecommendationsClient(c *grpc.ClientConn, clusterName string) *Recommend
 func (c *RecommendationsClient) Run(ctx context.Context, ch chan *pb.ArbitratedRecommendationsEvent) {
 	slog.Info("Recommendations watch client started")
 	defer slog.Info("Recommendations watch client stopped")
+	defer c.connection.Close()
 
 	for {
 		resp, err := c.connection.Recv(ctx)
