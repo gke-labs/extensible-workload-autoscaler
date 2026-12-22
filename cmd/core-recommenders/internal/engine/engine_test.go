@@ -155,7 +155,7 @@ func TestProcessPolicy(t *testing.T) {
 
 	t.Run("skips the policy when a recommender is misconfigured", func(t *testing.T) {
 		client := &recommendClient{workload: workload}
-		rec := &owningRecommender{errs: map[string]error{"vpa": errors.New("cpu-metric \"gauge\" is not a decaying distribution")}}
+		rec := &owningRecommender{errs: map[string]error{"vpa": errors.New("cpuMetric \"gauge\" is not a decaying distribution")}}
 		e := newTestEngine(t, client, map[string]string{"rec-class": "Owning"}, map[string]Recommender{"Owning": rec})
 
 		if got := e.processPolicy(policy); got != nil {

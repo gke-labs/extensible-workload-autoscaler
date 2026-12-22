@@ -22,8 +22,8 @@ func TestRecommend(t *testing.T) {
 			name: "Invalid cfg in def should return with error message in Message",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"container":            "app",
-					"controlled-resources": "gpu", // only cpu and memory are supported
+					"container":           "app",
+					"controlledResources": "gpu", // only cpu and memory are supported
 				},
 			}.Build(),
 			state:           nil, // not required here
@@ -34,21 +34,21 @@ func TestRecommend(t *testing.T) {
 			name: "Missing container name in params should return with error message in Message",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"cpu-metric": "cpu_p95",
-					"mem-metric": "mem_p95",
+					"cpuMetric":    "cpu_p95",
+					"memoryMetric": "mem_p95",
 				},
 			}.Build(),
 			state:           &pb.ControlMetrics{},
 			want:            pb.Recommendation_builder{}.Build(),
-			wantMsgContains: "container is undefined",
+			wantMsgContains: `missing required parameter "container"`,
 		},
 		{
 			name: "Wrong container name (typo) not present in ContainerMetrics should return inactive recommendation",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"container":  "wrong-container-name",
-					"cpu-metric": "cpu_p95",
-					"mem-metric": "mem_p95",
+					"container":    "wrong-container-name",
+					"cpuMetric":    "cpu_p95",
+					"memoryMetric": "mem_p95",
 				},
 			}.Build(),
 			state: pb.ControlMetrics_builder{
@@ -72,9 +72,9 @@ func TestRecommend(t *testing.T) {
 			name: "Metrics in Global Values instead of PodMetrics should return error message",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"container":  "app",
-					"cpu-metric": "cpu_p95",
-					"mem-metric": "mem_p95",
+					"container":    "app",
+					"cpuMetric":    "cpu_p95",
+					"memoryMetric": "mem_p95",
 				},
 			}.Build(),
 			state: pb.ControlMetrics_builder{
@@ -90,9 +90,9 @@ func TestRecommend(t *testing.T) {
 			name: "Missing state should return with error message in Message",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"container":  "app",
-					"cpu-metric": "cpu_p95",
-					"mem-metric": "mem_p95",
+					"container":    "app",
+					"cpuMetric":    "cpu_p95",
+					"memoryMetric": "mem_p95",
 				},
 			}.Build(),
 			state:           nil, //purposefully omitted here
@@ -103,9 +103,9 @@ func TestRecommend(t *testing.T) {
 			name: "Missing state.PodMetrics should return with error message in Message",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"container":  "app",
-					"cpu-metric": "cpu_p95",
-					"mem-metric": "mem_p95",
+					"container":    "app",
+					"cpuMetric":    "cpu_p95",
+					"memoryMetric": "mem_p95",
 				},
 			}.Build(),
 			state:           &pb.ControlMetrics{},
@@ -116,10 +116,10 @@ func TestRecommend(t *testing.T) {
 			name: "Missing cpu metric definition, present mem metric definition should result in message with warnings, request limit with no cpu values",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"container":         "app",
-					"cpu-metric":        "cpup95", // bad metric name, not in state
-					"mem-metric":        "mem_p95",
-					"mem-safety-margin": "1.10",
+					"container":          "app",
+					"cpuMetric":          "cpup95", // bad metric name, not in state
+					"memoryMetric":       "mem_p95",
+					"memorySafetyMargin": "1.10",
 				},
 			}.Build(),
 			state: pb.ControlMetrics_builder{
@@ -149,17 +149,17 @@ func TestRecommend(t *testing.T) {
 					}.Build(),
 				},
 			}.Build(),
-			wantMsgContains: "warnings: cpu-metric \"cpup95\" not found in state",
+			wantMsgContains: "warnings: cpuMetric \"cpup95\" not found in state",
 		},
 		{
 			name: "Missing mem metric definition, present cpu metric definition should result in message with warnings, request limit with no mem values",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"container":         "app",
-					"cpu-metric":        "cpu_p95",
-					"mem-metric":        "memp95", // bad metric name, not in state
-					"mem-safety-margin": "1.10",
-					"cpu-safety-margin": "1.10",
+					"container":          "app",
+					"cpuMetric":          "cpu_p95",
+					"memoryMetric":       "memp95", // bad metric name, not in state
+					"memorySafetyMargin": "1.10",
+					"cpuSafetyMargin":    "1.10",
 				},
 			}.Build(),
 			state: pb.ControlMetrics_builder{
@@ -189,17 +189,17 @@ func TestRecommend(t *testing.T) {
 					}.Build(),
 				},
 			}.Build(),
-			wantMsgContains: "mem-metric \"memp95\" not found in state",
+			wantMsgContains: "memoryMetric \"memp95\" not found in state",
 		},
 		{
 			name: "Missing both cpu and mem metric definition should result in warning and nil WorkloadRecommendation",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"container":         "app",
-					"cpu-metric":        "cpup95", // bad metric name, not in state
-					"mem-metric":        "memp95", // bad metric name, not in state
-					"mem-safety-margin": "1.10",
-					"cpu-safety-margin": "1.10",
+					"container":          "app",
+					"cpuMetric":          "cpup95", // bad metric name, not in state
+					"memoryMetric":       "memp95", // bad metric name, not in state
+					"memorySafetyMargin": "1.10",
+					"cpuSafetyMargin":    "1.10",
 				},
 			}.Build(),
 			state: pb.ControlMetrics_builder{
@@ -225,11 +225,11 @@ func TestRecommend(t *testing.T) {
 			name: "verify CPU and Mem fractional core math and max aggregation across multiple pods",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"container":         "app",
-					"cpu-metric":        "cpu_p95",
-					"mem-metric":        "mem_p95",
-					"mem-safety-margin": "1.10",
-					"cpu-safety-margin": "1.10",
+					"container":          "app",
+					"cpuMetric":          "cpu_p95",
+					"memoryMetric":       "mem_p95",
+					"memorySafetyMargin": "1.10",
+					"cpuSafetyMargin":    "1.10",
 				},
 			}.Build(),
 			state: pb.ControlMetrics_builder{
@@ -283,11 +283,11 @@ func TestRecommend(t *testing.T) {
 			name: "verify that low cpu and mem values are clamped by the floors",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"container":         "app",
-					"cpu-metric":        "cpu_p95",
-					"mem-metric":        "mem_p95",
-					"mem-safety-margin": "1.10",
-					"cpu-safety-margin": "1.10",
+					"container":          "app",
+					"cpuMetric":          "cpu_p95",
+					"memoryMetric":       "mem_p95",
+					"memorySafetyMargin": "1.10",
+					"cpuSafetyMargin":    "1.10",
 				},
 			}.Build(),
 			state: pb.ControlMetrics_builder{
@@ -364,11 +364,11 @@ func TestParseConfig(t *testing.T) {
 		{
 			name: "both targets and custom margins",
 			params: map[string]string{
-				"container":         "app",
-				"cpu-metric":        "cpu_p95",
-				"mem-metric":        "mem_p95",
-				"cpu-safety-margin": "1.25",
-				"mem-safety-margin": "1.10",
+				"container":          "app",
+				"cpuMetric":          "cpu_p95",
+				"memoryMetric":       "mem_p95",
+				"cpuSafetyMargin":    "1.25",
+				"memorySafetyMargin": "1.10",
 			},
 			want: &config{
 				containerName: "app",
@@ -381,9 +381,9 @@ func TestParseConfig(t *testing.T) {
 		{
 			name: "only mem metrics controls memory only",
 			params: map[string]string{
-				"container":         "app",
-				"mem-metric":        "mem_p95",
-				"mem-safety-margin": "1.10",
+				"container":          "app",
+				"memoryMetric":       "mem_p95",
+				"memorySafetyMargin": "1.10",
 			},
 			want: &config{
 				containerName: "app",
@@ -395,8 +395,8 @@ func TestParseConfig(t *testing.T) {
 		{
 			name: "only a cpu bound controls cpu only, and owns the target",
 			params: map[string]string{
-				"container":              "app",
-				"cpu-upper-bound-metric": " cpu_p99 ",
+				"container":           "app",
+				"cpuUpperBoundMetric": " cpu_p99 ",
 			},
 			want: &config{
 				containerName: "app",
@@ -408,9 +408,9 @@ func TestParseConfig(t *testing.T) {
 		{
 			name: "no metrics owns all of them for cpu and memory",
 			params: map[string]string{
-				"container":         "app",
-				"mem-safety-margin": "1.25",
-				"cpu-safety-margin": "1.10",
+				"container":          "app",
+				"memorySafetyMargin": "1.25",
+				"cpuSafetyMargin":    "1.10",
 			},
 			want: &config{
 				containerName: "app",
@@ -424,12 +424,12 @@ func TestParseConfig(t *testing.T) {
 			name: "all slots configured",
 			params: map[string]string{
 				"container":              "app",
-				"cpu-metric":             "cpu_p90",
-				"cpu-lower-bound-metric": "cpu_p50",
-				"cpu-upper-bound-metric": "cpu_p99",
-				"mem-metric":             "mem_p90",
-				"mem-lower-bound-metric": "mem_p50",
-				"mem-upper-bound-metric": "mem_p99",
+				"cpuMetric":              "cpu_p90",
+				"cpuLowerBoundMetric":    "cpu_p50",
+				"cpuUpperBoundMetric":    "cpu_p99",
+				"memoryMetric":           "mem_p90",
+				"memoryLowerBoundMetric": "mem_p50",
+				"memoryUpperBoundMetric": "mem_p99",
 			},
 			want: &config{
 				containerName: "app",
@@ -440,10 +440,10 @@ func TestParseConfig(t *testing.T) {
 			},
 		},
 		{
-			name: "controlled-resources memory",
+			name: "controlledResources memory",
 			params: map[string]string{
-				"container":            "app",
-				"controlled-resources": "memory",
+				"container":           "app",
+				"controlledResources": "memory",
 			},
 			want: &config{
 				containerName: "app",
@@ -453,11 +453,11 @@ func TestParseConfig(t *testing.T) {
 			},
 		},
 		{
-			name: "controlled-resources adds a resource without metric params",
+			name: "controlledResources adds a resource without metric params",
 			params: map[string]string{
-				"container":            "app",
-				"controlled-resources": " cpu , memory ",
-				"cpu-metric":           "cpu_p95",
+				"container":           "app",
+				"controlledResources": " cpu , memory ",
+				"cpuMetric":           "cpu_p95",
 			},
 			want: &config{
 				containerName: "app",
@@ -470,42 +470,42 @@ func TestParseConfig(t *testing.T) {
 		{
 			name: "missing container",
 			params: map[string]string{
-				"cpu-metric": "cpu_p95",
-				"mem-metric": "mem_p95",
+				"cpuMetric":    "cpu_p95",
+				"memoryMetric": "mem_p95",
 			},
-			wantErr: "container is undefined",
+			wantErr: `missing required parameter "container"`,
 		},
 		{
 			name: "invalid safety margin",
 			params: map[string]string{
-				"container":         "app",
-				"cpu-safety-margin": "lots",
+				"container":       "app",
+				"cpuSafetyMargin": "lots",
 			},
-			wantErr: "invalid cpu-safety-margin",
+			wantErr: `invalid parameter "cpuSafetyMargin"`,
 		},
 		{
 			name: "unknown controlled resource",
 			params: map[string]string{
-				"container":            "app",
-				"controlled-resources": "cpu,gpu",
+				"container":           "app",
+				"controlledResources": "cpu,gpu",
 			},
-			wantErr: `"gpu" is not one of cpu, memory`,
+			wantErr: `parameter "controlledResources": must be one of [cpu, memory], got "gpu"`,
 		},
 		{
 			name: "metric param for an uncontrolled resource",
 			params: map[string]string{
 				"container":              "app",
-				"controlled-resources":   "cpu",
-				"mem-lower-bound-metric": "mem_p50",
+				"controlledResources":    "cpu",
+				"memoryLowerBoundMetric": "mem_p50",
 			},
-			wantErr: "memory metric params are set, but memory is not in controlled-resources",
+			wantErr: "memory metric params are set, but memory is not in controlledResources",
 		},
 		{
 			name: "valid_limit_ratios",
 			params: map[string]string{
-				"container":       "app",
-				"cpu-limit-ratio": "5",
-				"mem-limit-ratio": "1.25",
+				"container":        "app",
+				"cpuLimitRatio":    "5",
+				"memoryLimitRatio": "1.25",
 			},
 			want: &config{
 				containerName: "app",
@@ -518,27 +518,27 @@ func TestParseConfig(t *testing.T) {
 		{
 			name: "limit_ratio_below_one",
 			params: map[string]string{
-				"container":       "app",
-				"cpu-limit-ratio": "0.5",
+				"container":     "app",
+				"cpuLimitRatio": "0.5",
 			},
-			wantErr: "it must be a number >= 1",
+			wantErr: `parameter "cpuLimitRatio": must be >= 1, got "0.5"`,
 		},
 		{
 			name: "limit_ratio_not_a_number",
 			params: map[string]string{
-				"container":       "app",
-				"mem-limit-ratio": "x",
+				"container":        "app",
+				"memoryLimitRatio": "x",
 			},
-			wantErr: "it must be a number >= 1",
+			wantErr: `invalid parameter "memoryLimitRatio"`,
 		},
 		{
 			name: "limit_ratio_uncontrolled_resource",
 			params: map[string]string{
-				"container":            "app",
-				"controlled-resources": "cpu",
-				"mem-limit-ratio":      "2",
+				"container":           "app",
+				"controlledResources": "cpu",
+				"memoryLimitRatio":    "2",
 			},
-			wantErr: "mem-limit-ratio is set, but memory is not in controlled-resources",
+			wantErr: "memoryLimitRatio is set, but memory is not in controlledResources",
 		},
 	}
 

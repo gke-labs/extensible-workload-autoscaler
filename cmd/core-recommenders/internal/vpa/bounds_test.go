@@ -30,11 +30,11 @@ var boundsState = pb.ControlMetrics_builder{
 
 func boundsParams(kv ...string) map[string]string {
 	p := map[string]string{
-		"container":         "app",
-		"cpu-metric":        "cpu_p90",
-		"mem-metric":        "mem_p90",
-		"cpu-safety-margin": "1",
-		"mem-safety-margin": "1",
+		"container":          "app",
+		"cpuMetric":          "cpu_p90",
+		"memoryMetric":       "mem_p90",
+		"cpuSafetyMargin":    "1",
+		"memorySafetyMargin": "1",
 	}
 	for i := 0; i+1 < len(kv); i += 2 {
 		p[kv[i]] = kv[i+1]
@@ -43,8 +43,8 @@ func boundsParams(kv ...string) map[string]string {
 }
 
 var allBounds = []string{
-	"cpu-lower-bound-metric", "cpu_p50", "cpu-upper-bound-metric", "cpu_p99",
-	"mem-lower-bound-metric", "mem_p50", "mem-upper-bound-metric", "mem_p99",
+	"cpuLowerBoundMetric", "cpu_p50", "cpuUpperBoundMetric", "cpu_p99",
+	"memoryLowerBoundMetric", "mem_p50", "memoryUpperBoundMetric", "mem_p99",
 }
 
 // podWith returns a pod whose "app" container has the given requests, and
@@ -85,7 +85,7 @@ func TestRecommendBounds(t *testing.T) {
 		},
 		{
 			name:            "only some bounds configured",
-			params:          boundsParams("cpu-upper-bound-metric", "cpu_p99", "mem-lower-bound-metric", "mem_p50"),
+			params:          boundsParams("cpuUpperBoundMetric", "cpu_p99", "memoryLowerBoundMetric", "mem_p50"),
 			wantMsgContains: "cpu: target 200m [-, 400m]; memory: target 200Mi [150Mi, -]",
 		},
 		{
@@ -93,15 +93,15 @@ func TestRecommendBounds(t *testing.T) {
 			// Swapped metrics: the lower bound metric is above the target and
 			// the upper bound metric below it.
 			params: boundsParams(
-				"cpu-lower-bound-metric", "cpu_p99", "cpu-upper-bound-metric", "cpu_p50",
-				"mem-lower-bound-metric", "mem_p99", "mem-upper-bound-metric", "mem_p50",
+				"cpuLowerBoundMetric", "cpu_p99", "cpuUpperBoundMetric", "cpu_p50",
+				"memoryLowerBoundMetric", "mem_p99", "memoryUpperBoundMetric", "mem_p50",
 			),
 			wantMsgContains: "cpu: target 200m [200m, 200m]; memory: target 200Mi [200Mi, 200Mi]",
 		},
 		{
 			name:            "bound metric without data is left out with a warning",
-			params:          boundsParams("cpu-lower-bound-metric", "missing", "cpu-upper-bound-metric", "cpu_p99"),
-			wantMsgContains: `cpu: target 200m [-, 400m]; memory: target 200Mi [-, -]; keeping the current requests: requests are within bounds and change by less than 10%; warnings: cpu-lower-bound-metric "missing" not found in state`,
+			params:          boundsParams("cpuLowerBoundMetric", "missing", "cpuUpperBoundMetric", "cpu_p99"),
+			wantMsgContains: `cpu: target 200m [-, 400m]; memory: target 200Mi [-, -]; keeping the current requests: requests are within bounds and change by less than 10%; warnings: cpuLowerBoundMetric "missing" not found in state`,
 		},
 	}
 
@@ -186,7 +186,7 @@ func TestRecommendWorkload(t *testing.T) {
 		},
 		{
 			name:            "a resource without bounds moves to the target on any difference",
-			params:          boundsParams("cpu-lower-bound-metric", "cpu_p50", "cpu-upper-bound-metric", "cpu_p99"),
+			params:          boundsParams("cpuLowerBoundMetric", "cpu_p50", "cpuUpperBoundMetric", "cpu_p99"),
 			pods:            []*pb.PodState{podWith("pod-1", "cpu", "200m", "memory", "199Mi")},
 			want:            target,
 			wantMsgContains: "memory request 199Mi differs from the target 200Mi",
@@ -263,8 +263,8 @@ func TestRecommendLimits(t *testing.T) {
 			wantLimits: map[string]string{"cpu": "1", "memory": "800Mi"},
 		},
 		{
-			name:       "the limit-ratio params override the pods' ratio",
-			params:     boundsParams("cpu-limit-ratio", "1.5", "mem-limit-ratio", "1"),
+			name:       "the limitRatio params override the pods' ratio",
+			params:     boundsParams("cpuLimitRatio", "1.5", "memoryLimitRatio", "1"),
 			pods:       []*pb.PodState{burstable("pod-1")},
 			wantReqs:   map[string]string{"cpu": "200m", "memory": "200Mi"},
 			wantLimits: map[string]string{"cpu": "300m", "memory": "200Mi"},

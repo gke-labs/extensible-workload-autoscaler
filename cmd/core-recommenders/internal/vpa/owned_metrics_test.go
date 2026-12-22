@@ -103,7 +103,7 @@ func TestOwnedMetrics(t *testing.T) {
 		},
 		{
 			name:          "a cpu target with controlled memory copies the cpu metric to the cpu bounds",
-			params:        map[string]string{"cpu-metric": "cpu_p95", "controlled-resources": "cpu,memory"},
+			params:        map[string]string{"cpuMetric": "cpu_p95", "controlledResources": "cpu,memory"},
 			policyMetrics: []*pb.MetricDefinition{userCPU},
 			want: []*pb.MetricDefinition{
 				copied("cpu-lower-bound", "p50"), copied("cpu-upper-bound", "p99"),
@@ -112,44 +112,44 @@ func TestOwnedMetrics(t *testing.T) {
 		},
 		{
 			name:          "only a cpu target controls cpu only",
-			params:        map[string]string{"cpu-metric": "cpu_p95"},
+			params:        map[string]string{"cpuMetric": "cpu_p95"},
 			policyMetrics: []*pb.MetricDefinition{userCPU},
 			want:          []*pb.MetricDefinition{copied("cpu-lower-bound", "p50"), copied("cpu-upper-bound", "p99")},
 		},
 		{
 			name: "all slots set owns nothing",
 			params: map[string]string{
-				"cpu-metric": "cpu_p90", "cpu-lower-bound-metric": "cpu_p50", "cpu-upper-bound-metric": "cpu_p99",
-				"mem-metric": "mem_p90", "mem-lower-bound-metric": "mem_p50", "mem-upper-bound-metric": "mem_p99",
+				"cpuMetric": "cpu_p90", "cpuLowerBoundMetric": "cpu_p50", "cpuUpperBoundMetric": "cpu_p99",
+				"memoryMetric": "mem_p90", "memoryLowerBoundMetric": "mem_p50", "memoryUpperBoundMetric": "mem_p99",
 			},
 			policyMetrics: allPolicyMetrics,
 			want:          nil,
 		},
 		{
-			name:   "controlled-resources memory owns memory metrics only",
-			params: map[string]string{"controlled-resources": "memory"},
+			name:   "controlledResources memory owns memory metrics only",
+			params: map[string]string{"controlledResources": "memory"},
 			want:   []*pb.MetricDefinition{memTarget, memLower, memUpper},
 		},
 		{
 			name:          "configured metric not defined in the policy",
-			params:        map[string]string{"cpu-metric": "cpu_p95", "mem-upper-bound-metric": "nope"},
+			params:        map[string]string{"cpuMetric": "cpu_p95", "memoryUpperBoundMetric": "nope"},
 			policyMetrics: []*pb.MetricDefinition{userCPU},
-			wantErr:       `mem-upper-bound-metric "nope" is not defined in the policy metrics`,
+			wantErr:       `memoryUpperBoundMetric "nope" is not defined in the policy metrics`,
 		},
 		{
 			name:   "configured metric that isn't a decaying distribution",
-			params: map[string]string{"cpu-metric": "cpu_avg"},
+			params: map[string]string{"cpuMetric": "cpu_avg"},
 			policyMetrics: []*pb.MetricDefinition{pb.MetricDefinition_builder{
 				Name: new("cpu_avg"), Provider: new("kubelet"),
 				Aggregation: pb.Aggregation_builder{
 					Temporal: pb.TemporalAggregation_builder{Op: new("Avg"), Window: durationpb.New(time.Minute)}.Build(),
 				}.Build(),
 			}.Build()},
-			wantErr: `cpu-metric "cpu_avg" must use a DecayingDistribution temporal aggregation`,
+			wantErr: `cpuMetric "cpu_avg" must use a DecayingDistribution temporal aggregation`,
 		},
 		{
 			name:   "user metrics of one resource with different half-lives",
-			params: map[string]string{"mem-metric": "mem_p90", "mem-upper-bound-metric": "mem_p99_short"},
+			params: map[string]string{"memoryMetric": "mem_p90", "memoryUpperBoundMetric": "mem_p99_short"},
 			policyMetrics: []*pb.MetricDefinition{
 				decaying("mem_p90", "memory", "p90", 24*time.Hour, "10485760"),
 				decaying("mem_p99_short", "memory", "p99", time.Hour, "10485760"),
@@ -158,7 +158,7 @@ func TestOwnedMetrics(t *testing.T) {
 		},
 		{
 			name:   "user metrics of one resource with different bucket sizes",
-			params: map[string]string{"cpu-lower-bound-metric": "cpu_p50", "cpu-upper-bound-metric": "cpu_p99_fine"},
+			params: map[string]string{"cpuLowerBoundMetric": "cpu_p50", "cpuUpperBoundMetric": "cpu_p99_fine"},
 			policyMetrics: []*pb.MetricDefinition{
 				decaying("cpu_p50", "cpu", "p50", 24*time.Hour, "0.05"),
 				decaying("cpu_p99_fine", "cpu", "p99", 24*time.Hour, "0.01"),
@@ -167,13 +167,13 @@ func TestOwnedMetrics(t *testing.T) {
 		},
 		{
 			name:    "metric param for an uncontrolled resource",
-			params:  map[string]string{"controlled-resources": "memory", "cpu-metric": "cpu_p90"},
-			wantErr: "cpu metric params are set, but cpu is not in controlled-resources",
+			params:  map[string]string{"controlledResources": "memory", "cpuMetric": "cpu_p90"},
+			wantErr: "cpu metric params are set, but cpu is not in controlledResources",
 		},
 		{
 			name:    "invalid config",
 			params:  map[string]string{"container": ""},
-			wantErr: "container is undefined",
+			wantErr: `missing required parameter "container"`,
 		},
 	}
 
@@ -215,7 +215,7 @@ func TestRecommendOwnedMetrics(t *testing.T) {
 		"cpu-target": 0.2, "cpu-lower-bound": 0.1, "cpu-upper-bound": 0.4,
 		"memory-target": 200 * mib, "memory-lower-bound": 100 * mib, "memory-upper-bound": 400 * mib,
 	})
-	margins := map[string]string{"container": "app", "cpu-safety-margin": "1", "mem-safety-margin": "1"}
+	margins := map[string]string{"container": "app", "cpuSafetyMargin": "1", "memorySafetyMargin": "1"}
 	with := func(kv ...string) map[string]string {
 		p := map[string]string{}
 		for k, v := range margins {
@@ -249,7 +249,7 @@ func TestRecommendOwnedMetrics(t *testing.T) {
 		},
 		{
 			name:   "user cpu target with owned bounds, all memory owned",
-			params: with("cpu-metric", "cpu_p95", "controlled-resources", "cpu,memory"),
+			params: with("cpuMetric", "cpu_p95", "controlledResources", "cpu,memory"),
 			state:  podMetrics(map[string]float64{"cpu_p95": 0.3}),
 			owned:  owned,
 			want: pb.ContainerResource_builder{
@@ -261,7 +261,7 @@ func TestRecommendOwnedMetrics(t *testing.T) {
 		},
 		{
 			name:   "user memory upper bound with owned target, memory only",
-			params: with("mem-upper-bound-metric", "mem_max"),
+			params: with("memoryUpperBoundMetric", "mem_max"),
 			state:  podMetrics(map[string]float64{"mem_max": 800 * mib}),
 			owned:  owned,
 			want: pb.ContainerResource_builder{
@@ -273,7 +273,7 @@ func TestRecommendOwnedMetrics(t *testing.T) {
 		},
 		{
 			name:   "owned metrics only, nil policy-wide metrics",
-			params: with("controlled-resources", "cpu"),
+			params: with("controlledResources", "cpu"),
 			state:  nil,
 			owned:  owned,
 			want: pb.ContainerResource_builder{

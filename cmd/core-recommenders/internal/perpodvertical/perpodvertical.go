@@ -6,7 +6,6 @@ import (
 	"maps"
 	"math"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +15,7 @@ import (
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/recommender/params"
 )
 
 // Resource levels supported by the recommender, set with the "resourceLevel"
@@ -41,27 +41,21 @@ const (
 type PerPodVerticalRecommender struct{}
 
 type resourceSpec struct {
-	name           string
-	metricKeys     []string
-	marginKeys     []string
-	limitRatioKeys []string
-	defaultBucket  string
+	name          string
+	metricParam   string
+	defaultBucket string
 }
 
 var resourceSpecs = []resourceSpec{
 	{
-		name:           "cpu",
-		metricKeys:     []string{"cpu-metric", "cpuMetric", "cpu_metric"},
-		marginKeys:     []string{"cpu-safety-margin", "cpuSafetyMargin", "cpu_safety_margin", "safetyMargin", "safety_margin"},
-		limitRatioKeys: []string{"cpu-limit-ratio", "cpuLimitRatio", "cpu_limit_ratio", "limitRatio", "limit_ratio"},
-		defaultBucket:  defaultCPUBucket,
+		name:          "cpu",
+		metricParam:   "cpuMetric",
+		defaultBucket: defaultCPUBucket,
 	},
 	{
-		name:           "memory",
-		metricKeys:     []string{"mem-metric", "memoryMetric", "memMetric", "memory_metric", "mem_metric"},
-		marginKeys:     []string{"mem-safety-margin", "memorySafetyMargin", "memSafetyMargin", "memory_safety_margin", "mem_safety_margin", "safetyMargin", "safety_margin"},
-		limitRatioKeys: []string{"mem-limit-ratio", "memoryLimitRatio", "memLimitRatio", "memory_limit_ratio", "mem_limit_ratio", "limitRatio", "limit_ratio"},
-		defaultBucket:  defaultMemBucket,
+		name:          "memory",
+		metricParam:   "memoryMetric",
+		defaultBucket: defaultMemBucket,
 	},
 }
 
@@ -421,181 +415,135 @@ func (cfg *config) formatResources(resourceType string, limitRatio, desiredVal f
 	return requests, limits
 }
 
-func getParamWithKey(params map[string]string, keys ...string) (val, matchedKey string) {
-	for _, k := range keys {
-		if v := strings.TrimSpace(params[k]); v != "" {
-			return v, k
-		}
-	}
-	return "", ""
-}
-
-func getParam(params map[string]string, keys ...string) string {
-	v, _ := getParamWithKey(params, keys...)
-	return v
-}
-
-func parsePositiveFloat(val, name string) (float64, error) {
-	v, err := strconv.ParseFloat(val, 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0, fmt.Errorf("invalid %s format", name)
-	}
-	if v <= 0 {
-		return 0, fmt.Errorf("%s must be > 0", name)
-	}
-	return v, nil
+type rawConfig struct {
+	ResourceLevel       string             `param:"resourceLevel,default=Container,oneof=Container|Pod"`
+	Container           string             `param:"container,optional"`
+	ControlledResources []string           `param:"controlledResources,optional,oneof=cpu|memory"`
+	LabelKey            string             `param:"labelKey,optional"`
+	CPUMetric           string             `param:"cpuMetric,optional"`
+	MemoryMetric        string             `param:"memoryMetric,optional"`
+	SafetyMargin        *float64           `param:"safetyMargin,optional,gt=0"`
+	CPUSafetyMargin     *float64           `param:"cpuSafetyMargin,optional,gt=0"`
+	MemorySafetyMargin  *float64           `param:"memorySafetyMargin,optional,gt=0"`
+	LimitRatio          *float64           `param:"limitRatio,optional,min=1"`
+	CPULimitRatio       *float64           `param:"cpuLimitRatio,optional,min=1"`
+	MemoryLimitRatio    *float64           `param:"memoryLimitRatio,optional,min=1"`
+	MinCPU              *resource.Quantity `param:"minCpu,optional,gt=0"`
+	MaxCPU              *resource.Quantity `param:"maxCpu,optional,gt=0"`
+	MinMemory           *resource.Quantity `param:"minMemory,optional,gt=0"`
+	MaxMemory           *resource.Quantity `param:"maxMemory,optional,gt=0"`
 }
 
 func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
-	params := def.GetParams()
-
-	resourceLevel := getParam(params, "resourceLevel", "resource_level")
-	if resourceLevel == "" {
-		resourceLevel = LevelContainer
-	}
-	container := getParam(params, "container")
-	switch resourceLevel {
-	case LevelContainer:
-		if container == "" {
-			return nil, errors.New("missing container param")
-		}
-	case LevelPod:
-		if container != "" {
-			return nil, fmt.Errorf("container param is not allowed with resourceLevel %q", LevelPod)
-		}
-	default:
-		return nil, fmt.Errorf("invalid resourceLevel %q: must be %q or %q", resourceLevel, LevelContainer, LevelPod)
-	}
-
-	userMetrics := make(map[string]struct{ name, param string })
-	for _, spec := range resourceSpecs {
-		if val, key := getParamWithKey(params, spec.metricKeys...); val != "" {
-			userMetrics[spec.name] = struct{ name, param string }{val, key}
-		}
-	}
-	if legacyMetric := getParam(params, "metric"); legacyMetric != "" {
-		rt := getParam(params, "resourceType", "resource_type")
-		if rt == "" {
-			if strings.Contains(legacyMetric, "memory") || strings.Contains(legacyMetric, "mem") {
-				rt = "memory"
-			} else {
-				rt = "cpu"
-			}
-		}
-		if _, exists := userMetrics[rt]; !exists {
-			userMetrics[rt] = struct{ name, param string }{legacyMetric, "metric"}
-		}
-	}
-
-	controlled, err := parseControlledResources(getParam(params, "controlled-resources", "controlledResources"), userMetrics)
-	if err != nil {
+	var raw rawConfig
+	if err := params.Parse(&raw, def.GetParams()); err != nil {
 		return nil, err
 	}
-	for resName := range userMetrics {
-		if !controlled[resName] {
-			return nil, fmt.Errorf("%s metric params are set, but %s is not in controlled-resources", resName, resName)
+
+	switch raw.ResourceLevel {
+	case LevelContainer:
+		if raw.Container == "" {
+			return nil, errors.New(`missing required parameter "container"`)
 		}
+	case LevelPod:
+		if raw.Container != "" {
+			return nil, fmt.Errorf("container param is not allowed with resourceLevel %q", LevelPod)
+		}
+	}
+
+	rawMetrics := map[string]string{
+		"cpu":    raw.CPUMetric,
+		"memory": raw.MemoryMetric,
+	}
+	userMetrics := make(map[string]string, len(resourceSpecs))
+	for _, spec := range resourceSpecs {
+		if m := rawMetrics[spec.name]; m != "" {
+			userMetrics[spec.name] = m
+		}
+	}
+
+	controlled := make(map[string]bool, len(resourceSpecs))
+	if len(raw.ControlledResources) == 0 {
+		for _, spec := range resourceSpecs {
+			_, set := userMetrics[spec.name]
+			controlled[spec.name] = set || len(userMetrics) == 0
+		}
+	} else {
+		for _, name := range raw.ControlledResources {
+			controlled[name] = true
+		}
+	}
+	for _, spec := range resourceSpecs {
+		if _, ok := userMetrics[spec.name]; ok && !controlled[spec.name] {
+			return nil, fmt.Errorf("%s is set, but %s is not in controlledResources", spec.metricParam, spec.name)
+		}
+	}
+
+	resMargins := map[string]*float64{
+		"cpu":    raw.CPUSafetyMargin,
+		"memory": raw.MemorySafetyMargin,
+	}
+	resLimitRatios := map[string]*float64{
+		"cpu":    raw.CPULimitRatio,
+		"memory": raw.MemoryLimitRatio,
 	}
 
 	resConfigs := make(map[string]*resourceConfig, len(resourceSpecs))
 	for _, spec := range resourceSpecs {
 		margin := defaultSafetyMargin
-		if smVal, smKey := getParamWithKey(params, spec.marginKeys...); smVal != "" {
-			margin, err = parsePositiveFloat(smVal, smKey)
-			if err != nil {
-				return nil, err
-			}
+		if raw.SafetyMargin != nil {
+			margin = *raw.SafetyMargin
 		}
+		if m := resMargins[spec.name]; m != nil {
+			margin = *m
+		}
+
 		limitRatio := 0.0
-		if lrVal, lrKey := getParamWithKey(params, spec.limitRatioKeys...); lrVal != "" {
-			lr, err := strconv.ParseFloat(lrVal, 64)
-			if err != nil || math.IsNaN(lr) || math.IsInf(lr, 0) {
-				return nil, fmt.Errorf("invalid %s format", lrKey)
+		if raw.LimitRatio != nil {
+			limitRatio = *raw.LimitRatio
+		}
+		if lr := resLimitRatios[spec.name]; lr != nil {
+			if !controlled[spec.name] {
+				return nil, fmt.Errorf("%sLimitRatio is set, but %s is not in controlledResources", spec.name, spec.name)
 			}
-			if lr < 1 {
-				return nil, fmt.Errorf("%s must be >= 1", lrKey)
-			}
-			// Only enforce controlled-resources mismatch when a resource-specific key was set.
-			if lrKey != "limitRatio" && lrKey != "limit_ratio" && !controlled[spec.name] {
-				return nil, fmt.Errorf("%s is set, but %s is not in controlled-resources", lrKey, spec.name)
-			}
-			limitRatio = lr
+			limitRatio = *lr
 		}
 		if !controlled[spec.name] {
 			continue
 		}
-		um := userMetrics[spec.name]
 		resConfigs[spec.name] = &resourceConfig{
-			customMetric: um.name,
-			metricParam:  um.param,
+			customMetric: userMetrics[spec.name],
+			metricParam:  spec.metricParam,
 			safetyMargin: margin,
 			limitRatio:   limitRatio,
 		}
 	}
 
+	if raw.MinCPU != nil && raw.MaxCPU != nil && raw.MinCPU.Cmp(*raw.MaxCPU) > 0 {
+		return nil, errors.New("minCpu must be <= maxCpu")
+	}
+	if raw.MinMemory != nil && raw.MaxMemory != nil && raw.MinMemory.Cmp(*raw.MaxMemory) > 0 {
+		return nil, errors.New("minMemory must be <= maxMemory")
+	}
+
 	cfg := &config{
 		controlled:    controlled,
 		resources:     resConfigs,
-		resourceLevel: resourceLevel,
-		container:     container,
-		labelKey:      getParam(params, "labelKey", "label_key", "label"),
+		resourceLevel: raw.ResourceLevel,
+		container:     raw.Container,
+		labelKey:      raw.LabelKey,
 	}
-
-	if minCpuStr := getParam(params, "minCpu", "min_cpu"); minCpuStr != "" {
-		q, err := resource.ParseQuantity(minCpuStr)
-		if err != nil {
-			return nil, fmt.Errorf("invalid minCpu quantity: %w", err)
-		}
-		cfg.minCpu = q.MilliValue()
+	if raw.MinCPU != nil {
+		cfg.minCpu = raw.MinCPU.MilliValue()
 	}
-	if maxCpuStr := getParam(params, "maxCpu", "max_cpu"); maxCpuStr != "" {
-		q, err := resource.ParseQuantity(maxCpuStr)
-		if err != nil {
-			return nil, fmt.Errorf("invalid maxCpu quantity: %w", err)
-		}
-		cfg.maxCpu = q.MilliValue()
+	if raw.MaxCPU != nil {
+		cfg.maxCpu = raw.MaxCPU.MilliValue()
 	}
-	if minMemStr := getParam(params, "minMemory", "min_memory"); minMemStr != "" {
-		q, err := resource.ParseQuantity(minMemStr)
-		if err != nil {
-			return nil, fmt.Errorf("invalid minMemory quantity: %w", err)
-		}
-		cfg.minMemory = q.Value()
+	if raw.MinMemory != nil {
+		cfg.minMemory = raw.MinMemory.Value()
 	}
-	if maxMemStr := getParam(params, "maxMemory", "max_memory"); maxMemStr != "" {
-		q, err := resource.ParseQuantity(maxMemStr)
-		if err != nil {
-			return nil, fmt.Errorf("invalid maxMemory quantity: %w", err)
-		}
-		cfg.maxMemory = q.Value()
+	if raw.MaxMemory != nil {
+		cfg.maxMemory = raw.MaxMemory.Value()
 	}
-
 	return cfg, nil
-}
-
-func parseControlledResources(param string, userMetrics map[string]struct{ name, param string }) (map[string]bool, error) {
-	controlled := make(map[string]bool, len(resourceSpecs))
-	if param == "" {
-		for _, spec := range resourceSpecs {
-			_, set := userMetrics[spec.name]
-			controlled[spec.name] = set || len(userMetrics) == 0
-		}
-		return controlled, nil
-	}
-
-	for _, name := range strings.Split(param, ",") {
-		name = strings.TrimSpace(name)
-		known := false
-		for _, spec := range resourceSpecs {
-			if spec.name == name {
-				known = true
-				break
-			}
-		}
-		if !known {
-			return nil, fmt.Errorf("invalid controlled-resources %q: %q is not one of cpu, memory", param, name)
-		}
-		controlled[name] = true
-	}
-	return controlled, nil
 }

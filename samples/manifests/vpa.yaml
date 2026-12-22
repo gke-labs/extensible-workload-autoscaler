@@ -59,11 +59,11 @@ spec:
   # outside [P50, P99] are resized. Pods within these bounds are only resized
   # when some request changes by at least 10%.
   # The limits keep the pods' limit/request ratio (here 5x CPU, 4x memory, from
-  # the template); set cpu-limit-ratio / mem-limit-ratio to override it.
+  # the template); set cpuLimitRatio / memoryLimitRatio to override it.
   scaling:
     - recommender: "vpa"
       name: "vpa-sizing"
       params:
         container: "stress"
-        cpu-safety-margin: "1.10"
-        mem-safety-margin: "1.10"
+        cpuSafetyMargin: "1.10"
+        memorySafetyMargin: "1.10"
