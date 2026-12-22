@@ -400,8 +400,8 @@ func TestSyncRecommenderMetricsPassesPolicyMetrics(t *testing.T) {
 func TestSyncRecommenderMetricsConfigError(t *testing.T) {
 	id := pb.PolicyId_builder{ClusterName: new("default"), Namespace: new("prod"), Name: new("web")}.Build()
 	client := &fakeXASServerClient{}
-	badErr := errors.New("cpu-metric \"gauge\" is not a decaying distribution")
-	worseErr := errors.New("memory-metric \"mem\" is not defined in the policy metrics")
+	badErr := errors.New("cpuMetric \"gauge\" is not a decaying distribution")
+	worseErr := errors.New("memoryMetric \"mem\" is not defined in the policy metrics")
 	e := newTestEngine(t, client,
 		map[string]string{"owning-class": "Owning"},
 		map[string]Recommender{"Owning": &owningRecommender{
@@ -472,7 +472,7 @@ func TestSyncRecommenderMetricsPerPodVerticalRejectsNonDecaying(t *testing.T) {
 					pb.RecommenderDefinition_builder{
 						Name:        new("ppv"),
 						Recommender: new("ppv-class"),
-						Params:      map[string]string{"container": "app", "cpu-metric": "pod_cpu_custom"},
+						Params:      map[string]string{"container": "app", "cpuMetric": "pod_cpu_custom"},
 					}.Build(),
 				},
 			}.Build()

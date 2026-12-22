@@ -127,7 +127,7 @@ func TestCronRecommend(t *testing.T) {
 				},
 			}.Build(),
 			want: pb.Recommendation_builder{
-				Message: new("invalid offScheduleReplicas format"),
+				Message: new(`invalid parameter "offScheduleReplicas": strconv.ParseInt: parsing "abc": invalid syntax`),
 			}.Build(),
 		},
 		{
@@ -144,7 +144,7 @@ func TestCronRecommend(t *testing.T) {
 				},
 			}.Build(),
 			want: pb.Recommendation_builder{
-				Message: new("offScheduleReplicas must be >= 0"),
+				Message: new(`parameter "offScheduleReplicas": must be >= 0, got "-1"`),
 			}.Build(),
 		},
 		{
@@ -160,7 +160,7 @@ func TestCronRecommend(t *testing.T) {
 				},
 			}.Build(),
 			want: pb.Recommendation_builder{
-				Message: new("replicas must be >= 0"),
+				Message: new(`parameter "replicas": must be >= 0, got "-1"`),
 			}.Build(),
 		},
 		{
@@ -175,7 +175,7 @@ func TestCronRecommend(t *testing.T) {
 				},
 			}.Build(),
 			want: pb.Recommendation_builder{
-				Message: new("missing replicas param"),
+				Message: new(`missing required parameter "replicas"`),
 			}.Build(),
 		},
 		{

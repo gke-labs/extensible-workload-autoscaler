@@ -60,6 +60,20 @@ func TestLinearRecommend(t *testing.T) {
 			}.Build(),
 		},
 		{
+			name: "target_as_percentage",
+			def: pb.RecommenderDefinition_builder{
+				Name:        new("cpu"),
+				Recommender: new("Linear"),
+				Params:      map[string]string{"metric": "cpu", "target": "50%"},
+			}.Build(),
+			controlMetrics: map[string]float64{"cpu": 0.8},
+			readyReplicas:  2,
+			// Desired = 2 * (0.8 / 0.5) = 3.2 -> ceil(3.2) = 4
+			want: pb.Recommendation_builder{
+				Replicas: new(int32(4)),
+			}.Build(),
+		},
+		{
 			name: "Missing Param",
 			def: pb.RecommenderDefinition_builder{
 				Name:        new("cpu"),
@@ -69,7 +83,20 @@ func TestLinearRecommend(t *testing.T) {
 			controlMetrics: map[string]float64{"cpu": 0.8},
 			readyReplicas:  2,
 			want: pb.Recommendation_builder{
-				Message: new("missing target param"),
+				Message: new(`missing required parameter "target"`),
+			}.Build(),
+		},
+		{
+			name: "non_positive_target",
+			def: pb.RecommenderDefinition_builder{
+				Name:        new("cpu"),
+				Recommender: new("Linear"),
+				Params:      map[string]string{"metric": "cpu", "target": "0"},
+			}.Build(),
+			controlMetrics: map[string]float64{"cpu": 0.8},
+			readyReplicas:  2,
+			want: pb.Recommendation_builder{
+				Message: new(`parameter "target": must be > 0, got "0"`),
 			}.Build(),
 		},
 	}

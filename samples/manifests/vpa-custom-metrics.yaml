@@ -73,8 +73,8 @@ spec:
       name: "vpa-sizing"
       params:
         container: "stress"
-        cpu-metric: "cpu_p95"
+        cpuMetric: "cpu_p95"
         # Setting a metric param only controls that resource by default.
-        controlled-resources: "cpu,memory"
-        cpu-safety-margin: "1.10"
-        mem-safety-margin: "1.10"
+        controlledResources: "cpu,memory"
+        cpuSafetyMargin: "1.10"
+        memorySafetyMargin: "1.10"

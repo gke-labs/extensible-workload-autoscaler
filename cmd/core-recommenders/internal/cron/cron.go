@@ -2,13 +2,13 @@ package cron
 
 import (
 	"fmt"
-	"strconv"
 	"time"
 
 	"github.com/robfig/cron/v3"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/clock"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/recommender/params"
 )
 
 type Recommender struct {
@@ -59,56 +59,31 @@ func (r *Recommender) now() time.Time {
 	return time.Now()
 }
 
+type rawConfig struct {
+	Start               string `param:"start"`
+	End                 string `param:"end"`
+	Timezone            string `param:"timezone,default=UTC"`
+	Replicas            int32  `param:"replicas,min=0"`
+	OffScheduleReplicas int32  `param:"offScheduleReplicas,default=0,min=0"`
+}
+
 func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
-	startStr := def.GetParams()["start"]
-	endStr := def.GetParams()["end"]
-
-	if startStr == "" {
-		return nil, fmt.Errorf("missing start param")
-	}
-	if endStr == "" {
-		return nil, fmt.Errorf("missing end param")
+	var raw rawConfig
+	if err := params.Parse(&raw, def.GetParams()); err != nil {
+		return nil, err
 	}
 
-	loc := time.UTC
-	if tz := def.GetParams()["timezone"]; tz != "" {
-		l, err := time.LoadLocation(tz)
-		if err != nil {
-			return nil, fmt.Errorf("invalid timezone: %w", err)
-		}
-		loc = l
-	}
-
-	repStr := def.GetParams()["replicas"]
-	if repStr == "" {
-		return nil, fmt.Errorf("missing replicas param")
-	}
-	v, err := strconv.ParseInt(repStr, 10, 32)
+	loc, err := time.LoadLocation(raw.Timezone)
 	if err != nil {
-		return nil, fmt.Errorf("invalid replicas format")
-	}
-	if v < 0 {
-		return nil, fmt.Errorf("replicas must be >= 0")
-	}
-
-	var offScheduleReplicas int32
-	if offRepStr := def.GetParams()["offScheduleReplicas"]; offRepStr != "" {
-		offV, err := strconv.ParseInt(offRepStr, 10, 32)
-		if err != nil {
-			return nil, fmt.Errorf("invalid offScheduleReplicas format")
-		}
-		if offV < 0 {
-			return nil, fmt.Errorf("offScheduleReplicas must be >= 0")
-		}
-		offScheduleReplicas = int32(offV)
+		return nil, fmt.Errorf("invalid timezone: %w", err)
 	}
 
 	return &config{
-		start:               startStr,
-		end:                 endStr,
+		start:               raw.Start,
+		end:                 raw.End,
 		location:            loc,
-		replicas:            int32(v),
-		offScheduleReplicas: offScheduleReplicas,
+		replicas:            raw.Replicas,
+		offScheduleReplicas: raw.OffScheduleReplicas,
 	}, nil
 }
 

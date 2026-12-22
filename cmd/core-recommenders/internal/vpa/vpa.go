@@ -1,13 +1,11 @@
 package vpa
 
 import (
-	"errors"
 	"fmt"
 	"maps"
 	"math"
 	"math/big"
 	"slices"
-	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +14,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/recommender/params"
 )
 
 const (
@@ -51,18 +50,17 @@ type slotSpec struct {
 }
 
 var slots = [numSlots]slotSpec{
-	targetSlot:     {paramSuffix: "-metric", ownedSuffix: "-target", percentile: "p90"},
-	lowerBoundSlot: {paramSuffix: "-lower-bound-metric", ownedSuffix: "-lower-bound", percentile: "p50"},
-	upperBoundSlot: {paramSuffix: "-upper-bound-metric", ownedSuffix: "-upper-bound", percentile: "p99"},
+	targetSlot:     {paramSuffix: "Metric", ownedSuffix: "-target", percentile: "p90"},
+	lowerBoundSlot: {paramSuffix: "LowerBoundMetric", ownedSuffix: "-lower-bound", percentile: "p50"},
+	upperBoundSlot: {paramSuffix: "UpperBoundMetric", ownedSuffix: "-upper-bound", percentile: "p99"},
 }
 
 // resourceSpec describes how VPA sizes a resource.
 type resourceSpec struct {
 	// name is the resource name in the recommendation, the prefix of the
-	// owned metric names, and the "type" param of the default kubelet metric.
-	name string
-	// paramPrefix is the prefix of the params of the resource.
-	paramPrefix       string
+	// owned metric names and resource params, and the "type" param of the
+	// default kubelet metric.
+	name              string
 	defaultBucketSize string
 	defaultMargin     float64
 	unit              string
@@ -72,12 +70,12 @@ type resourceSpec struct {
 }
 
 var resources = []resourceSpec{
-	{name: "cpu", paramPrefix: "cpu", defaultBucketSize: defaultCPUBucket, defaultMargin: defaultCPUSafetyMarginFloat, unit: "m", value: cpuMilliFor},
-	{name: "memory", paramPrefix: "mem", defaultBucketSize: defaultMemBucket, defaultMargin: defaultMemSafetyMarginFloat, unit: "Mi", value: memMiBFor},
+	{name: "cpu", defaultBucketSize: defaultCPUBucket, defaultMargin: defaultCPUSafetyMarginFloat, unit: "m", value: cpuMilliFor},
+	{name: "memory", defaultBucketSize: defaultMemBucket, defaultMargin: defaultMemSafetyMarginFloat, unit: "Mi", value: memMiBFor},
 }
 
 func (s resourceSpec) param(sl slot) string {
-	return s.paramPrefix + slots[sl].paramSuffix
+	return s.name + slots[sl].paramSuffix
 }
 
 func (s resourceSpec) ownedName(sl slot) string {
@@ -232,7 +230,7 @@ func parseDecayingDistribution(m *pb.MetricDefinition) (bucketSize string, halfL
 // and recommends the same requests for every pod of the workload: the pods'
 // current requests if they all agree and don't need an update (see
 // needsUpdate), otherwise the target. The limits keep the limit/request ratio
-// of the cpu-limit-ratio / mem-limit-ratio params, or else the pods' current
+// of the cpuLimitRatio / memoryLimitRatio params, or else the pods' current
 // one (see limitFor). The target and bounds are reported in the message.
 func (r *VPARecommender) Recommend(def *pb.RecommenderDefinition, state, ownedMetrics *pb.ControlMetrics, _ int32, workload *pb.Workload, _ *pb.WorkloadRef) *pb.Recommendation {
 	var warnings []string
@@ -429,68 +427,84 @@ func getMaxVal(podMetrics map[string]*pb.ContainerMetrics, containerName, metric
 	return maxVal, found
 }
 
+type rawConfig struct {
+	Container              string   `param:"container"`
+	ControlledResources    []string `param:"controlledResources,optional,oneof=cpu|memory"`
+	CPUMetric              string   `param:"cpuMetric,optional"`
+	CPULowerBoundMetric    string   `param:"cpuLowerBoundMetric,optional"`
+	CPUUpperBoundMetric    string   `param:"cpuUpperBoundMetric,optional"`
+	MemoryMetric           string   `param:"memoryMetric,optional"`
+	MemoryLowerBoundMetric string   `param:"memoryLowerBoundMetric,optional"`
+	MemoryUpperBoundMetric string   `param:"memoryUpperBoundMetric,optional"`
+	CPUSafetyMargin        float64  `param:"cpuSafetyMargin,optional,gt=0"`
+	MemorySafetyMargin     float64  `param:"memorySafetyMargin,optional,gt=0"`
+	CPULimitRatio          *big.Rat `param:"cpuLimitRatio,optional"`
+	MemoryLimitRatio       *big.Rat `param:"memoryLimitRatio,optional"`
+}
+
 // parseConfig extracts and validates parameters from the recommender
 // definition. It doesn't check the configured metrics against the policy; see
 // OwnedMetrics.
 func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
-	container := strings.TrimSpace(def.GetParams()["container"])
-	if container == "" {
-		return nil, errors.New("container is undefined: one container needs to be defined for VPA")
+	raw := rawConfig{
+		CPUSafetyMargin:    defaultCPUSafetyMarginFloat,
+		MemorySafetyMargin: defaultMemSafetyMarginFloat,
+	}
+	if err := params.Parse(&raw, def.GetParams()); err != nil {
+		return nil, err
 	}
 
-	// The metrics configured by the user, per resource and slot.
+	rawMetrics := map[string][numSlots]string{
+		"cpu":    {targetSlot: raw.CPUMetric, lowerBoundSlot: raw.CPULowerBoundMetric, upperBoundSlot: raw.CPUUpperBoundMetric},
+		"memory": {targetSlot: raw.MemoryMetric, lowerBoundSlot: raw.MemoryLowerBoundMetric, upperBoundSlot: raw.MemoryUpperBoundMetric},
+	}
 	userMetrics := make(map[string][numSlots]string, len(resources))
 	for _, res := range resources {
-		var names [numSlots]string
-		set := false
-		for sl := range numSlots {
-			names[sl] = strings.TrimSpace(def.GetParams()[res.param(sl)])
-			set = set || names[sl] != ""
-		}
-		if set {
+		names := rawMetrics[res.name]
+		if names[targetSlot] != "" || names[lowerBoundSlot] != "" || names[upperBoundSlot] != "" {
 			userMetrics[res.name] = names
 		}
 	}
 
-	controlled, err := parseControlledResources(def.GetParams()["controlled-resources"], userMetrics)
-	if err != nil {
-		return nil, err
+	controlled := make(map[string]bool, len(resources))
+	if len(raw.ControlledResources) == 0 {
+		for _, res := range resources {
+			_, set := userMetrics[res.name]
+			controlled[res.name] = set || len(userMetrics) == 0
+		}
+	} else {
+		for _, name := range raw.ControlledResources {
+			controlled[name] = true
+		}
 	}
 	for _, res := range resources {
 		if _, ok := userMetrics[res.name]; ok && !controlled[res.name] {
-			return nil, fmt.Errorf("%s metric params are set, but %s is not in controlled-resources", res.name, res.name)
+			return nil, fmt.Errorf("%s metric params are set, but %s is not in controlledResources", res.name, res.name)
 		}
 	}
 
+	margins := map[string]float64{"cpu": raw.CPUSafetyMargin, "memory": raw.MemorySafetyMargin}
+	ratios := map[string]*big.Rat{"cpu": raw.CPULimitRatio, "memory": raw.MemoryLimitRatio}
+
 	cfg := &config{
-		containerName: container,
+		containerName: raw.Container,
 		resources:     make(map[string]*resourceConfig, len(controlled)),
 	}
 	for _, res := range resources {
-		margin := res.defaultMargin
-		marginParam := res.paramPrefix + "-safety-margin"
-		if s := def.GetParams()[marginParam]; s != "" {
-			margin, err = strconv.ParseFloat(strings.TrimSpace(s), 64)
-			if err != nil {
-				return nil, fmt.Errorf("invalid %s %q: must be a float64: %w", marginParam, s, err)
-			}
-		}
-		var limitRatio *big.Rat
-		ratioParam := res.paramPrefix + "-limit-ratio"
-		if s := strings.TrimSpace(def.GetParams()[ratioParam]); s != "" {
-			r, ok := new(big.Rat).SetString(s)
-			if !ok || r.Cmp(big.NewRat(1, 1)) < 0 {
-				return nil, fmt.Errorf("invalid %s %q: it must be a number >= 1", ratioParam, s)
+		ratio := ratios[res.name]
+		if ratio != nil {
+			ratioParam := res.name + "LimitRatio"
+			if ratio.Cmp(big.NewRat(1, 1)) < 0 {
+				return nil, fmt.Errorf("parameter %q: must be >= 1, got %q", ratioParam, def.GetParams()[ratioParam])
 			}
 			if !controlled[res.name] {
-				return nil, fmt.Errorf("%s is set, but %s is not in controlled-resources", ratioParam, res.name)
+				return nil, fmt.Errorf("%s is set, but %s is not in controlledResources", ratioParam, res.name)
 			}
-			limitRatio = r
 		}
 		if !controlled[res.name] {
 			continue
 		}
-		rc := &resourceConfig{safetyMargin: margin, limitRatio: limitRatio}
+		rc := &resourceConfig{safetyMargin: margins[res.name], limitRatio: ratio}
 		names := userMetrics[res.name]
 		for sl := range numSlots {
 			if names[sl] != "" {
@@ -502,34 +516,4 @@ func parseConfig(def *pb.RecommenderDefinition) (*config, error) {
 		cfg.resources[res.name] = rc
 	}
 	return cfg, nil
-}
-
-// parseControlledResources parses the controlled-resources param: a comma
-// separated list of resources. When unset, VPA controls the resources the user
-// set metric params for, or all of them if none.
-func parseControlledResources(param string, userMetrics map[string][numSlots]string) (map[string]bool, error) {
-	controlled := make(map[string]bool, len(resources))
-	if strings.TrimSpace(param) == "" {
-		for _, res := range resources {
-			_, set := userMetrics[res.name]
-			controlled[res.name] = set || len(userMetrics) == 0
-		}
-		return controlled, nil
-	}
-
-	for _, name := range strings.Split(param, ",") {
-		name = strings.TrimSpace(name)
-		known := false
-		for _, res := range resources {
-			if res.name == name {
-				known = true
-				break
-			}
-		}
-		if !known {
-			return nil, fmt.Errorf("invalid controlled-resources %q: %q is not one of cpu, memory", param, name)
-		}
-		controlled[name] = true
-	}
-	return controlled, nil
 }

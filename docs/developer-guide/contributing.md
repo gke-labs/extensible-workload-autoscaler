@@ -48,9 +48,14 @@ Those must not use internal xAS libraries, and only rely on xAS public APIs.
 In a nutshell, they should thus rely only on content from the `api/` and `pkg/`
 folders.
 
+Contributed recommenders should follow the applicable recommendations of core
+xAS recommenders listed in the
+[recommender best practices](/docs/design/recommenders/best-practices.md).
+
 
 <!-- References -->
 
 [Contributor License Agreement]: https://cla.developers.google.com/about
 [Google's Open Source Community Guidelines]: https://opensource.google/conduct/
 [GitHub Help]: https://help.github.com/articles/about-pull-requests/
+[recommender best practices]: /docs/design/recommenders/best-practices.md

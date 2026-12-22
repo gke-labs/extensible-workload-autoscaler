@@ -88,7 +88,7 @@ Feature: Per-pod vertical scaling
 
     Scenario Outline: Recommender rejects non-decaying custom metrics
       Given Deployment "api" defines a <metricType> metric "pod_cpu_custom"
-      And "api" configures per-pod-vertical with cpu-metric "pod_cpu_custom"
+      And "api" configures per-pod-vertical with cpuMetric "pod_cpu_custom"
       When the ScalingPolicy for "api" is evaluated
       Then "api" should report that "pod_cpu_custom" must be a decayingDistribution
 

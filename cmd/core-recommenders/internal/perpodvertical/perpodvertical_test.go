@@ -159,7 +159,7 @@ func TestPerPodVerticalOwnedMetricsCustomMetrics(t *testing.T) {
 	}{
 		{
 			name:   "rejects_non_decaying_aggregation_custom_metric",
-			params: map[string]string{"container": "app", "cpu-metric": "pod_cpu_custom"},
+			params: map[string]string{"container": "app", "cpuMetric": "pod_cpu_custom"},
 			policyMetrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{
 					Name: new("pod_cpu_custom"),
@@ -173,7 +173,7 @@ func TestPerPodVerticalOwnedMetricsCustomMetrics(t *testing.T) {
 		},
 		{
 			name:   "rejects_omitted_aggregation_custom_metric",
-			params: map[string]string{"container": "app", "cpu-metric": "pod_cpu_custom"},
+			params: map[string]string{"container": "app", "cpuMetric": "pod_cpu_custom"},
 			policyMetrics: []*pb.MetricDefinition{
 				pb.MetricDefinition_builder{
 					Name: new("pod_cpu_custom"),
@@ -184,13 +184,13 @@ func TestPerPodVerticalOwnedMetricsCustomMetrics(t *testing.T) {
 		},
 		{
 			name:        "rejects_undefined_custom_metric",
-			params:      map[string]string{"container": "app", "cpu-metric": "missing_metric"},
+			params:      map[string]string{"container": "app", "cpuMetric": "missing_metric"},
 			workloadRef: pb.WorkloadRef_builder{Kind: new("Deployment"), Name: new("api")}.Build(),
-			wantErr:     `cpu-metric "missing_metric" is not defined in the policy metrics`,
+			wantErr:     `cpuMetric "missing_metric" is not defined in the policy metrics`,
 		},
 		{
 			name:          "unsliced_decaying_custom_metric_creates_sliced_copy_keeping_eligibility",
-			params:        map[string]string{"container": "app", "cpu-metric": "pod_cpu_custom", "labelKey": "gpu-tier"},
+			params:        map[string]string{"container": "app", "cpuMetric": "pod_cpu_custom", "labelKey": "gpu-tier"},
 			policyMetrics: []*pb.MetricDefinition{customDecaying()},
 			workloadRef:   pb.WorkloadRef_builder{Kind: new("Deployment"), Name: new("api")}.Build(),
 			want: []*pb.MetricDefinition{
@@ -203,7 +203,7 @@ func TestPerPodVerticalOwnedMetricsCustomMetrics(t *testing.T) {
 		},
 		{
 			name:          "already_sliced_decaying_custom_metric_needs_no_owned_duplicate",
-			params:        map[string]string{"container": "app", "cpu-metric": "pod_cpu_custom", "labelKey": "gpu-tier"},
+			params:        map[string]string{"container": "app", "cpuMetric": "pod_cpu_custom", "labelKey": "gpu-tier"},
 			policyMetrics: []*pb.MetricDefinition{customDecaying(label.Pod)},
 			workloadRef:   pb.WorkloadRef_builder{Kind: new("Deployment"), Name: new("api")}.Build(),
 			want:          nil,
@@ -249,9 +249,9 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 			name: "daemonset_keys_per_pod_by_node_hostname_with_fallback",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"controlled-resources": "cpu",
-					"cpu-safety-margin":    "1",
-					"container":            "fluentbit",
+					"controlledResources": "cpu",
+					"cpuSafetyMargin":     "1",
+					"container":           "fluentbit",
 				},
 			}.Build(),
 			ownedMetrics: pb.ControlMetrics_builder{
@@ -275,9 +275,9 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 			name: "statefulset_keys_per_pod_by_pod_name_with_fallback",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"controlled-resources": "cpu",
-					"cpu-safety-margin":    "1",
-					"container":            "redis",
+					"controlledResources": "cpu",
+					"cpuSafetyMargin":     "1",
+					"container":           "redis",
 				},
 			}.Build(),
 			ownedMetrics: pb.ControlMetrics_builder{
@@ -328,11 +328,11 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 			name: "cpu_bounds_minCpu_and_maxCpu",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"controlled-resources": "cpu",
-					"cpu-safety-margin":    "1",
-					"container":            "main",
-					"minCpu":               "200m",
-					"maxCpu":               "1000m",
+					"controlledResources": "cpu",
+					"cpuSafetyMargin":     "1",
+					"container":           "main",
+					"minCpu":              "200m",
+					"maxCpu":              "1000m",
 				},
 			}.Build(),
 			ownedMetrics: pb.ControlMetrics_builder{
@@ -355,10 +355,10 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 			name: "container_level_with_limitRatio",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"controlled-resources": "cpu",
-					"cpu-safety-margin":    "1",
-					"container":            "main",
-					"limitRatio":           "1.5",
+					"controlledResources": "cpu",
+					"cpuSafetyMargin":     "1",
+					"container":           "main",
+					"limitRatio":          "1.5",
 				},
 			}.Build(),
 			ownedMetrics: pb.ControlMetrics_builder{
@@ -379,10 +379,10 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 			name: "pod_level_reads_single_label_slices",
 			def: pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"resourceLevel":        "Pod",
-					"controlled-resources": "cpu",
-					"cpu-safety-margin":    "1.2",
-					"limitRatio":           "2",
+					"resourceLevel":       "Pod",
+					"controlledResources": "cpu",
+					"cpuSafetyMargin":     "1.2",
+					"limitRatio":          "2",
 				},
 			}.Build(),
 			ownedMetrics: pb.ControlMetrics_builder{
@@ -417,7 +417,7 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				Params: map[string]string{},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				Message: new("missing container param"),
+				Message: new(`missing required parameter "container"`),
 			}.Build(),
 		},
 		{
@@ -435,7 +435,7 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				Params: map[string]string{"resourceLevel": "Node"},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				Message: new(`invalid resourceLevel "Node": must be "Container" or "Pod"`),
+				Message: new(`parameter "resourceLevel": must be one of [Container, Pod], got "Node"`),
 			}.Build(),
 		},
 		{
@@ -444,7 +444,7 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				Params: map[string]string{"container": "main", "limitRatio": "0.5"},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				Message: new("limitRatio must be >= 1"),
+				Message: new(`parameter "limitRatio": must be >= 1, got "0.5"`),
 			}.Build(),
 		},
 		{
@@ -453,7 +453,7 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				Params: map[string]string{"container": "main", "limitRatio": "NaN"},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				Message: new("invalid limitRatio format"),
+				Message: new(`invalid parameter "limitRatio": must be a finite number, got "NaN"`),
 			}.Build(),
 		},
 		{
@@ -462,7 +462,7 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 				Params: map[string]string{"container": "main", "limitRatio": "+Inf"},
 			}.Build(),
 			wantVote: pb.Recommendation_builder{
-				Message: new("invalid limitRatio format"),
+				Message: new(`invalid parameter "limitRatio": must be a finite number, got "+Inf"`),
 			}.Build(),
 		},
 	}
@@ -492,10 +492,10 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 	t.Run("deployment_node_label_gpu_tier", func(t *testing.T) {
 		got := rec.Recommend(
 			pb.RecommenderDefinition_builder{Params: map[string]string{
-				"controlled-resources": "cpu",
-				"cpu-safety-margin":    "1",
-				"container":            "server",
-				"labelKey":             "gpu-tier",
+				"controlledResources": "cpu",
+				"cpuSafetyMargin":     "1",
+				"container":           "server",
+				"labelKey":            "gpu-tier",
 			}}.Build(),
 			nil,
 			pb.ControlMetrics_builder{
@@ -532,7 +532,7 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 
 	t.Run("daemonset_worker_east_exceeds_worker_west", func(t *testing.T) {
 		got := rec.Recommend(
-			pb.RecommenderDefinition_builder{Params: map[string]string{"controlled-resources": "cpu", "container": "fluentbit"}}.Build(),
+			pb.RecommenderDefinition_builder{Params: map[string]string{"controlledResources": "cpu", "container": "fluentbit"}}.Build(),
 			nil,
 			pb.ControlMetrics_builder{
 				LabelledMetrics: []*pb.LabelledControlMetrics{
@@ -569,7 +569,7 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 
 	t.Run("statefulset_cache_0_exceeds_cache_1", func(t *testing.T) {
 		got := rec.Recommend(
-			pb.RecommenderDefinition_builder{Params: map[string]string{"controlled-resources": "cpu", "container": "redis"}}.Build(),
+			pb.RecommenderDefinition_builder{Params: map[string]string{"controlledResources": "cpu", "container": "redis"}}.Build(),
 			nil,
 			pb.ControlMetrics_builder{
 				LabelledMetrics: []*pb.LabelledControlMetrics{
@@ -605,9 +605,9 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 		got := rec.Recommend(
 			pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"cpu-safety-margin": "1",
-					"mem-safety-margin": "1",
-					"container":         "redis",
+					"cpuSafetyMargin":    "1",
+					"memorySafetyMargin": "1",
+					"container":          "redis",
 				},
 			}.Build(),
 			nil,
@@ -639,8 +639,8 @@ func TestPerPodVerticalRecommender(t *testing.T) {
 		got := rec.Recommend(
 			pb.RecommenderDefinition_builder{
 				Params: map[string]string{
-					"resourceLevel":        "Pod",
-					"controlled-resources": "cpu",
+					"resourceLevel":       "Pod",
+					"controlledResources": "cpu",
 				},
 			}.Build(),
 			nil,
