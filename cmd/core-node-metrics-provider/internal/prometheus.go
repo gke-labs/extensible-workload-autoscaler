@@ -115,6 +115,14 @@ func familySamples(families map[string]*dto.MetricFamily, whitelist []string) []
 // of a pod.
 type prometheusExporter struct{}
 
+func (prometheusExporter) WantedFamilies(m *pb.MetricDefinition, class *xasv1.MetricProviderClass) []string {
+	metric := param(m, class, "metric")
+	if metric == "" {
+		return nil
+	}
+	return []string{metric}
+}
+
 func (prometheusExporter) Export(families map[string]*dto.MetricFamily, pod corev1.Pod, m *pb.MetricDefinition, class *xasv1.MetricProviderClass) []*pb.MetricBatch {
 	getParam := func(key string) string { return param(m, class, key) }
 
