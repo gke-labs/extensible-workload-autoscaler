@@ -73,7 +73,7 @@ func (c *Connection[T]) Close() {
 	c.terminateStream()
 }
 
-// initializeStream creates a new steam. Once created, it can be closed using
+// initializeStream creates a new stream. Once created, it can be closed using
 // [Connection.Close] or [terminateStream].
 //
 // This function keeps retrying to create the client until it succeeds or the
@@ -87,27 +87,29 @@ func (c *Connection[T]) initializeStream(ctx context.Context) error {
 		Cap:      10 * time.Minute, // Retry at least every 10m
 	}
 
-	streamctx, streamcancel := context.WithCancel(ctx)
-
-	createStream := func(ctx context.Context) (done bool, err error) {
-		if err := waitForConnection(ctx, c.grpcClient); err != nil {
+	createStream := func(attemptCtx context.Context) (done bool, err error) {
+		if err := waitForConnection(attemptCtx, c.grpcClient); err != nil {
 			return false, fmt.Errorf("could not get connection established: %w", err)
 		}
-		s, err := c.createStreamClient(streamctx, c.grpcClient, c.clusterName)
+		streamCtx, streamCancel := context.WithCancel(attemptCtx)
+		succeeded := false
+		defer func() {
+			if !succeeded {
+				streamCancel()
+			}
+		}()
+		s, err := c.createStreamClient(streamCtx, c.grpcClient, c.clusterName)
 		if err != nil {
 			slog.Warn("Error creating xAS Server streaming client; retrying", "error", err)
 			return false, nil
 		}
 		c.streamClient = s
-		c.streamCancel = streamcancel
+		c.streamCancel = streamCancel
+		succeeded = true
 		return true, nil
 	}
 
-	if err := wait.ExponentialBackoffWithContext(ctx, backoff, createStream); err != nil {
-		streamcancel()
-		return err
-	}
-	return nil
+	return wait.ExponentialBackoffWithContext(ctx, backoff, createStream)
 }
 
 func (c *Connection[T]) terminateStream() {
