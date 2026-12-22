@@ -11,6 +11,8 @@ import (
 	"k8s.io/apimachinery/pkg/util/wait"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/throttle"
 )
 
 // defaultRetryBackoff is the backoff of the retries of a failed send: the
@@ -69,7 +71,7 @@ func (s *sender) enqueue(req *pb.IngestMetricsRequest) {
 		select {
 		case <-s.queue:
 			n := s.dropped.Add(1)
-			slog.Warn("Send queue full: dropped the oldest request", "droppedTotal", n)
+			log.OnceEvery(10*time.Minute).Warn("Send queue full, dropped oldest request", "droppedTotal", n)
 		default:
 		}
 	}
@@ -81,13 +83,13 @@ func (s *sender) run(ctx context.Context) {
 	for {
 		select {
 		case <-ctx.Done():
-			s.flush()
+			s.flush(ctx)
 			return
 		case req := <-s.queue:
 			if ctx.Err() != nil {
 				// Shutting down: send the request with the rest of the
 				// queue, rather than with the cancelled context.
-				s.flush(req)
+				s.flush(ctx, req)
 				return
 			}
 			s.sendWithRetry(ctx, req)
@@ -98,15 +100,19 @@ func (s *sender) run(ctx context.Context) {
 // sendWithRetry sends a request, retrying it with s.backoff while the error
 // is retryable, until the last attempt or until the context is done.
 func (s *sender) sendWithRetry(ctx context.Context, req *pb.IngestMetricsRequest) {
+	logCtx := ctx
+	if pms := req.GetPolicyMetrics(); len(pms) == 1 {
+		logCtx = log.CtxWithAttrs(ctx, log.PolicyAttr(log.KRef(pms[0].GetNamespace(), pms[0].GetName())))
+	}
 	attempts := 0
-	err := wait.ExponentialBackoffWithContext(ctx, s.backoff, func(ctx context.Context) (bool, error) {
+	err := wait.ExponentialBackoffWithContext(logCtx, s.backoff, func(ctx context.Context) (bool, error) {
 		attempts++
 		err := s.send(ctx, req)
 		switch {
 		case err == nil:
 			return true, nil
 		case retryable(err):
-			slog.Debug("Send failed with a retryable error", "attempt", attempts, "error", err)
+			slog.DebugContext(ctx, "Send failed with a retryable error", "attempt", attempts, log.ErrAttr(err))
 			return false, nil
 		default:
 			return false, err
@@ -114,27 +120,28 @@ func (s *sender) sendWithRetry(ctx context.Context, req *pb.IngestMetricsRequest
 	})
 	// A request dropped on shutdown isn't a failure.
 	if err != nil && ctx.Err() == nil {
-		slog.Error("Failed to send batch", "attempts", attempts, "error", err)
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey)).
+			ErrorContext(logCtx, "Failed to send batch", "attempts", attempts, log.ErrAttr(err))
 	}
 }
 
 // flush sends the given requests, then the requests left in the queue, for up
 // to flushTimeout.
-func (s *sender) flush(first ...*pb.IngestMetricsRequest) {
-	ctx, cancel := context.WithTimeout(context.Background(), s.flushTimeout)
+func (s *sender) flush(ctx context.Context, first ...*pb.IngestMetricsRequest) {
+	flushCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), s.flushTimeout)
 	defer cancel()
 	for _, req := range first {
-		s.sendWithRetry(ctx, req)
+		s.sendWithRetry(flushCtx, req)
 	}
-	for ctx.Err() == nil {
+	for flushCtx.Err() == nil {
 		select {
 		case req := <-s.queue:
-			s.sendWithRetry(ctx, req)
+			s.sendWithRetry(flushCtx, req)
 		default:
 			return
 		}
 	}
 	if n := len(s.queue); n > 0 {
-		slog.Warn("Shutting down: dropped the requests not sent in time", "count", n)
+		slog.WarnContext(flushCtx, "Shutting down, dropped requests not sent in time", "count", n)
 	}
 }

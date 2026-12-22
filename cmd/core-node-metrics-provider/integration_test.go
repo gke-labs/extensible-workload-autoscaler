@@ -1,11 +1,9 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -29,6 +27,7 @@ import (
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	xasv1 "github.com/gke-labs/extensible-workload-autoscaler/api/xas/v1"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-node-metrics-provider/internal/config"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/logtest"
 	clientset "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/clientset/versioned"
 )
 
@@ -447,10 +446,8 @@ func TestProviderScrapesAndSends(t *testing.T) {
 }
 
 func TestProviderShutdownLogsNoError(t *testing.T) {
-	var logs bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	logs, restoreLogs := logtest.InitRecording()
+	t.Cleanup(restoreLogs)
 	server := newFakeXASServer(webPolicy())
 	stop := runProvider(t, server, scrapeInterval)
 	if _, err := server.waitForSamples(wantWebSamples, reconcileTimeout); err != nil {
@@ -461,8 +458,8 @@ func TestProviderShutdownLogsNoError(t *testing.T) {
 		t.Fatalf("Error stopping provider: %v", err)
 	}
 
-	if strings.Contains(logs.String(), "level=ERROR") {
-		t.Errorf("Errors logged during the run or the shutdown:\n%s", logs.String())
+	if errs := logs.MatchingLines(`"severity":"ERROR"`); len(errs) > 0 {
+		t.Errorf("Errors logged during the run or the shutdown:\n%s", strings.Join(errs, "\n"))
 	}
 }
 

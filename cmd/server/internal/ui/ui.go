@@ -4,8 +4,10 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
 )
 
 // RegisterHandlers registers the UI handlers on the provided mux.
@@ -17,7 +19,7 @@ func handleIndex(s store.ServerStore) http.HandlerFunc {
 	tmpl, err := template.New("index").Parse(pageTemplate)
 
 	if err != nil {
-		slog.Error("Failed to parse UI template", "error", err)
+		slog.Error("Failed to parse UI template", log.ErrAttr(err))
 		panic(err)
 	}
 
@@ -28,7 +30,7 @@ func handleIndex(s store.ServerStore) http.HandlerFunc {
 		}
 
 		if err := tmpl.Execute(w, nil); err != nil {
-			slog.Error("Failed to render UI", "error", err)
+			log.OnceEvery(10*time.Minute).Error("Failed to render UI", log.ErrAttr(err))
 		}
 	}
 }

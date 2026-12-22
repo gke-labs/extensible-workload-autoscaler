@@ -13,6 +13,8 @@ import (
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/fetcher/promqlfetcher"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/scraper"
 	xasgrpc "github.com/gke-labs/extensible-workload-autoscaler/internal/grpc"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/throttle"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 )
 
@@ -52,7 +54,12 @@ func (m *Manager) reconcileAll(ctx context.Context) error {
 	// Stop scrapers that are no longer required or whose configuration changed.
 	for key, active := range m.scrapers {
 		if _, ok := required[key]; !ok {
-			slog.Info("Stopping metric scraper", logArgs(active.policy, active.metric, active.owner)...)
+			metricCtx := log.CtxWithAttrs(ctx,
+				policy.LogAttr(active.policy),
+				log.MetricAttr(active.metric),
+				log.OwnerAttr(active.owner),
+			)
+			slog.InfoContext(metricCtx, "Stopping metric scraper")
 			active.stop()
 			delete(m.scrapers, key)
 		}
@@ -64,17 +71,23 @@ func (m *Manager) reconcileAll(ctx context.Context) error {
 		if _, exists := m.scrapers[key]; exists {
 			continue
 		}
-		stop, startErr := m.startScraper(ctx, opts)
+		metricCtx := log.CtxWithAttrs(ctx,
+			policy.LogAttr(opts.Policy),
+			log.MetricAttr(opts.Metric),
+			log.OwnerAttr(opts.Owner),
+		)
+		stop, startErr := m.startScraper(metricCtx, opts)
 		if startErr != nil {
 			errMsg := startErr.Error()
 			currentStartErrors[key] = errMsg
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, log.MetricKey, log.OwnerKey)).
+				WarnContext(metricCtx, "Error starting metric scraper, skipping", log.ErrAttr(startErr))
 			if m.lastStartErrors[key] != errMsg {
-				slog.Warn("Error starting metric scraper (skipped)", logArgs(opts.Policy, opts.Metric, opts.Owner, "error", startErr)...)
 				misconfiguredScraperErrorsTotal.WithLabelValues(startErr.errorType, startErr.fetcherType).Inc()
 			}
 			continue
 		}
-		slog.Info("Started metric scraper", logArgs(opts.Policy, opts.Metric, opts.Owner, "period", opts.Scraper.Period)...)
+		slog.InfoContext(metricCtx, "Started metric scraper", "period", opts.Scraper.Period)
 		m.scrapers[key] = activeScraper{
 			stop:   stop,
 			policy: opts.Policy,
@@ -105,12 +118,12 @@ func (m *Manager) requiredScrapers(ctx context.Context) (map[scrapingOptionsKey]
 		if policyID.Cluster == "" {
 			policyID.Cluster = m.options.ClusterName
 		}
+		policyCtx := log.CtxWithAttrs(ctx, policy.LogAttr(policyID))
 		for _, def := range policy.MetricDefinitions(pol) {
+			metricCtx := log.CtxWithAttrs(policyCtx, log.MetricAttr(def.GetName()), log.OwnerAttr(def.GetOwner()))
 			class, err := m.providerLister.Get(def.GetProvider())
 			if err != nil {
-				slog.Debug("MetricProviderClass not found for metric",
-					logArgs(policyID, def.GetName(), def.GetOwner(), "providerClass", def.GetProvider())...,
-				)
+				slog.DebugContext(metricCtx, "MetricProviderClass not found for metric", "providerClass", def.GetProvider())
 				continue
 			}
 
@@ -119,15 +132,14 @@ func (m *Manager) requiredScrapers(ctx context.Context) (map[scrapingOptionsKey]
 				id := metricErrorKey(policyID, def)
 				errMsg := err.Error()
 				currentInvalidErrors[id] = errMsg
+				log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, log.MetricKey, log.OwnerKey)).
+					WarnContext(metricCtx, "Invalid metric configuration, skipping", "providerClass", def.GetProvider(), log.ErrAttr(err))
 				if m.lastInvalidErrors[id] != errMsg {
 					fetcherType := fetcherTypeUnknown
 					var specErr *metricSpecError
 					if errors.As(err, &specErr) && specErr.fetcherType != "" {
 						fetcherType = specErr.fetcherType
 					}
-					slog.Warn("Invalid metric configuration (skipped)",
-						logArgs(policyID, def.GetName(), def.GetOwner(), "providerClass", def.GetProvider(), "error", err)...,
-					)
 					misconfiguredScraperErrorsTotal.WithLabelValues(errorTypeInvalidMetricSpec, fetcherType).Inc()
 				}
 				continue
@@ -199,7 +211,7 @@ func (m *Manager) startScraper(ctx context.Context, opts *scrapingOptions) (cont
 			case <-timer.C:
 			}
 		}
-		s.Run(ctxWithLogAttrs(scraperCtx, opts.Policy, opts.Metric, opts.Owner))
+		s.Run(scraperCtx)
 	}()
 
 	return cancel, nil

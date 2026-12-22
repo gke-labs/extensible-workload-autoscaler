@@ -1,13 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -28,6 +26,8 @@ import (
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	xasv1 "github.com/gke-labs/extensible-workload-autoscaler/api/xas/v1"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/config"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/logtest"
 	clientset "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/clientset/versioned"
 )
 
@@ -232,12 +232,6 @@ func createProviderClass(t *testing.T, name string, cfg map[string]string) {
 }
 
 func TestIntegrationRunConfigReloadMetricsAndCleanShutdown(t *testing.T) {
-	// Capture logs to verify clean shutdown emits no ERROR logs.
-	var logBuf bytes.Buffer
-	var logMu sync.Mutex
-	prevLogger := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(prevLogger) })
-
 	promSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
@@ -292,7 +286,8 @@ func TestIntegrationRunConfigReloadMetricsAndCleanShutdown(t *testing.T) {
 	if err != nil {
 		t.Fatalf("config.Load() unexpected error: %v", err)
 	}
-	slog.SetDefault(slog.New(slog.NewTextHandler(&syncWriter{mu: &logMu, buf: &logBuf}, &slog.HandlerOptions{Level: conf})))
+	logs, restoreLogs := logtest.InitRecording(log.WithLevel(conf))
+	t.Cleanup(restoreLogs)
 
 	runCtx, cancel := context.WithCancel(t.Context())
 	var runErr error
@@ -385,21 +380,7 @@ func TestIntegrationRunConfigReloadMetricsAndCleanShutdown(t *testing.T) {
 		t.Fatal("Timed out waiting for run() to shut down")
 	}
 
-	logMu.Lock()
-	logs := logBuf.String()
-	logMu.Unlock()
-	if strings.Contains(logs, "level=ERROR") {
-		t.Errorf("Expected no ERROR logs during normal run and clean shutdown, got:\n%s", logs)
+	if errs := logs.MatchingLines(`"severity":"ERROR"`); len(errs) > 0 {
+		t.Errorf("Expected no ERROR logs during normal run and clean shutdown, got:\n%s", strings.Join(errs, "\n"))
 	}
-}
-
-type syncWriter struct {
-	mu  *sync.Mutex
-	buf *bytes.Buffer
-}
-
-func (w *syncWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.buf.Write(p)
 }

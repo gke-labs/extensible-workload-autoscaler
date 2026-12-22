@@ -2,12 +2,15 @@ package watchclient
 
 import (
 	"context"
-
 	"log/slog"
+	"time"
+
+	"google.golang.org/grpc"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/throttle"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/watch"
-	"google.golang.org/grpc"
 )
 
 // RecommendationsClient implements a client watching Recommendation updates.
@@ -26,8 +29,8 @@ func NewRecommendationsClient(c *grpc.ClientConn, clusterName string) *Recommend
 // Run starts this client that listens for recommendation updates and pushes
 // them to a channel. It reconnects on failure.
 func (c *RecommendationsClient) Run(ctx context.Context, ch chan *pb.ArbitratedRecommendationsEvent) {
-	slog.Info("Recommendations watch client started")
-	defer slog.Info("Recommendations watch client stopped")
+	slog.InfoContext(ctx, "Recommendations watch client started")
+	defer slog.InfoContext(ctx, "Recommendations watch client stopped")
 	defer c.connection.Close()
 
 	for {
@@ -36,7 +39,8 @@ func (c *RecommendationsClient) Run(ctx context.Context, ch chan *pb.ArbitratedR
 			return
 		}
 		if err != nil {
-			slog.Error("Error receiving event from xAS Server stream", "error", err)
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey)).
+				ErrorContext(ctx, "Error receiving event from xAS Server stream", log.ErrAttr(err))
 			continue
 		}
 		ch <- resp

@@ -8,11 +8,12 @@ import (
 	"math"
 	"time"
 
-	"log/slog"
-
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/connectivity"
 	"k8s.io/apimachinery/pkg/util/wait"
+
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/throttle"
 )
 
 // Connection is a self-healing server-streaming gRPC connection to xAS Server
@@ -122,7 +123,8 @@ func (c *Connection[T]) initializeStream(ctx context.Context) error {
 			return false, attemptCtx.Err()
 		}
 		if err != nil {
-			slog.Warn("Error creating xAS Server streaming client; retrying", "error", err)
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey)).
+				WarnContext(attemptCtx, "Error creating xAS Server streaming client; retrying", log.ErrAttr(err))
 			return false, nil
 		}
 		c.streamClient = s
@@ -151,7 +153,8 @@ func waitForConnection(ctx context.Context, grpcClient *grpc.ClientConn) error {
 		if state == connectivity.Shutdown {
 			return errors.New("gRPC client connection is shut down")
 		}
-		slog.Info("Waiting for connection to xAS Server to be ready", "state", state)
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey)).
+			InfoContext(ctx, "Waiting for connection to xAS Server to be ready", "state", state)
 		if !grpcClient.WaitForStateChange(ctx, state) {
 			return ctx.Err() // Context expired
 		}

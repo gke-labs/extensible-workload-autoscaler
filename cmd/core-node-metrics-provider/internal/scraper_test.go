@@ -91,7 +91,7 @@ func TestReconcileError(t *testing.T) {
 				rcv := receivers{running: nil}
 				p.receivers.Store(&rcv)
 				scrapers := newScraperSet(func(context.Context, target) {})
-				t.Cleanup(scrapers.stop)
+				t.Cleanup(func() { scrapers.stop(context.Background()) })
 				scrapers.sync(t.Context(), []target{running})
 
 				err := p.reconcile(t.Context(), scrapers)
@@ -150,7 +150,7 @@ func TestListPods(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			pods, err := p.listPods(&groupedPolicy{Namespace: "default", Selector: tc.selector})
+			pods, err := p.listPods(t.Context(), &groupedPolicy{Namespace: "default", Selector: tc.selector})
 			if (err != nil) != tc.wantErr {
 				t.Fatalf("listPods() error = %v, want error: %v", err, tc.wantErr)
 			}
@@ -196,7 +196,7 @@ func TestReconcileSkipsInvalidSelector(t *testing.T) {
 			podLister:      testPodLister(t, labelledPod("default", "pod-1", map[string]string{"app": "a"}, corev1.PodRunning)),
 		}
 		scrapers := newScraperSet(func(context.Context, target) {})
-		t.Cleanup(scrapers.stop)
+		t.Cleanup(func() { scrapers.stop(context.Background()) })
 
 		if err := p.reconcile(t.Context(), scrapers); err != nil {
 			t.Fatalf("reconcile() = %v, want nil", err)

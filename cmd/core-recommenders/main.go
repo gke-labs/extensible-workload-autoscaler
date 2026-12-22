@@ -26,9 +26,10 @@ func main() {
 	configPath := flag.String("config", "", "Path to the config file (YAML or JSON). Required.")
 	flag.Parse()
 
+	log.Init()
 	conf, err := config.Load(*configPath)
 	if err != nil {
-		slog.Error("Error loading the config", "error", err)
+		slog.Error("Error loading the config", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
@@ -39,7 +40,7 @@ func main() {
 	initial := conf.Current()
 	serverAddress, clusterName, kubeconfig := initial.GetServerAddress(), initial.GetClusterName(), initial.GetKubeconfig()
 
-	slog.Info("Starting Core Recommenders", "address", serverAddress, "cluster", clusterName)
+	slog.Info("Starting Core Recommenders", "serverAddress", serverAddress, log.ClusterAttr(clusterName))
 
 	var cfg *rest.Config
 	if kubeconfig != "" {
@@ -48,13 +49,13 @@ func main() {
 		cfg, err = rest.InClusterConfig()
 	}
 	if err != nil {
-		slog.Error("Error building kubeconfig", "error", err)
+		slog.Error("Error building kubeconfig", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
 	xasClient, err := clientset.NewForConfig(cfg)
 	if err != nil {
-		slog.Error("Error building xas clientset", "error", err)
+		slog.Error("Error building xas clientset", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
@@ -72,5 +73,5 @@ func main() {
 	factory.WaitForCacheSync(ctx.Done())
 
 	eng.Run(ctx)
-	slog.Info("Shutting down...")
+	slog.Info("Core Recommenders stopped")
 }

@@ -270,7 +270,7 @@ func TestGetTargetStateDaemonSet(t *testing.T) {
 				ObjectMeta: metav1.ObjectMeta{Namespace: "prod", Name: "agent-policy"},
 				Spec:       xasv1.ScalingPolicySpec{ScaleTargetRef: tc.ref},
 			}
-			got, err := c.getTargetState(policy)
+			got, err := c.getTargetState(t.Context(), policy)
 			if tc.wantErr {
 				if err == nil {
 					t.Fatalf("Expected error, got target %+v", got)
@@ -309,7 +309,7 @@ func TestActuateDaemonSetSkipsHorizontalScaling(t *testing.T) {
 	}
 	rec := pb.Recommendation_builder{Replicas: new(int32(5))}.Build()
 
-	if err := c.actuate(policy, target, target.selector, rec); err != nil {
+	if err := c.actuate(t.Context(), policy, target, target.selector, rec); err != nil {
 		t.Fatalf("Expected actuate to skip horizontal scaling for DaemonSet, got error: %v", err)
 	}
 }

@@ -8,7 +8,8 @@ import (
 
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/fetcher"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/model"
-	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/scraper/scraperlog"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/throttle"
 )
 
 const (
@@ -75,7 +76,6 @@ func (s *Scraper) Run(ctx context.Context) {
 	if ctx.Err() != nil {
 		return
 	}
-	ctx = scraperlog.WithThrottler(ctx, scraperlog.LogPeriod, nil)
 	fetcherType := string(s.fetcher.Type())
 
 	ticker := time.NewTicker(s.options.Period)
@@ -122,7 +122,8 @@ func (s *Scraper) scrape(ctx context.Context) {
 			return
 		}
 		status = statusError
-		scraperlog.WarnThrottled(ctx, "Error fetching metrics", "error", err)
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, log.MetricKey, log.OwnerKey)).
+			ErrorContext(ctx, "Error fetching metrics", log.ErrAttr(err))
 		return
 	}
 
@@ -136,6 +137,7 @@ func (s *Scraper) scrape(ctx context.Context) {
 			return
 		}
 		status = statusError
-		scraperlog.WarnThrottled(ctx, "Error exporting metrics", "error", err)
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, log.MetricKey, log.OwnerKey)).
+			ErrorContext(ctx, "Error exporting metrics", log.ErrAttr(err))
 	}
 }

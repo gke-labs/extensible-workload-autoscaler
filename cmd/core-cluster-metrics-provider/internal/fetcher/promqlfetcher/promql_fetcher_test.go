@@ -1,7 +1,6 @@
 package promqlfetcher
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -17,6 +16,8 @@ import (
 
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/model"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/clock"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/logtest"
 )
 
 func newFakePrometheusServer(t *testing.T, handler func(query string) (int, any)) *httptest.Server {
@@ -347,10 +348,8 @@ func TestFetchMetricExternal(t *testing.T) {
 	})
 
 	t.Run("logs_prometheus_warnings", func(t *testing.T) {
-		var buf bytes.Buffer
-		prev := slog.Default()
-		slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{Level: slog.LevelWarn})))
-		defer slog.SetDefault(prev)
+		logs, cancel := logtest.InitRecording(log.WithLevel(slog.LevelWarn))
+		defer cancel()
 
 		srv := newFakePrometheusServer(t, func(string) (int, any) {
 			return http.StatusOK, map[string]any{
@@ -368,11 +367,19 @@ func TestFetchMetricExternal(t *testing.T) {
 		if err != nil {
 			t.Fatalf("NewWithClock() unexpected error: %v", err)
 		}
-		if _, err := f.FetchMetric(t.Context()); err != nil {
+		ctx := log.CtxWithAttrs(t.Context(),
+			log.ClusterAttr("prod"),
+			log.PolicyAttr(log.KRef("app", "web")),
+			log.MetricAttr("qps"),
+		)
+		if _, err := f.FetchMetric(ctx); err != nil {
 			t.Fatalf("FetchMetric() unexpected error: %v", err)
 		}
-		if !strings.Contains(buf.String(), "partial response") {
-			t.Errorf("Logs = %q, want Prometheus warning logged", buf.String())
+		got := strings.Join(logs.Lines(), "\n")
+		for _, want := range []string{`"severity":"WARN"`, "partial response", `"cluster":"prod"`, `"metric":"qps"`, `"name":"web"`, `"namespace":"app"`} {
+			if !strings.Contains(got, want) {
+				t.Errorf("Logs = %q, want substring %q", got, want)
+			}
 		}
 	})
 }

@@ -665,7 +665,7 @@ func TestActuate(t *testing.T) {
 				targetResource:  schema.GroupResource{Group: "apps", Resource: "deployments"},
 				scale:           scale,
 			}
-			if err := ctrl.actuate(tc.policy, target, tc.selector, tc.rec); err != nil {
+			if err := ctrl.actuate(t.Context(), tc.policy, target, tc.selector, tc.rec); err != nil {
 				t.Fatalf("actuate() error = %v", err)
 			}
 

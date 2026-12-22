@@ -1,9 +1,7 @@
 package internal
 
 import (
-	"bytes"
 	"context"
-	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -15,6 +13,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/logtest"
 )
 
 func testRequest(name string) *pb.IngestMetricsRequest {
@@ -196,10 +195,8 @@ func TestSenderShutdownLogs(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
-				var logs bytes.Buffer
-				prev := slog.Default()
-				slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-				t.Cleanup(func() { slog.SetDefault(prev) })
+				logs, restoreLogs := logtest.InitRecording()
+				t.Cleanup(restoreLogs)
 				ctx, cancel := context.WithCancel(t.Context())
 				defer cancel()
 				s := newSender(1, time.Second, func(context.Context, *pb.IngestMetricsRequest) error {
@@ -211,8 +208,8 @@ func TestSenderShutdownLogs(t *testing.T) {
 
 				s.sendWithRetry(ctx, testRequest("a"))
 
-				if got := strings.Contains(logs.String(), "level=ERROR"); got != tc.wantError {
-					t.Errorf("logged an error: %v, want %v; logs: %q", got, tc.wantError, logs.String())
+				if got := len(logs.MatchingLines(`"severity":"ERROR"`)) > 0; got != tc.wantError {
+					t.Errorf("logged an error: %v, want %v; logs: %q", got, tc.wantError, strings.Join(logs.Lines(), "\n"))
 				}
 			})
 		})

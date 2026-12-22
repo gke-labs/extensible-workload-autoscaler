@@ -7,14 +7,53 @@ import (
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-// PodAttr returns a [slog.Attr] for a pod.
-func PodAttr(pod ObjectRef) slog.Attr {
-	return slog.Any("pod", pod)
-}
+const (
+	// Common structured logging attribute keys shared across xAS components.
+	ClusterKey   = "cluster"
+	ErrKey       = "error"
+	MetricKey    = "metric"
+	OwnerKey     = "metricOwner"
+	PodKey       = "pod"
+	ContainerKey = "container"
+	PolicyKey    = "policy"
+)
 
 // ErrAttr returns a [slog.Attr] for an error.
 func ErrAttr(err error) slog.Attr {
-	return slog.Any("error", err)
+	return slog.Any(ErrKey, err)
+}
+
+// ClusterAttr returns a [slog.Attr] for a cluster name.
+func ClusterAttr(cluster string) slog.Attr {
+	return slog.String(ClusterKey, cluster)
+}
+
+// MetricAttr returns a [slog.Attr] for a metric name.
+func MetricAttr(metric string) slog.Attr {
+	return slog.String(MetricKey, metric)
+}
+
+// OwnerAttr returns a [slog.Attr] for a metric owner (recommender name).
+func OwnerAttr(owner string) slog.Attr {
+	if owner == "" {
+		return slog.Attr{} // Omitted by slog
+	}
+	return slog.String(OwnerKey, owner)
+}
+
+// PodAttr returns a [slog.Attr] for a Pod.
+func PodAttr(pod ObjectRef) slog.Attr {
+	return slog.Any(PodKey, pod)
+}
+
+// ContainerAttr returns a [slog.Attr] for a container.
+func ContainerAttr(container string) slog.Attr {
+	return slog.String(ContainerKey, container)
+}
+
+// PolicyAttr returns a [slog.Attr] for a ScalingPolicy.
+func PolicyAttr(policy ObjectRef) slog.Attr {
+	return slog.Any(PolicyKey, policy)
 }
 
 // ObjectRef references a Kubernetes object.

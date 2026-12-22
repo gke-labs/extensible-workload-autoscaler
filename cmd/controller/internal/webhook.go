@@ -3,9 +3,9 @@ package internal
 import (
 	"encoding/json"
 	"fmt"
-	"log/slog"
 	"maps"
 	"net/http"
+	"time"
 
 	admissionv1 "k8s.io/api/admission/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -13,6 +13,8 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/throttle"
 )
 
 type jsonPatchOp struct {
@@ -57,7 +59,7 @@ func (c *Controller) handleAdmitPod(w http.ResponseWriter, r *http.Request) {
 
 	w.Header().Set("Content-Type", "application/json")
 	if err := json.NewEncoder(w).Encode(out); err != nil {
-		slog.Error("Failed to encode admission response", "error", err)
+		log.OnceEvery(10*time.Minute).Error("Failed to encode admission response", log.ErrAttr(err))
 	}
 }
 
@@ -99,7 +101,8 @@ func (c *Controller) admitPod(req *admissionv1.AdmissionRequest) *admissionv1.Ad
 	}
 	patchBytes, err := json.Marshal(ops)
 	if err != nil {
-		slog.Error("Failed to marshal admission JSONPatch", "pod", pod.Name, "error", err)
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.PodKey)).
+			Error("Failed to marshal admission JSONPatch", log.ClusterAttr(c.clusterName), log.PodAttr(log.KObj(&pod)), log.ErrAttr(err))
 		return resp
 	}
 	pt := admissionv1.PatchTypeJSONPatch

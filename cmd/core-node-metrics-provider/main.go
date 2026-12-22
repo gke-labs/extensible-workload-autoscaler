@@ -31,9 +31,10 @@ func main() {
 	configPath := flag.String("config", "", "Path to the config file (YAML or JSON). Required.")
 	flag.Parse()
 
+	log.Init()
 	conf, err := config.Load(*configPath)
 	if err != nil {
-		slog.Error("Error loading the config", "error", err)
+		slog.Error("Error loading the config", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
@@ -59,24 +60,24 @@ func main() {
 		cfg, err = rest.InClusterConfig()
 	}
 	if err != nil {
-		slog.Error("Error building kubeconfig", "error", err)
+		slog.Error("Error building kubeconfig", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
 	kubeClient, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
-		slog.Error("Error building kubernetes clientset", "error", err)
+		slog.Error("Error building kubernetes clientset", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
 	xasClient, err := clientset.NewForConfig(cfg)
 	if err != nil {
-		slog.Error("Error building xas clientset", "error", err)
+		slog.Error("Error building xas clientset", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
 	if err := run(ctx, conf, kubeClient, xasClient, serverAddress, nodeName, hostIP, clusterName); err != nil {
-		slog.Error("Error running the provider", "error", err)
+		slog.Error("Error running the provider", log.ErrAttr(err))
 		os.Exit(1)
 	}
 }
@@ -133,8 +134,12 @@ func run(ctx context.Context, conf provider.Config, kubeClient kubernetes.Interf
 		}
 	}
 
-	slog.Info("xAS Core Node Metrics Provider starting...")
+	startAttrs := []any{"serverAddress", serverAddress, log.ClusterAttr(clusterName)}
+	if nodeName != "" {
+		startAttrs = append(startAttrs, "node", nodeName)
+	}
+	slog.Info("xAS Core Node Metrics Provider starting", startAttrs...)
 	p.Run(runCtx)
-	slog.Info("xAS Core Node Metrics Provider shutting down")
+	slog.Info("xAS Core Node Metrics Provider stopped")
 	return nil
 }

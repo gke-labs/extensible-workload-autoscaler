@@ -34,9 +34,10 @@ func main() {
 	configPath := flag.String("config", "", "Path to the config file (YAML or JSON). Required.")
 	flag.Parse()
 
+	log.Init()
 	conf, err := config.Load(*configPath)
 	if err != nil {
-		slog.Error("Error loading the config", "error", err)
+		slog.Error("Error loading the config", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
@@ -72,7 +73,7 @@ func main() {
 
 	lis, err := net.Listen("tcp", fmt.Sprintf(":%d", port))
 	if err != nil {
-		slog.Error("failed to listen", "error", err)
+		slog.Error("Failed to listen", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
@@ -83,7 +84,7 @@ func main() {
 	slog.Info("xAS Server gRPC starting", "port", port)
 	go func() {
 		if err := grpcServer.Serve(lis); err != nil {
-			slog.Error("gRPC server stopped", "error", err)
+			slog.Error("gRPC server stopped", log.ErrAttr(err))
 		}
 	}()
 
@@ -96,7 +97,7 @@ func main() {
 		encoder := json.NewEncoder(w)
 		encoder.SetIndent("", "  ")
 		if err := encoder.Encode(state); err != nil {
-			slog.Error("Failed to encode store state", "error", err)
+			log.OnceEvery(10*time.Minute).Error("Failed to encode store state", log.ErrAttr(err))
 		}
 	})
 
@@ -108,7 +109,7 @@ func main() {
 	slog.Info("xAS Metrics starting", "port", metricsPort)
 	go func() {
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("Metrics server failed", "error", err)
+			slog.Error("Metrics server failed", log.ErrAttr(err))
 			os.Exit(1)
 		}
 	}()
@@ -121,7 +122,7 @@ func main() {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {
-		slog.Error("HTTP server shutdown error", "error", err)
+		slog.Error("HTTP server shutdown error", log.ErrAttr(err))
 	}
-	slog.Info("Shutdown complete.")
+	slog.Info("Shutdown complete")
 }
