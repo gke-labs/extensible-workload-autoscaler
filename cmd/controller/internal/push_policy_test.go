@@ -162,7 +162,7 @@ func TestPushPolicy(t *testing.T) {
 			client := &fakePolicyClient{policies: tc.serverHas, getErr: tc.getErr, updateErr: tc.updateErr}
 			c := newPushPolicyController(t, client)
 
-			err := c.pushPolicy(sp, selector)
+			err := c.pushPolicy(t.Context(), sp, selector)
 
 			if gotErr := err != nil; gotErr != tc.wantErr {
 				t.Fatalf("pushPolicy() error = %v, wantErr %v", err, tc.wantErr)
@@ -244,7 +244,7 @@ func TestPushPolicyRemovedRecommenderOwnedMetrics(t *testing.T) {
 		},
 	}
 	c := newPushPolicyController(t, s)
-	if err := c.pushPolicy(sp, "app=web"); err != nil {
+	if err := c.pushPolicy(t.Context(), sp, "app=web"); err != nil {
 		t.Fatalf("pushPolicy() error = %v", err)
 	}
 
@@ -283,7 +283,7 @@ func TestPushPolicySkipsUnchangedRoundTrip(t *testing.T) {
 	s := &storeClient{}
 	c := newPushPolicyController(t, s)
 
-	if err := c.pushPolicy(sp, "app=web"); err != nil {
+	if err := c.pushPolicy(t.Context(), sp, "app=web"); err != nil {
 		t.Fatalf("First pushPolicy() error = %v", err)
 	}
 	if s.updateCount != 1 {
@@ -294,7 +294,7 @@ func TestPushPolicySkipsUnchangedRoundTrip(t *testing.T) {
 	spStatusUpdated := sp.DeepCopy()
 	spStatusUpdated.Status.CurrentReplicas = 3
 	spStatusUpdated.Status.MetricStatuses = []xasv1.MetricStatus{{Name: "cpu", Value: "0.5"}}
-	if err := c.pushPolicy(spStatusUpdated, "app=web"); err != nil {
+	if err := c.pushPolicy(t.Context(), spStatusUpdated, "app=web"); err != nil {
 		t.Fatalf("Unchanged pushPolicy() error = %v", err)
 	}
 	if s.updateCount != 1 {
@@ -302,7 +302,7 @@ func TestPushPolicySkipsUnchangedRoundTrip(t *testing.T) {
 	}
 
 	// A selector change must call UpdatePolicy.
-	if err := c.pushPolicy(spStatusUpdated, "app=web-v2"); err != nil {
+	if err := c.pushPolicy(t.Context(), spStatusUpdated, "app=web-v2"); err != nil {
 		t.Fatalf("Selector-changed pushPolicy() error = %v", err)
 	}
 	if s.updateCount != 2 {
@@ -337,7 +337,7 @@ func TestPushPolicySyncsAggregation(t *testing.T) {
 
 	client := &fakePolicyClient{}
 	c := newPushPolicyController(t, client)
-	if err := c.pushPolicy(sp, "app=web"); err != nil {
+	if err := c.pushPolicy(t.Context(), sp, "app=web"); err != nil {
 		t.Fatalf("pushPolicy() error = %v", err)
 	}
 	if len(client.requests) != 1 {
@@ -400,7 +400,7 @@ func TestPushPolicySyncsUtilizationAggregation(t *testing.T) {
 
 	client := &fakePolicyClient{}
 	c := newPushPolicyController(t, client)
-	if err := c.pushPolicy(sp, "app=web"); err != nil {
+	if err := c.pushPolicy(t.Context(), sp, "app=web"); err != nil {
 		t.Fatalf("Unexpected pushPolicy error: %v", err)
 	}
 	if len(client.requests) != 1 {
@@ -457,7 +457,7 @@ func TestPushPolicySyncsLabelFiltering(t *testing.T) {
 
 	client := &fakePolicyClient{}
 	c := newPushPolicyController(t, client)
-	if err := c.pushPolicy(sp, "app=web"); err != nil {
+	if err := c.pushPolicy(t.Context(), sp, "app=web"); err != nil {
 		t.Fatalf("pushPolicy() error = %v", err)
 	}
 	if len(client.requests) != 1 {
@@ -533,7 +533,7 @@ func TestPushPolicyHorizontalScaling(t *testing.T) {
 			}
 			client := &fakePolicyClient{}
 			c := newPushPolicyController(t, client)
-			if err := c.pushPolicy(sp, "app=web"); err != nil {
+			if err := c.pushPolicy(t.Context(), sp, "app=web"); err != nil {
 				t.Fatalf("pushPolicy() error = %v", err)
 			}
 			if len(client.requests) != 1 {

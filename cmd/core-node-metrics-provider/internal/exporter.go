@@ -19,7 +19,7 @@ import (
 // An Exporter turns the metric families scraped from an endpoint into the
 // metric batches of a metric, for a pod.
 type Exporter interface {
-	Export(families map[string]*dto.MetricFamily, pod corev1.Pod, m *pb.MetricDefinition, class *xasv1.MetricProviderClass) []*pb.MetricBatch
+	Export(ctx context.Context, families map[string]*dto.MetricFamily, pod corev1.Pod, m *pb.MetricDefinition, class *xasv1.MetricProviderClass) []*pb.MetricBatch
 }
 
 // unexpectedStatusError is returned by scrapeEndpoint for a response other

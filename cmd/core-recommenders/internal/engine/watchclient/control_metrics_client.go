@@ -2,12 +2,15 @@ package watchclient
 
 import (
 	"context"
-
 	"log/slog"
+	"time"
+
+	"google.golang.org/grpc"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/throttle"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/watch"
-	"google.golang.org/grpc"
 )
 
 // ControlMetricsClient implements a client watching ControlMetrics updates.
@@ -26,8 +29,8 @@ func NewControlMetricsClient(c *grpc.ClientConn, clusterName string) *ControlMet
 // Run starts this client that listens for control metrics updates and pushes
 // them to a channel. It reconnects on failure.
 func (c *ControlMetricsClient) Run(ctx context.Context, ch chan *pb.ControlMetricsEvent) {
-	slog.Info("ControlMetrics watch client started")
-	defer slog.Info("ControlMetrics watch client stopped")
+	slog.InfoContext(ctx, "ControlMetrics watch client started")
+	defer slog.InfoContext(ctx, "ControlMetrics watch client stopped")
 	defer c.connection.Close()
 
 	for {
@@ -36,7 +39,8 @@ func (c *ControlMetricsClient) Run(ctx context.Context, ch chan *pb.ControlMetri
 			return
 		}
 		if err != nil {
-			slog.Error("Error receiving event from xAS Server stream", "error", err)
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey)).
+				ErrorContext(ctx, "Error receiving event from xAS Server stream", log.ErrAttr(err))
 			continue
 		}
 		ch <- resp

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"time"
 
 	"github.com/prometheus/client_golang/api"
 	prometheusv1 "github.com/prometheus/client_golang/api/prometheus/v1"
@@ -17,8 +18,9 @@ import (
 
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/fetcher"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/model"
-	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/scraper/scraperlog"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/clock"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/throttle"
 )
 
 const (
@@ -108,7 +110,8 @@ func (f *Fetcher) FetchMetric(ctx context.Context) (model.MetricPoints, error) {
 		return nil, fmt.Errorf("executing promql query: %w", sanitizeQueryError(err))
 	}
 	if len(warnings) > 0 {
-		scraperlog.WarnThrottled(ctx, "Prometheus query returned warnings", "warnings", warnings)
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, log.MetricKey, log.OwnerKey)).
+			WarnContext(ctx, "Prometheus query returned warnings", "warnings", warnings)
 	}
 	return f.toMetricPoints(ctx, val)
 }
@@ -195,22 +198,27 @@ func (f *Fetcher) toPodPoints(ctx context.Context, val prommodel.Value) (model.M
 			}
 			podName := string(sample.Metric[podLabel])
 			if podName == "" {
-				scraperlog.WarnThrottled(ctx, "Missing pod name label", "label", f.options.Pod.Labels.PodName)
+				log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, log.MetricKey, log.OwnerKey)).
+					WarnContext(ctx, "Missing pod name label", "label", f.options.Pod.Labels.PodName)
 				continue
 			}
+			podAttr := log.PodAttr(log.KRef(f.options.Pod.Namespace, podName))
 			if seenPods[podName] {
 				duplicatePods[podName] = true
-				scraperlog.WarnThrottled(ctx, "Multiple metric points for the same pod: discarded", "pod", podName)
+				log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, log.MetricKey, log.OwnerKey)).
+					WarnContext(ctx, "Multiple metric points for the same pod: discarded", podAttr)
 				continue
 			}
 			seenPods[podName] = true
 			if sample.Histogram != nil {
-				scraperlog.WarnThrottled(ctx, "Discarding promql native histogram sample", "pod", podName)
+				log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, log.MetricKey, log.OwnerKey)).
+					WarnContext(ctx, "Discarding promql native histogram sample", podAttr)
 				continue
 			}
 			fv := float64(sample.Value)
 			if !isFinite(fv) {
-				scraperlog.WarnThrottled(ctx, "Discarding promql metric with non-finite value", "pod", podName, "value", fv)
+				log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, log.MetricKey, log.OwnerKey)).
+					WarnContext(ctx, "Discarding promql metric with non-finite value", podAttr, "value", fv)
 				continue
 			}
 			points = append(points, &model.MetricPoint{
@@ -241,15 +249,17 @@ func isFinite(v float64) bool {
 func (f *Fetcher) areLabelsMatching(ctx context.Context, metric prommodel.Metric) bool {
 	if nsLabel := f.options.Pod.Labels.Namespace; nsLabel != "" {
 		if val, ok := metric[prommodel.LabelName(nsLabel)]; ok && string(val) != f.options.Pod.Namespace {
-			scraperlog.WarnThrottled(ctx, "Discarding promql metric due to label mismatch",
-				"label", nsLabel, "got", string(val), "want", f.options.Pod.Namespace)
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, log.MetricKey, log.OwnerKey, "label")).
+				WarnContext(ctx, "Discarding promql metric due to label mismatch",
+					"label", nsLabel, "got", string(val), "want", f.options.Pod.Namespace)
 			return false
 		}
 	}
 	if clLabel := f.options.Pod.Labels.ClusterName; clLabel != "" && f.options.ClusterName != "" {
 		if val, ok := metric[prommodel.LabelName(clLabel)]; ok && string(val) != f.options.ClusterName {
-			scraperlog.WarnThrottled(ctx, "Discarding promql metric due to label mismatch",
-				"label", clLabel, "got", string(val), "want", f.options.ClusterName)
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, log.MetricKey, log.OwnerKey, "label")).
+				WarnContext(ctx, "Discarding promql metric due to label mismatch",
+					"label", clLabel, "got", string(val), "want", f.options.ClusterName)
 			return false
 		}
 	}

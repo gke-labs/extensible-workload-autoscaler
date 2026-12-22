@@ -60,7 +60,7 @@ func (r *recordingScrapes) starts(t target) int {
 func newTestScraperSet(t *testing.T) (*scraperSet, *recordingScrapes) {
 	rec := newRecordingScrapes()
 	s := newScraperSet(rec.scrape)
-	t.Cleanup(s.stop)
+	t.Cleanup(func() { s.stop(context.Background()) })
 	return s, rec
 }
 
@@ -213,7 +213,7 @@ func TestScraperSetStopStopsAll(t *testing.T) {
 		s.sync(t.Context(), []target{a, b})
 		synctest.Wait()
 
-		s.stop()
+		s.stop(t.Context())
 		time.Sleep(testInterval)
 		synctest.Wait()
 

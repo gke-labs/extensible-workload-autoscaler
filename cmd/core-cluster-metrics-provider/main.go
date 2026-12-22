@@ -43,9 +43,10 @@ func main() {
 	configPath := flag.String("config", "", "Path to the config file (YAML or JSON). Required.")
 	flag.Parse()
 
+	log.Init()
 	conf, err := config.Load(*configPath)
 	if err != nil {
-		slog.Error("Error loading the config", "error", err)
+		slog.Error("Error loading the config", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
@@ -54,13 +55,13 @@ func main() {
 
 	restCfg, err := buildKubeConfig(conf.Current().GetKubeconfig())
 	if err != nil {
-		slog.Error("Error building kubeconfig", "error", err)
+		slog.Error("Error building kubeconfig", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
 	xasKubeClient, err := clientset.NewForConfig(restCfg)
 	if err != nil {
-		slog.Error("Error building xas clientset", "error", err)
+		slog.Error("Error building xas clientset", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
@@ -70,7 +71,7 @@ func main() {
 	go conf.Run(ctx, configPollInterval)
 
 	if err := run(ctx, conf, xasKubeClient); err != nil {
-		slog.Error("Core Cluster Metrics Provider exited with error", "error", err)
+		slog.Error("Core Cluster Metrics Provider exited with error", log.ErrAttr(err))
 		os.Exit(1)
 	}
 }
@@ -139,7 +140,7 @@ func run(ctx context.Context, conf *config.Provider, xasKubeClient clientset.Int
 
 	slog.Info("xAS Core Cluster Metrics Provider starting",
 		"serverAddress", serverAddress,
-		"clusterName", clusterName,
+		log.ClusterAttr(clusterName),
 	)
 	mgr.Run(runCtx)
 	slog.Info("xAS Core Cluster Metrics Provider stopped")
@@ -166,7 +167,7 @@ func startHTTPServer(name string, port int, handler http.Handler) (*http.Server,
 	slog.Info("Starting HTTP server", "name", name, "port", port)
 	go func() {
 		if err := srv.Serve(lis); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			slog.Error("HTTP server failed", "name", name, "error", err)
+			slog.Error("HTTP server failed", "name", name, log.ErrAttr(err))
 		}
 	}()
 	return srv, nil
@@ -176,6 +177,6 @@ func shutdownHTTPServer(srv *http.Server) {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), httpServerShutdownTimeout)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		slog.Error("HTTP server shutdown error", "addr", srv.Addr, "error", err)
+		slog.Error("HTTP server shutdown error", "addr", srv.Addr, log.ErrAttr(err))
 	}
 }

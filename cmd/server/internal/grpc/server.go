@@ -14,6 +14,8 @@ import (
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/server/internal/store"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/clock"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 )
 
 type Server struct {
@@ -160,8 +162,8 @@ func (s *Server) WatchControlMetrics(req *pb.WatchControlMetricsRequest, stream 
 	if err := validateWatchControlMetricsRequest(req); err != nil {
 		return err
 	}
-	slog.Debug("WatchControlMetrics: Started", "cluster", req.GetClusterName())
-	defer slog.Debug("WatchControlMetrics: Stopped", "cluster", req.GetClusterName())
+	slog.Debug("WatchControlMetrics started", log.ClusterAttr(req.GetClusterName()))
+	defer slog.Debug("WatchControlMetrics stopped", log.ClusterAttr(req.GetClusterName()))
 
 	events, unwatch := s.store.WatchControlMetrics(req.GetClusterName())
 	defer unwatch()
@@ -186,8 +188,8 @@ func (s *Server) WatchArbitratedRecommendations(req *pb.WatchArbitratedRecommend
 	if err := validateWatchArbitratedRecommendationsRequest(req); err != nil {
 		return err
 	}
-	slog.Debug("WatchArbitratedRecommendations: Started", "cluster", req.GetClusterName())
-	defer slog.Debug("WatchArbitratedRecommendations: Stopped", "cluster", req.GetClusterName())
+	slog.Debug("WatchArbitratedRecommendations started", log.ClusterAttr(req.GetClusterName()))
+	defer slog.Debug("WatchArbitratedRecommendations stopped", log.ClusterAttr(req.GetClusterName()))
 
 	events, unwatch := s.store.WatchArbitratedRecommendations(req.GetClusterName())
 	defer unwatch()
@@ -244,10 +246,12 @@ func (s *Server) UpdateRecommenderState(ctx context.Context, req *pb.UpdateRecom
 	if err := validateUpdateRecommenderStateRequest(req); err != nil {
 		return nil, err
 	}
+	clusterAttr := log.ClusterAttr(req.GetId().GetClusterName())
+	policyAttr := policy.LogAttr(policy.IDFromProto(req.GetId()))
 	if req.HasRecommendation() {
-		slog.Debug("UpdateRecommenderState", "cluster", req.GetId().GetClusterName(), "policy", req.GetId().GetName(), "recommender", req.GetRecommenderName())
+		slog.Debug("UpdateRecommenderState", clusterAttr, policyAttr, "recommender", req.GetRecommenderName())
 	} else {
-		slog.Debug("UpdateRecommenderState: Clearing", "cluster", req.GetId().GetClusterName(), "policy", req.GetId().GetName(), "recommender", req.GetRecommenderName())
+		slog.Debug("UpdateRecommenderState: Clearing", clusterAttr, policyAttr, "recommender", req.GetRecommenderName())
 	}
 	if err := s.store.UpdateRecommenderState(req); err != nil {
 		if errors.Is(err, store.ErrUnknownPolicy) {
@@ -270,12 +274,14 @@ func (s *Server) GetArbitratedRecommendation(ctx context.Context, req *pb.GetArb
 	if err := validateGetArbitratedRecommendationRequest(req); err != nil {
 		return nil, err
 	}
+	clusterAttr := log.ClusterAttr(req.GetId().GetClusterName())
+	policyAttr := policy.LogAttr(policy.IDFromProto(req.GetId()))
 	rec, ok := s.store.GetArbitratedRecommendation(req.GetId())
 	if !ok {
-		slog.Debug("GetArbitratedRecommendation: Not Found", "cluster", req.GetId().GetClusterName(), "policy", req.GetId().GetName())
+		slog.Debug("GetArbitratedRecommendation: Not Found", clusterAttr, policyAttr)
 		return nil, status.Errorf(codes.NotFound, "policy not found")
 	}
-	slog.Debug("GetArbitratedRecommendation: Serving", "cluster", req.GetId().GetClusterName(), "policy", req.GetId().GetName())
+	slog.Debug("GetArbitratedRecommendation: Serving", clusterAttr, policyAttr)
 	return rec, nil
 }
 
@@ -283,7 +289,7 @@ func (s *Server) IngestMetrics(ctx context.Context, req *pb.IngestMetricsRequest
 	if err := validateIngestMetricsRequest(req); err != nil {
 		return nil, err
 	}
-	slog.Debug("IngestMetrics", "cluster", req.GetClusterName(), "policies", len(req.GetPolicyMetrics()))
+	slog.Debug("IngestMetrics", log.ClusterAttr(req.GetClusterName()), "policies", len(req.GetPolicyMetrics()))
 	if err := s.store.AddBatch(req); err != nil {
 		if errors.Is(err, store.ErrUnknownPolicy) {
 			return nil, status.Errorf(codes.NotFound, "%v", err)

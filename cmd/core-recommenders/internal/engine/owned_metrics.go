@@ -10,6 +10,8 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/throttle"
 )
 
 // MetricsOwner is implemented by recommenders that need metrics beyond the ones
@@ -40,7 +42,7 @@ type MetricsOwner interface {
 //
 // Only the metrics of the recommenders this binary manages (e.g. 'linear') are
 // updated; others are left untouched.
-func (e *Engine) syncRecommenderMetrics(pol *pb.Policy) (*pb.Policy, error) {
+func (e *Engine) syncRecommenderMetrics(ctx context.Context, pol *pb.Policy) (*pb.Policy, error) {
 	owned := make(map[string]*pb.MetricDefinitionList)
 	errs := []error{}
 
@@ -95,7 +97,7 @@ func (e *Engine) syncRecommenderMetrics(pol *pb.Policy) (*pb.Policy, error) {
 		return pol, configErr
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	updateCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	desired := proto.Clone(pol).(*pb.Policy)
@@ -114,12 +116,15 @@ func (e *Engine) syncRecommenderMetrics(pol *pb.Policy) (*pb.Policy, error) {
 	req := pb.UpdatePolicyRequest_builder{
 		Policy: desired,
 	}.Build()
-	updated, err := e.client.UpdatePolicy(ctx, req)
+	updated, err := e.client.UpdatePolicy(updateCtx, req)
 	if err != nil {
-		slog.Error("Failed to register recommender owned metrics", "policy", pol.GetId().GetName(), "error", err)
+		if ctx.Err() == nil {
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey)).
+				ErrorContext(ctx, "Failed to register recommender owned metrics", log.ErrAttr(err))
+		}
 		return pol, configErr
 	}
-	slog.Debug("Registered recommender owned metrics", "policy", pol.GetId().GetName(), "recommenders", len(changed))
+	slog.DebugContext(ctx, "Registered recommender owned metrics", "recommenders", len(changed))
 
 	return updated, configErr
 }

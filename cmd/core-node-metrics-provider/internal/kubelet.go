@@ -1,8 +1,8 @@
 package internal
 
 import (
+	"context"
 	"fmt"
-	"log/slog"
 	"sort"
 	"time"
 
@@ -13,6 +13,8 @@ import (
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	xasv1 "github.com/gke-labs/extensible-workload-autoscaler/api/xas/v1"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/label"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/throttle"
 )
 
 type KubeletPodMetrics struct {
@@ -52,8 +54,8 @@ func newKubeletExporter(nodeName string) *kubeletExporter {
 	}
 }
 
-func (e *kubeletExporter) Export(families map[string]*dto.MetricFamily, pod corev1.Pod, m *pb.MetricDefinition, class *xasv1.MetricProviderClass) []*pb.MetricBatch {
-	return e.processKubeletMetric(pod, m, kubeletPodMetrics(families), class)
+func (e *kubeletExporter) Export(ctx context.Context, families map[string]*dto.MetricFamily, pod corev1.Pod, m *pb.MetricDefinition, class *xasv1.MetricProviderClass) []*pb.MetricBatch {
+	return e.processKubeletMetric(ctx, pod, m, kubeletPodMetrics(families), class)
 }
 
 // forgetUnseen forgets the previous samples of the containers that weren't
@@ -136,7 +138,7 @@ func getLabel(m *dto.Metric, name string) string {
 	return ""
 }
 
-func (e *kubeletExporter) processKubeletMetric(pod corev1.Pod, m *pb.MetricDefinition, podStatsMap map[string]*KubeletPodMetrics, class *xasv1.MetricProviderClass) []*pb.MetricBatch {
+func (e *kubeletExporter) processKubeletMetric(ctx context.Context, pod corev1.Pod, m *pb.MetricDefinition, podStatsMap map[string]*KubeletPodMetrics, class *xasv1.MetricProviderClass) []*pb.MetricBatch {
 	getParam := func(key string) string { return param(m, class, key) }
 
 	key := pod.Namespace + "/" + pod.Name
@@ -153,7 +155,8 @@ func (e *kubeletExporter) processKubeletMetric(pod corev1.Pod, m *pb.MetricDefin
 	case label.Hostname:
 		attachHostname = e.nodeName != ""
 	default:
-		slog.Warn("Unsupported nodeLabel param; only kubernetes.io/hostname is supported", "nodeLabel", nodeLabel, "metric", m.GetName())
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, log.MetricKey, log.OwnerKey)).
+			WarnContext(ctx, "Unsupported nodeLabel param; only kubernetes.io/hostname is supported", "nodeLabel", nodeLabel)
 	}
 
 	// Everything is computed and emitted per container: one batch per

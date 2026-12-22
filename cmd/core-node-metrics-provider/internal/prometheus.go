@@ -1,6 +1,7 @@
 package internal
 
 import (
+	"context"
 	"fmt"
 
 	dto "github.com/prometheus/client_model/go"
@@ -115,7 +116,7 @@ func familySamples(families map[string]*dto.MetricFamily, whitelist []string) []
 // of a pod.
 type prometheusExporter struct{}
 
-func (prometheusExporter) Export(families map[string]*dto.MetricFamily, pod corev1.Pod, m *pb.MetricDefinition, class *xasv1.MetricProviderClass) []*pb.MetricBatch {
+func (prometheusExporter) Export(_ context.Context, families map[string]*dto.MetricFamily, pod corev1.Pod, m *pb.MetricDefinition, class *xasv1.MetricProviderClass) []*pb.MetricBatch {
 	getParam := func(key string) string { return param(m, class, key) }
 
 	samples := familySamples(families, []string{getParam("metric")})

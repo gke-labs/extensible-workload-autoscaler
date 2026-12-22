@@ -44,32 +44,32 @@ func (s *scraperSet) sync(ctx context.Context, targets []target) {
 		desired[t] = true
 	}
 
-	s.stopScrapers(func(t target) bool { return desired[t] })
+	s.stopScrapers(ctx, func(t target) bool { return desired[t] })
 
 	for t := range desired {
 		if _, ok := s.running[t]; ok {
 			continue
 		}
-		slog.Info("Starting scraper", "exporter", t.exporter, "url", t.url, "interval", t.interval)
+		slog.DebugContext(ctx, "Starting scraper", "exporter", t.exporter, "url", t.url, "interval", t.interval)
 		s.start(ctx, t)
 	}
 }
 
 // stop stops all the scrapers and waits for their goroutines to return.
-func (s *scraperSet) stop() {
-	s.stopScrapers(func(target) bool { return false })
+func (s *scraperSet) stop(ctx context.Context) {
+	s.stopScrapers(ctx, func(target) bool { return false })
 }
 
 // stopScrapers stops the scrapers of the targets that keep doesn't keep: it
 // cancels all of them first, then waits for their goroutines to return.
 // Internal to sync and stop.
-func (s *scraperSet) stopScrapers(keep func(t target) bool) {
+func (s *scraperSet) stopScrapers(ctx context.Context, keep func(t target) bool) {
 	var stopped []target
 	for t, r := range s.running {
 		if keep(t) {
 			continue
 		}
-		slog.Info("Stopping scraper", "exporter", t.exporter, "url", t.url)
+		slog.DebugContext(ctx, "Stopping scraper", "exporter", t.exporter, "url", t.url)
 		r.cancel()
 		stopped = append(stopped, t)
 	}

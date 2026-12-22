@@ -38,6 +38,8 @@ import (
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	xasv1 "github.com/gke-labs/extensible-workload-autoscaler/api/xas/v1"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/controller/internal/watchclient"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/throttle"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/podutil"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 	clientset "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/clientset/versioned"
@@ -98,7 +100,7 @@ func NewController(
 
 	conn, err := grpc.NewClient(serverAddress, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
-		slog.Error("did not connect", "error", err)
+		slog.Error("Failed to connect to xAS Server", log.ErrAttr(err))
 		os.Exit(1)
 	}
 	client := pb.NewXASServerClient(conn)
@@ -125,7 +127,7 @@ func NewController(
 		clusterName: clusterName,
 	}
 
-	slog.Info("Setting up event handlers")
+	slog.Debug("Setting up event handlers")
 	policyInformer.Informer().AddEventHandler(c.policyEventHandler())
 
 	return c
@@ -136,15 +138,16 @@ func (c *Controller) Run(workers int, ctx context.Context) error {
 	defer c.workqueue.ShutDown()
 	defer c.grpcConn.Close()
 
-	slog.Info("Starting xAS controller")
+	ctx = log.CtxWithAttrs(ctx, log.ClusterAttr(c.clusterName))
+	slog.InfoContext(ctx, "Starting xAS controller")
 
 	if ok := cache.WaitForCacheSync(ctx.Done(), c.policiesSynced, c.nodesSynced); !ok {
 		return fmt.Errorf("failed to wait for caches to sync")
 	}
 
-	slog.Info("Starting workers")
+	slog.DebugContext(ctx, "Starting workers")
 	for range workers {
-		go wait.Until(c.runWorker, time.Second, ctx.Done())
+		go wait.UntilWithContext(ctx, c.runWorker, time.Second)
 	}
 
 	// Start the recommendation stream and its consumer.
@@ -156,9 +159,9 @@ func (c *Controller) Run(workers int, ctx context.Context) error {
 	// Start a poller loop to re-enqueue items periodically
 	go c.runPoller(ctx)
 
-	slog.Info("Started workers")
+	slog.DebugContext(ctx, "Started workers")
 	<-ctx.Done()
-	slog.Info("Shutting down workers")
+	slog.InfoContext(ctx, "Shutting down xAS controller")
 	return nil
 }
 
@@ -170,9 +173,10 @@ func (c *Controller) handleRecommendations(ctx context.Context, ch <-chan *pb.Ar
 		case <-ctx.Done():
 			return
 		case resp := <-ch:
-			if err := c.handleRecommendation(resp); err != nil {
-				slog.Error("Failed to handle streamed recommendation",
-					"namespace", resp.GetId().GetNamespace(), "name", resp.GetId().GetName(), "error", err)
+			policyCtx := log.CtxWithAttrs(ctx, policy.LogAttr(policy.IDFromProto(resp.GetId())))
+			if err := c.handleRecommendation(policyCtx, resp); err != nil && ctx.Err() == nil {
+				log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey)).
+					ErrorContext(policyCtx, "Failed to handle streamed recommendation", log.ErrAttr(err))
 			}
 		}
 	}
@@ -180,7 +184,7 @@ func (c *Controller) handleRecommendations(ctx context.Context, ch <-chan *pb.Ar
 
 // handleRecommendation applies a single streamed recommendation: it resolves
 // the policy and its target deployment, then runs actuate and updateStatus.
-func (c *Controller) handleRecommendation(resp *pb.ArbitratedRecommendationsEvent) error {
+func (c *Controller) handleRecommendation(ctx context.Context, resp *pb.ArbitratedRecommendationsEvent) error {
 	id := policy.IDFromProto(resp.GetId())
 
 	policy, err := c.policiesLister.ScalingPolicies(id.Namespace).Get(id.Name)
@@ -197,7 +201,7 @@ func (c *Controller) handleRecommendation(resp *pb.ArbitratedRecommendationsEven
 		return fmt.Errorf("no cached selector for policy; it has not been reconciled yet")
 	}
 
-	target, err := c.getTargetState(policy)
+	target, err := c.getTargetState(ctx, policy)
 	if err != nil {
 		return err
 	}
@@ -212,13 +216,13 @@ func (c *Controller) handleRecommendation(resp *pb.ArbitratedRecommendationsEven
 
 	if recResp.HasRecommendation() {
 		c.state.setRecommendation(id, recResp.GetRecommendation())
-		if err := c.actuate(policy, target, selector, recResp.GetRecommendation()); err != nil {
+		if err := c.actuate(ctx, policy, target, selector, recResp.GetRecommendation()); err != nil {
 			return fmt.Errorf("actuating: %w", err)
 		}
 	} else {
 		c.state.setRecommendation(id, nil)
 	}
-	return c.updateStatus(policy, target, selector, recResp)
+	return c.updateStatus(ctx, policy, target, selector, recResp)
 }
 
 // targetState holds the selector and replica count of the workload targeted by
@@ -238,10 +242,10 @@ func isDaemonSetRef(ref xasv1.CrossVersionObjectReference) bool {
 // getTargetState fetches the selector and current replica count of the target
 // workload. DaemonSets do not expose a /scale subresource, so they are read
 // directly via the AppsV1 client.
-func (c *Controller) getTargetState(policy *xasv1.ScalingPolicy) (*targetState, error) {
+func (c *Controller) getTargetState(ctx context.Context, policy *xasv1.ScalingPolicy) (*targetState, error) {
 	ref := policy.Spec.ScaleTargetRef
 	if isDaemonSetRef(ref) {
-		ds, err := c.kubeclientset.AppsV1().DaemonSets(policy.Namespace).Get(context.TODO(), ref.Name, metav1.GetOptions{})
+		ds, err := c.kubeclientset.AppsV1().DaemonSets(policy.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
 		if err != nil {
 			return nil, fmt.Errorf("getting DaemonSet %s: %w", ref.Name, err)
 		}
@@ -264,7 +268,7 @@ func (c *Controller) getTargetState(policy *xasv1.ScalingPolicy) (*targetState, 
 		return nil, fmt.Errorf("resolving scale target: %w", err)
 	}
 	sc, err := c.scaleClient.Scales(policy.Namespace).
-		Get(context.TODO(), targetResource, ref.Name, metav1.GetOptions{})
+		Get(ctx, targetResource, ref.Name, metav1.GetOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("getting scale for %s %s: %w", targetResource, ref.Name, err)
 	}
@@ -296,37 +300,42 @@ func (c *Controller) scaleTargetResource(ref xasv1.CrossVersionObjectReference) 
 	return mapping.Resource.GroupResource(), nil
 }
 
-func (c *Controller) runWorker() {
-	for c.processNextWorkItem() {
+func (c *Controller) runWorker(ctx context.Context) {
+	for c.processNextWorkItem(ctx) {
 	}
 }
 
-func (c *Controller) processNextWorkItem() bool {
+func (c *Controller) processNextWorkItem(ctx context.Context) bool {
 	id, shutdown := c.workqueue.Get()
 	if shutdown {
 		return false
 	}
 	defer c.workqueue.Done(id)
 
-	if err := c.syncHandler(id); err != nil {
+	policyCtx := log.CtxWithAttrs(ctx, policy.LogAttr(id))
+	if err := c.syncHandler(policyCtx, id); err != nil {
+		if ctx.Err() != nil {
+			return false
+		}
 		c.workqueue.AddRateLimited(id)
-		utilruntime.HandleError(fmt.Errorf("error syncing '%s': %w, requeuing", id, err))
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey)).
+			ErrorContext(policyCtx, "Failed to sync policy, requeuing", log.ErrAttr(err))
 		return true
 	}
 	c.workqueue.Forget(id)
 	return true
 }
 
-func (c *Controller) syncHandler(id policy.ID) error {
+func (c *Controller) syncHandler(ctx context.Context, id policy.ID) error {
 	policy, err := c.policiesLister.ScalingPolicies(id.Namespace).Get(id.Name)
 	if err != nil {
 		if errors.IsNotFound(err) {
-			return c.reconcileDelete(id)
+			return c.reconcileDelete(ctx, id)
 		}
 		return err
 	}
 
-	return c.reconcilePolicy(policy)
+	return c.reconcilePolicy(ctx, policy)
 }
 
 // validateReferences returns an error if a policy refers to unknown
@@ -345,26 +354,26 @@ func (c *Controller) validateReferences(p *xasv1.ScalingPolicy) error {
 	return nil
 }
 
-func (c *Controller) reconcileDelete(id policy.ID) error {
-	slog.Info("Policy deleted in K8s, syncing deletion to Server", "policy", id)
+func (c *Controller) reconcileDelete(ctx context.Context, id policy.ID) error {
+	slog.InfoContext(ctx, "Policy deleted in K8s, syncing deletion to Server")
 	c.state.delete(id)
 	req := pb.DeletePolicyRequest_builder{
 		Id: id.Proto(),
 	}.Build()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	deleteCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	_, err := c.grpcClient.DeletePolicy(ctx, req)
+	_, err := c.grpcClient.DeletePolicy(deleteCtx, req)
 	return err
 }
 
-func (c *Controller) reconcilePolicy(policy *xasv1.ScalingPolicy) error {
+func (c *Controller) reconcilePolicy(ctx context.Context, policy *xasv1.ScalingPolicy) error {
 	// Check for deletion
 	if !policy.ObjectMeta.DeletionTimestamp.IsZero() {
 		// The object is being deleted
 		if containsString(policy.ObjectMeta.Finalizers, xasFinalizer) {
 			// our finalizer is present, so lets handle any external dependency
-			if err := c.reconcileDelete(c.policyIDOf(policy)); err != nil {
+			if err := c.reconcileDelete(ctx, c.policyIDOf(policy)); err != nil {
 				// if fail to delete the external dependency here, return with error
 				// so that it can be retried
 				return err
@@ -372,7 +381,7 @@ func (c *Controller) reconcilePolicy(policy *xasv1.ScalingPolicy) error {
 
 			// remove our finalizer from the list and update it.
 			policy.ObjectMeta.Finalizers = removeString(policy.ObjectMeta.Finalizers, xasFinalizer)
-			if _, err := c.xasclientset.XASV1().ScalingPolicies(policy.Namespace).Update(context.TODO(), policy, metav1.UpdateOptions{}); err != nil {
+			if _, err := c.xasclientset.XASV1().ScalingPolicies(policy.Namespace).Update(ctx, policy, metav1.UpdateOptions{}); err != nil {
 				return err
 			}
 		}
@@ -382,7 +391,7 @@ func (c *Controller) reconcilePolicy(policy *xasv1.ScalingPolicy) error {
 	// Add finalizer if missing
 	if !containsString(policy.ObjectMeta.Finalizers, xasFinalizer) {
 		policy.ObjectMeta.Finalizers = append(policy.ObjectMeta.Finalizers, xasFinalizer)
-		if _, err := c.xasclientset.XASV1().ScalingPolicies(policy.Namespace).Update(context.TODO(), policy, metav1.UpdateOptions{}); err != nil {
+		if _, err := c.xasclientset.XASV1().ScalingPolicies(policy.Namespace).Update(ctx, policy, metav1.UpdateOptions{}); err != nil {
 			return err
 		}
 	}
@@ -390,12 +399,13 @@ func (c *Controller) reconcilePolicy(policy *xasv1.ScalingPolicy) error {
 	// 0. Warn about unknown recommenders or metric providers.
 	if err := c.validateReferences(policy); err != nil {
 		// TODO: Update status with validation error condition
-		slog.Error("Validation failed for policy", "namespace", policy.Namespace, "name", policy.Name, "error", err)
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey)).
+			WarnContext(ctx, "Validation failed for policy", log.ErrAttr(err))
 		return nil // Do not retry until policy is updated
 	}
 
 	// 1. Get the target workload's selector and cache it.
-	target, err := c.getTargetState(policy)
+	target, err := c.getTargetState(ctx, policy)
 	if err != nil {
 		return err
 	}
@@ -403,14 +413,20 @@ func (c *Controller) reconcilePolicy(policy *xasv1.ScalingPolicy) error {
 	c.state.setSelector(c.policyIDOf(policy), selector)
 
 	// 2. Push Policy to Server
-	if err := c.pushPolicy(policy, selector); err != nil {
-		slog.Error("Failed to push policy to server", "error", err)
+	if err := c.pushPolicy(ctx, policy, selector); err != nil {
+		if ctx.Err() == nil {
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey)).
+				ErrorContext(ctx, "Failed to push policy to xAS Server", log.ErrAttr(err))
+		}
 		return nil
 	}
 
 	// 3. Sync Workload State to Server
-	if err := c.syncWorkload(policy, selector); err != nil {
-		slog.Error("Failed to sync workload", "error", err)
+	if err := c.syncWorkload(ctx, policy, selector); err != nil {
+		if ctx.Err() == nil {
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey)).
+				ErrorContext(ctx, "Failed to sync workload", log.ErrAttr(err))
+		}
 		return nil
 	}
 	return nil
@@ -420,27 +436,28 @@ func (c *Controller) reconcilePolicy(policy *xasv1.ScalingPolicy) error {
 // horizontal scaling via the /scale subresource, in-place vertical scaling via
 // the pod /resize subresource, and the eviction fallback for infeasible
 // resizes when configured by the policy.
-func (c *Controller) actuate(policy *xasv1.ScalingPolicy, target *targetState, selector string, rec *pb.Recommendation) error {
-	deploymentName := target.name
+func (c *Controller) actuate(ctx context.Context, policy *xasv1.ScalingPolicy, target *targetState, selector string, rec *pb.Recommendation) error {
+	workloadRef := log.KRef(policy.Namespace, target.name)
 	currentReplicas := target.currentReplicas
-	slog.Info("Recommendation", "deployment", deploymentName, "replicas", proto.ValueOrNil(rec.HasReplicas(), rec.GetReplicas), "currentReplicas", currentReplicas)
+	slog.DebugContext(ctx, "Applying recommendation", "workload", workloadRef, "replicas", proto.ValueOrNil(rec.HasReplicas(), rec.GetReplicas), "currentReplicas", currentReplicas)
 
 	// If there's a horizontal recommendation, and it differs from the workload's current value, actuate.
 	if rec.HasReplicas() && currentReplicas != rec.GetReplicas() {
 		if target.scale == nil {
-			slog.Warn("Skipping horizontal scaling for target without /scale subresource", "workload", deploymentName, "kind", policy.Spec.ScaleTargetRef.Kind)
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey)).
+				WarnContext(ctx, "Skipping horizontal scaling for target without /scale subresource", "workload", workloadRef, "kind", policy.Spec.ScaleTargetRef.Kind)
 		} else {
-			slog.Info("SCALING", "deployment", deploymentName, "from", currentReplicas, "to", rec.GetReplicas())
+			slog.InfoContext(ctx, "Scaling workload", "workload", workloadRef, "from", currentReplicas, "to", rec.GetReplicas())
 			scaleCopy := target.scale.DeepCopy()
 			scaleCopy.Spec.Replicas = rec.GetReplicas()
 			if _, err := c.scaleClient.Scales(policy.Namespace).
-				Update(context.TODO(), target.targetResource, scaleCopy, metav1.UpdateOptions{}); err != nil {
+				Update(ctx, target.targetResource, scaleCopy, metav1.UpdateOptions{}); err != nil {
 				return err
 			}
 		}
 	}
 
-	c.actuateVertical(policy, selector, rec)
+	c.actuateVertical(ctx, policy, selector, rec)
 
 	return nil
 }
@@ -448,7 +465,7 @@ func (c *Controller) actuate(policy *xasv1.ScalingPolicy, target *targetState, s
 // updateStatus populates the ScalingPolicy status from the target workload's
 // state and the server's recommendation response, then persists it via
 // UpdateStatus.
-func (c *Controller) updateStatus(policy *xasv1.ScalingPolicy, target *targetState, selector string, resp *pb.ArbitratedRecommendation) error {
+func (c *Controller) updateStatus(ctx context.Context, policy *xasv1.ScalingPolicy, target *targetState, selector string, resp *pb.ArbitratedRecommendation) error {
 	rec := resp.GetRecommendation()
 	policyCopy := policy.DeepCopy()
 	policyCopy.Status.CurrentReplicas = target.currentReplicas
@@ -511,11 +528,11 @@ func (c *Controller) updateStatus(policy *xasv1.ScalingPolicy, target *targetSta
 		}
 	}
 
-	_, err := c.xasclientset.XASV1().ScalingPolicies(policy.Namespace).UpdateStatus(context.TODO(), policyCopy, metav1.UpdateOptions{})
+	_, err := c.xasclientset.XASV1().ScalingPolicies(policy.Namespace).UpdateStatus(ctx, policyCopy, metav1.UpdateOptions{})
 	return err
 }
 
-func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
+func (c *Controller) pushPolicy(ctx context.Context, p *xasv1.ScalingPolicy, selector string) error {
 	gv := p.Spec.ScaleTargetRef.APIVersion
 	var group, version string
 	if strings.Contains(gv, "/") {
@@ -592,14 +609,14 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 		}.Build())
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	pushCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 	policyId := c.policyIDOf(p).Proto()
 	getPoliciesReq := pb.GetPolicyRequest_builder{
 		Id: policyId,
 	}.Build()
 
-	sp, err := c.grpcClient.GetPolicy(ctx, getPoliciesReq)
+	sp, err := c.grpcClient.GetPolicy(pushCtx, getPoliciesReq)
 	if err != nil && status.Code(err) != codes.NotFound {
 		return fmt.Errorf("unable to get policy: %w", err)
 	}
@@ -640,7 +657,7 @@ func (c *Controller) pushPolicy(p *xasv1.ScalingPolicy, selector string) error {
 		AllowMissing: new(true),
 	}.Build()
 
-	_, err = c.grpcClient.UpdatePolicy(ctx, updatePolicyRequest)
+	_, err = c.grpcClient.UpdatePolicy(pushCtx, updatePolicyRequest)
 	return err
 }
 
@@ -676,7 +693,7 @@ func (c *Controller) enqueuePolicy(obj interface{}) {
 	}
 	accessor, err := meta.Accessor(obj)
 	if err != nil {
-		utilruntime.HandleError(fmt.Errorf("cannot enqueue object %#v: %w", obj, err))
+		log.OnceEvery(10*time.Minute).Error("Cannot enqueue object", "object", fmt.Sprintf("%T", obj), log.ErrAttr(err))
 		return
 	}
 	c.workqueue.Add(policy.ID{Cluster: c.clusterName, Namespace: accessor.GetNamespace(), Name: accessor.GetName()})
@@ -686,13 +703,13 @@ func (c *Controller) enqueuePolicy(obj interface{}) {
 // re-arms a timer after each run, rather than using a ticker, so that a
 // reloaded interval takes effect.
 func (c *Controller) runPoller(ctx context.Context) {
-	c.poller()
+	c.poller(ctx)
 	timer := time.NewTimer(c.cfg.PollInterval())
 	defer timer.Stop()
 	for {
 		select {
 		case <-timer.C:
-			c.poller()
+			c.poller(ctx)
 			timer.Reset(c.cfg.PollInterval())
 		case <-ctx.Done():
 			return
@@ -700,10 +717,11 @@ func (c *Controller) runPoller(ctx context.Context) {
 	}
 }
 
-func (c *Controller) poller() {
+func (c *Controller) poller(ctx context.Context) {
 	allPolicies, err := c.policiesLister.List(labels.Everything())
 	if err != nil {
-		utilruntime.HandleError(err)
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey)).
+			ErrorContext(ctx, "Failed to list policies", log.ErrAttr(err))
 		return
 	}
 
@@ -712,9 +730,9 @@ func (c *Controller) poller() {
 	}
 }
 
-func (c *Controller) syncWorkload(policy *xasv1.ScalingPolicy, selector string) error {
+func (c *Controller) syncWorkload(ctx context.Context, policy *xasv1.ScalingPolicy, selector string) error {
 	// 1. List Pods
-	pods, err := c.kubeclientset.CoreV1().Pods(policy.Namespace).List(context.TODO(), metav1.ListOptions{LabelSelector: selector})
+	pods, err := c.kubeclientset.CoreV1().Pods(policy.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector})
 	if err != nil {
 		return err
 	}
@@ -734,10 +752,10 @@ func (c *Controller) syncWorkload(policy *xasv1.ScalingPolicy, selector string) 
 		Workload: workload,
 	}.Build()
 
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	syncCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	_, err = c.grpcClient.UpdateWorkload(ctx, req)
+	_, err = c.grpcClient.UpdateWorkload(syncCtx, req)
 	return err
 }
 

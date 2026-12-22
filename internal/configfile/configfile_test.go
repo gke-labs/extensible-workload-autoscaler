@@ -1,10 +1,8 @@
 package configfile
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,6 +14,7 @@ import (
 
 	// Any message works: the tests use PolicyId for its string fields.
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/logtest"
 )
 
 // validate rejects the name "invalid".
@@ -174,21 +173,20 @@ func TestReloadFollowsConfigMapSwap(t *testing.T) {
 }
 
 func TestParseWarnsAboutUnknownFields(t *testing.T) {
-	var logs bytes.Buffer
-	defer slog.SetDefault(slog.Default())
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	logs, cancel := logtest.InitRecording()
+	defer cancel()
 
 	if _, err := Parse([]byte("name: web\n"), validate); err != nil {
 		t.Fatalf("Parse() = %v", err)
 	}
-	if logs.Len() != 0 {
-		t.Errorf("Parse() of known fields logged %q, want nothing", logs.String())
+	if got := logs.Lines(); len(got) != 0 {
+		t.Errorf("Parse() of known fields logged %q, want nothing", got)
 	}
 	if _, err := Parse([]byte("name: web\nnope: 1\n"), validate); err != nil {
 		t.Fatalf("Parse() = %v", err)
 	}
-	if !strings.Contains(logs.String(), "nope") {
-		t.Errorf("Parse() logged %q, want a warning about nope", logs.String())
+	if got := strings.Join(logs.Lines(), "\n"); !strings.Contains(got, "nope") {
+		t.Errorf("Parse() logged %q, want a warning about nope", got)
 	}
 }
 

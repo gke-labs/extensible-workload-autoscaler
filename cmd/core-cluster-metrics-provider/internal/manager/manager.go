@@ -5,7 +5,6 @@ package manager
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"sync"
@@ -18,6 +17,8 @@ import (
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/exporter"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/throttle"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 	xasinformers "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/informers/externalversions/xas/v1"
 	xaslisters "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/listers/xas/v1"
@@ -120,6 +121,7 @@ func newManager(
 // Run starts the policy sync loop and single-threaded reconciliation worker,
 // blocking until ctx is cancelled and all active scrapers have exited.
 func (m *Manager) Run(ctx context.Context) {
+	ctx = log.CtxWithAttrs(ctx, log.ClusterAttr(m.options.ClusterName))
 	var loopsWG sync.WaitGroup
 
 	// Periodic policy sync & heartbeat: enqueues reconcileKey immediately and
@@ -217,7 +219,8 @@ func (m *Manager) processNextWorkItem(ctx context.Context) bool {
 		if ctx.Err() != nil {
 			return false
 		}
-		slog.Error("Error reconciling metric scrapers", "error", err)
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey)).
+			ErrorContext(ctx, "Error reconciling metric scrapers", log.ErrAttr(err))
 		m.reconcileFailing.Store(true)
 		m.queue.AddRateLimited(key)
 		return true

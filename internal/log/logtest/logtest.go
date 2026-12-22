@@ -19,10 +19,11 @@ type CancelFunc func()
 
 // InitRecording initializes a logger that writes to a buffer. Returns a
 // cancel function that restores the previous logger.
-func InitRecording() (*LogBuffer, CancelFunc) {
+func InitRecording(opts ...log.InitOption) (*LogBuffer, CancelFunc) {
 	previousLogger := slog.Default()
 	logBuffer := &LogBuffer{buf: bytes.NewBuffer([]byte{})}
-	log.Init(log.WithWriter(logBuffer))
+	allOpts := append(append([]log.InitOption(nil), opts...), log.WithWriter(logBuffer))
+	log.Init(allOpts...)
 	return logBuffer, func() { slog.SetDefault(previousLogger) }
 }
 

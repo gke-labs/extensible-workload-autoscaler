@@ -71,7 +71,7 @@ func TestBuildReceivers(t *testing.T) {
 	}}
 
 	got := make(map[string][]string) // URL -> "policy/metric" of each use
-	for tg, uses := range p.buildReceivers([]*groupedPolicy{polA, polB}) {
+	for tg, uses := range p.buildReceivers(t.Context(), []*groupedPolicy{polA, polB}) {
 		for _, u := range uses {
 			got[tg.url] = append(got[tg.url], u.policy.Name+"/"+u.def.GetName())
 		}
@@ -102,7 +102,7 @@ func TestClassScrapeInterval(t *testing.T) {
 		{name: "below_minimum", config: map[string]string{"scrapeInterval": "100ms"}, want: minScrapeInterval},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := classScrapeInterval(testClass("c", "Prometheus", tc.config)); got != tc.want {
+			if got := classScrapeInterval(t.Context(), testClass("c", "Prometheus", tc.config)); got != tc.want {
 				t.Errorf("classScrapeInterval() = %v, want %v", got, tc.want)
 			}
 		})
@@ -126,7 +126,7 @@ func TestBuildReceiversInterval(t *testing.T) {
 	}}
 
 	got := make(map[string]time.Duration) // URL -> interval
-	for tg := range p.buildReceivers([]*groupedPolicy{pol}) {
+	for tg := range p.buildReceivers(t.Context(), []*groupedPolicy{pol}) {
 		got[tg.url] = tg.interval
 	}
 	want := map[string]time.Duration{
@@ -186,7 +186,7 @@ b 2
 // scrapeAll builds the receivers of the policies and scrapes each target once,
 // as their goroutines do on a tick, returning the batches of each policy.
 func scrapeAll(t *testing.T, p *CoreNodeMetricsProvider, policies []*groupedPolicy) map[*groupedPolicy][]*pb.MetricBatch {
-	rcv := p.buildReceivers(policies)
+	rcv := p.buildReceivers(t.Context(), policies)
 	p.receivers.Store(&rcv)
 	all := make(map[*groupedPolicy][]*pb.MetricBatch)
 	for tg := range rcv {

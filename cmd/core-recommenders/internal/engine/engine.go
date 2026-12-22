@@ -17,6 +17,8 @@ import (
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/perpodvertical"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-recommenders/internal/vpa"
 	xasgrpc "github.com/gke-labs/extensible-workload-autoscaler/internal/grpc"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/throttle"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 	listers "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/listers/xas/v1"
 )
@@ -70,7 +72,7 @@ type Engine struct {
 func NewEngine(cfg Config, recommenderClassLister listers.RecommenderClassLister, serverAddress, clusterName string) *Engine {
 	conn, err := grpc.NewClient(serverAddress, grpc.WithTransportCredentials(insecure.NewCredentials()))
 	if err != nil {
-		slog.Error("did not connect", "error", err)
+		slog.Error("Failed to connect to xAS Server", log.ErrAttr(err))
 		os.Exit(1)
 	}
 	client := pb.NewXASServerClient(conn)
@@ -93,6 +95,7 @@ func NewEngine(cfg Config, recommenderClassLister listers.RecommenderClassLister
 
 func (e *Engine) Run(ctx context.Context) {
 	defer e.grpcConn.Close()
+	ctx = log.CtxWithAttrs(ctx, log.ClusterAttr(e.clusterName))
 	// A timer re-armed after each tick, rather than a ticker, so that a
 	// reloaded interval takes effect.
 	timer := time.NewTimer(e.cfg.TickInterval())
@@ -124,12 +127,14 @@ func (e *Engine) Run(ctx context.Context) {
 func (e *Engine) handleControlMetricsUpdate(ctx context.Context, metric *pb.ControlMetricsEvent) {
 	id := policy.IDFromProto(metric.GetId())
 	if id.Cluster != e.clusterName {
-		slog.Error("Received metrics from another cluster", "unexpected_cluster_name", id.Cluster)
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs("unexpectedCluster")).
+			ErrorContext(ctx, "Received metrics from another cluster", "unexpectedCluster", id.Cluster)
 		return
 	}
+	policyCtx := log.CtxWithAttrs(ctx, policy.LogAttr(id))
 	ps, ok := e.state[id]
 	if !ok {
-		slog.Debug("Ignoring the metrics of an unknown policy", "policy", metric.GetId().GetName())
+		slog.DebugContext(policyCtx, "Ignoring metrics of an unknown policy")
 		return
 	}
 	policy, workload := ps.policy, ps.workload
@@ -140,7 +145,8 @@ func (e *Engine) handleControlMetricsUpdate(ctx context.Context, metric *pb.Cont
 		recName := def.GetName()
 		rec, err := e.recommenderFor(def.GetRecommender())
 		if err != nil {
-			slog.Warn("RecommenderClass not found for policy", "recommender", def.GetRecommender(), "policy", policy.GetId().GetName(), "error", err)
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, "recommender", "recommenderClass")).
+				WarnContext(policyCtx, "RecommenderClass not found for policy", "recommender", recName, "recommenderClass", def.GetRecommender(), log.ErrAttr(err))
 			continue
 		}
 		// Recommenders that own no metric have no entry: ownedMetrics is nil.
@@ -150,9 +156,9 @@ func (e *Engine) handleControlMetricsUpdate(ctx context.Context, metric *pb.Cont
 		}
 	}
 
-	slog.Debug("Recommendations generated", "policy", policy.GetId().GetName(), "count", len(recommendations))
+	slog.DebugContext(policyCtx, "Recommendations generated", "count", len(recommendations))
 	if len(recommendations) > 0 {
-		e.pushRecommendations(ctx, policy, recommendations)
+		e.pushRecommendations(policyCtx, policy, recommendations)
 	}
 }
 
@@ -160,19 +166,24 @@ func (e *Engine) handleControlMetricsUpdate(ctx context.Context, metric *pb.Cont
 // [PeriodicRecommender.PeriodicRecommend]. Policies that are no longer listed,
 // or that can't be processed, are dropped from the state.
 func (e *Engine) Tick(ctx context.Context) {
-	policies, err := e.fetchPolicies()
+	policies, err := e.fetchPolicies(ctx)
 	if err != nil {
-		slog.Error("Error fetching policies", "error", err)
+		if ctx.Err() == nil {
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey)).
+				ErrorContext(ctx, "Failed to fetch policies", log.ErrAttr(err))
+		}
 		return
 	}
 	state := make(State, len(policies))
 	for _, p := range policies {
 		id := policy.IDFromProto(p.GetId())
 		if id.Cluster != e.clusterName {
-			slog.Error("Received a policy from another cluster", "unexpected_cluster_name", id.Cluster)
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs("unexpectedCluster")).
+				ErrorContext(ctx, "Received policy from another cluster", "unexpectedCluster", id.Cluster)
 			continue
 		}
-		if ps := e.processPolicy(p); ps != nil {
+		policyCtx := log.CtxWithAttrs(ctx, policy.LogAttr(id))
+		if ps := e.processPolicy(policyCtx, p); ps != nil {
 			state[id] = ps
 		}
 	}
@@ -183,10 +194,11 @@ func (e *Engine) Tick(ctx context.Context) {
 // periodicRun calls [PeriodicRecommender.PeriodicRecommend] on every
 // recommender that implements [PeriodicRecommender].
 func (e *Engine) periodicRun(ctx context.Context) {
-	for _, ps := range e.state {
-		policy := ps.policy
+	for id, ps := range e.state {
+		pol := ps.policy
+		policyCtx := log.CtxWithAttrs(ctx, policy.LogAttr(id))
 		var recommendations []namedRecommendation
-		for _, def := range policy.GetScaling() {
+		for _, def := range pol.GetScaling() {
 			rec, err := e.recommenderFor(def.GetRecommender())
 			if err != nil {
 				continue
@@ -200,8 +212,8 @@ func (e *Engine) periodicRun(ctx context.Context) {
 			}
 		}
 		if len(recommendations) > 0 {
-			slog.Debug("Periodic recommendations generated", "policy", policy.GetId().GetName(), "count", len(recommendations))
-			e.pushRecommendations(ctx, policy, recommendations)
+			slog.DebugContext(policyCtx, "Periodic recommendations generated", "count", len(recommendations))
+			e.pushRecommendations(policyCtx, pol, recommendations)
 		}
 	}
 }
@@ -210,38 +222,44 @@ func (e *Engine) periodicRun(ctx context.Context) {
 // metrics they own on the policy and reads the policy's workload. It returns
 // nil if the policy is to be skipped: a recommender is misconfigured (see
 // MetricsOwner) or the workload can't be read.
-func (e *Engine) processPolicy(policy *pb.Policy) *PolicyState {
+func (e *Engine) processPolicy(ctx context.Context, policy *pb.Policy) *PolicyState {
 	// Make sure the metrics owned by our recommenders are registered on the
 	// policy, so the providers collect them before we read them back.
-	policy, err := e.syncRecommenderMetrics(policy)
+	policy, err := e.syncRecommenderMetrics(ctx, policy)
 	if err != nil {
-		slog.Error("Failed to sync recommender metrics", "policy", policy.GetId().String(), "error", err)
+		if ctx.Err() == nil {
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey)).
+				ErrorContext(ctx, "Failed to sync recommender metrics", log.ErrAttr(err))
+		}
 		return nil
 	}
 
-	workload, err := e.fetchWorkload(policy.GetId().GetNamespace(), policy.GetId().GetName())
+	workload, err := e.fetchWorkload(ctx, policy.GetId().GetNamespace(), policy.GetId().GetName())
 	if err != nil {
-		slog.Error("Failed to fetch the workload", "policy", policy.GetId().GetName(), "error", err)
+		if ctx.Err() == nil {
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey)).
+				ErrorContext(ctx, "Failed to fetch workload", log.ErrAttr(err))
+		}
 		return nil
 	}
 	return &PolicyState{policy: policy, workload: workload}
 }
 
-func (e *Engine) fetchPolicies() ([]*pb.Policy, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (e *Engine) fetchPolicies(ctx context.Context) ([]*pb.Policy, error) {
+	fetchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	req := pb.ListPoliciesRequest_builder{ClusterName: new(e.clusterName)}.Build()
-	return xasgrpc.ListAllPages(ctx, req, e.client.ListPolicies, (*pb.ListPoliciesResponse).GetPolicies)
+	return xasgrpc.ListAllPages(fetchCtx, req, e.client.ListPolicies, (*pb.ListPoliciesResponse).GetPolicies)
 }
 
 // fetchWorkload reads the workload of a policy: its pods and their current
 // requests, as last reported by the controller.
-func (e *Engine) fetchWorkload(ns, name string) (*pb.Workload, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+func (e *Engine) fetchWorkload(ctx context.Context, ns, name string) (*pb.Workload, error) {
+	fetchCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	return e.client.GetWorkload(ctx, pb.GetWorkloadRequest_builder{
+	return e.client.GetWorkload(fetchCtx, pb.GetWorkloadRequest_builder{
 		Id: pb.PolicyId_builder{ClusterName: new(e.clusterName), Namespace: new(ns), Name: new(name)}.Build(),
 	}.Build())
 }
@@ -252,7 +270,7 @@ type namedRecommendation struct {
 }
 
 func (e *Engine) pushRecommendations(ctx context.Context, policy *pb.Policy, recommendations []namedRecommendation) {
-	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	pushCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	for _, r := range recommendations {
@@ -262,11 +280,12 @@ func (e *Engine) pushRecommendations(ctx context.Context, policy *pb.Policy, rec
 			Recommendation:  r.recommendation,
 		}.Build()
 		if r.recommendation != nil && r.recommendation.HasReplicas() {
-			slog.Debug("Pushing workload replicas recommendation", "policy", policy.GetId().GetName(), "recommender", r.name, "desired", r.recommendation.GetReplicas())
+			slog.DebugContext(ctx, "Pushing workload replicas recommendation", "recommender", r.name, "desired", r.recommendation.GetReplicas())
 		}
-		_, err := e.client.UpdateRecommenderState(ctx, req)
-		if err != nil {
-			slog.Error("Failed to push recommendation", "policy", policy.GetId().GetName(), "recommender", r.name, "error", err)
+		_, err := e.client.UpdateRecommenderState(pushCtx, req)
+		if err != nil && ctx.Err() == nil {
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, "recommender")).
+				ErrorContext(ctx, "Failed to push recommendation", "recommender", r.name, log.ErrAttr(err))
 		}
 	}
 }

@@ -34,9 +34,10 @@ func main() {
 	configPath := flag.String("config", "", "Path to the config file (YAML or JSON). Required.")
 	flag.Parse()
 
+	log.Init()
 	conf, err := config.Load(*configPath)
 	if err != nil {
-		slog.Error("Error loading the config", "error", err)
+		slog.Error("Error loading the config", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
@@ -59,19 +60,19 @@ func main() {
 		cfg, err = rest.InClusterConfig()
 	}
 	if err != nil {
-		slog.Error("Error building kubeconfig", "error", err)
+		slog.Error("Error building kubeconfig", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
 	kubeClient, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
-		slog.Error("Error building kubernetes clientset", "error", err)
+		slog.Error("Error building kubernetes clientset", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
 	xasClient, err := clientset.NewForConfig(cfg)
 	if err != nil {
-		slog.Error("Error building xas clientset", "error", err)
+		slog.Error("Error building xas clientset", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
@@ -82,7 +83,7 @@ func main() {
 	mapper := restmapper.NewDeferredDiscoveryRESTMapper(cachedDiscovery)
 	scaleClient, err := scale.NewForConfig(cfg, mapper, dynamic.LegacyAPIPathResolverFunc, scale.NewDiscoveryScaleKindResolver(cachedDiscovery))
 	if err != nil {
-		slog.Error("Error building scale client", "error", err)
+		slog.Error("Error building scale client", log.ErrAttr(err))
 		os.Exit(1)
 	}
 
@@ -116,7 +117,7 @@ func main() {
 		go func() {
 			slog.Info("Starting mutating admission webhook server", "addr", webhook.GetBindAddress())
 			if err := srv.ListenAndServeTLS(webhook.GetCertFile(), webhook.GetKeyFile()); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				slog.Error("Webhook server failed", "error", err)
+				slog.Error("Webhook server failed", log.ErrAttr(err))
 			}
 		}()
 		go func() {
@@ -126,7 +127,7 @@ func main() {
 	}
 
 	if err = ctl.Run(2, ctx); err != nil {
-		slog.Error("Error running controller", "error", err)
+		slog.Error("Error running controller", log.ErrAttr(err))
 		os.Exit(1)
 	}
 }

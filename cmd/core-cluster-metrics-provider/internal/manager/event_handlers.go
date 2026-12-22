@@ -24,7 +24,7 @@ func (m *Manager) providerClassAdded(obj any) {
 	if !ok {
 		return
 	}
-	slog.Debug("MetricProviderClass added, scheduling reconcile", "class", class.Name)
+	slog.Debug("MetricProviderClass added, scheduling reconcile", "providerClass", class.Name)
 	m.enqueueReconcile()
 }
 
@@ -35,7 +35,7 @@ func (m *Manager) providerClassUpdated(oldObj, newObj any) {
 		return
 	}
 	if shouldReconcileClassUpdate(oldClass, newClass) {
-		slog.Debug("MetricProviderClass updated, scheduling reconcile", "class", newClass.Name)
+		slog.Debug("MetricProviderClass updated, scheduling reconcile", "providerClass", newClass.Name)
 		m.enqueueReconcile()
 	}
 }
@@ -45,7 +45,7 @@ func (m *Manager) providerClassDeleted(obj any) {
 	if !ok {
 		return
 	}
-	slog.Debug("MetricProviderClass deleted, scheduling reconcile", "class", class.Name)
+	slog.Debug("MetricProviderClass deleted, scheduling reconcile", "providerClass", class.Name)
 	m.enqueueReconcile()
 }
 

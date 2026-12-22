@@ -1,8 +1,6 @@
 package internal
 
 import (
-	"bytes"
-	"log/slog"
 	"strings"
 	"testing"
 	"time"
@@ -16,6 +14,7 @@ import (
 
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	xasv1 "github.com/gke-labs/extensible-workload-autoscaler/api/xas/v1"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/logtest"
 )
 
 func TestProcessKubeletMetric(t *testing.T) {
@@ -181,7 +180,7 @@ func TestProcessKubeletMetric(t *testing.T) {
 
 			// T0 (Initialization for Rate)
 			if tc.metrics2 != nil {
-				e.processKubeletMetric(pod, tc.def, map[string]*KubeletPodMetrics{"default/test-pod": tc.metrics1}, tc.class)
+				e.processKubeletMetric(t.Context(), pod, tc.def, map[string]*KubeletPodMetrics{"default/test-pod": tc.metrics1}, tc.class)
 			}
 
 			// T1 (Actual Check)
@@ -190,7 +189,7 @@ func TestProcessKubeletMetric(t *testing.T) {
 				finalMetrics = tc.metrics1
 			}
 
-			got := e.processKubeletMetric(pod, tc.def, map[string]*KubeletPodMetrics{"default/test-pod": finalMetrics}, tc.class)
+			got := e.processKubeletMetric(t.Context(), pod, tc.def, map[string]*KubeletPodMetrics{"default/test-pod": finalMetrics}, tc.class)
 
 			if diff := cmp.Diff(tc.want, got, protocmp.Transform(), protocmp.IgnoreDefaultScalars(), cmpopts.EquateApprox(0, 0.0001)); diff != "" {
 				t.Errorf("Mismatch (-want +got):\n%s", diff)
@@ -252,25 +251,23 @@ func TestKubeletNodeLabel(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			var logs bytes.Buffer
-			prev := slog.Default()
-			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-			t.Cleanup(func() { slog.SetDefault(prev) })
+			logs, restoreLogs := logtest.InitRecording()
+			t.Cleanup(restoreLogs)
 
 			def := pb.MetricDefinition_builder{
 				Name:     new("mem_bytes"),
 				Provider: new("kubelet"),
 				Params:   tc.params,
 			}.Build()
-			batches := newKubeletExporter(tc.nodeName).processKubeletMetric(pod, def, metrics, tc.class)
+			batches := newKubeletExporter(tc.nodeName).processKubeletMetric(t.Context(), pod, def, metrics, tc.class)
 			if len(batches) != 1 || len(batches[0].GetSamples()) != 1 {
 				t.Fatalf("processKubeletMetric() = %v, want 1 batch of 1 sample", batches)
 			}
 			if diff := cmp.Diff(tc.want, batches[0].GetSamples()[0].GetLabels(), cmpopts.EquateEmpty()); diff != "" {
 				t.Errorf("sample labels mismatch (-want +got):\n%s", diff)
 			}
-			if gotWarn := strings.Contains(logs.String(), "level=WARN"); gotWarn != tc.wantWarn {
-				t.Errorf("warn logged = %v, want %v; logs:\n%s", gotWarn, tc.wantWarn, logs.String())
+			if gotWarn := len(logs.MatchingLines(`"severity":"WARN"`)) > 0; gotWarn != tc.wantWarn {
+				t.Errorf("warn logged = %v, want %v; logs:\n%s", gotWarn, tc.wantWarn, strings.Join(logs.Lines(), "\n"))
 			}
 		})
 	}
@@ -301,11 +298,11 @@ func TestKubeletCPUUsageDistinctOwners(t *testing.T) {
 	}}}
 
 	e := newKubeletExporter("")
-	e.processKubeletMetric(pod, defA, scrape1, nil)
-	e.processKubeletMetric(pod, defB, scrape1, nil)
+	e.processKubeletMetric(t.Context(), pod, defA, scrape1, nil)
+	e.processKubeletMetric(t.Context(), pod, defB, scrape1, nil)
 
-	gotA := e.processKubeletMetric(pod, defA, scrape2, nil)
-	gotB := e.processKubeletMetric(pod, defB, scrape2, nil)
+	gotA := e.processKubeletMetric(t.Context(), pod, defA, scrape2, nil)
+	gotB := e.processKubeletMetric(t.Context(), pod, defB, scrape2, nil)
 
 	wantFor := func(owner string) []*pb.MetricBatch {
 		return []*pb.MetricBatch{pb.MetricBatch_builder{

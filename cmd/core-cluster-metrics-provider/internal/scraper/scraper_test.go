@@ -3,6 +3,7 @@ package scraper
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,6 +14,8 @@ import (
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/fetcher"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/fetcher/fetchertest"
 	"github.com/gke-labs/extensible-workload-autoscaler/cmd/core-cluster-metrics-provider/internal/model"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/logtest"
 )
 
 func TestNewValidation(t *testing.T) {
@@ -260,6 +263,50 @@ func TestScraperRun(t *testing.T) {
 		if after.GetCounter().GetValue() != before.GetCounter().GetValue() {
 			t.Errorf("ScrapesTotal error count incremented on export cancel: %v -> %v",
 				before.GetCounter().GetValue(), after.GetCounter().GetValue())
+		}
+	})
+
+	t.Run("throttles_fetch_errors_per_metric_with_context_attrs", func(t *testing.T) {
+		logs, restoreLogs := logtest.InitRecording()
+		t.Cleanup(restoreLogs)
+
+		f := fetchertest.NewFakeFetcher(fetcher.Type("log_throttle_test"), func(ctx context.Context) (model.MetricPoints, error) {
+			return nil, errors.New("backend down")
+		})
+		e := exportertest.NewFakeExporter(nil)
+
+		s, err := New(&Options{Period: time.Hour, Timeout: time.Second}, f, e)
+		if err != nil {
+			t.Fatalf("New() unexpected error: %v", err)
+		}
+
+		ctxQPS := log.CtxWithAttrs(t.Context(),
+			log.ClusterAttr("prod"),
+			log.PolicyAttr(log.KRef("app", "web")),
+			log.MetricAttr("qps"),
+			log.OwnerAttr("linear"),
+		)
+		ctxLat := log.CtxWithAttrs(t.Context(),
+			log.ClusterAttr("prod"),
+			log.PolicyAttr(log.KRef("app", "web")),
+			log.MetricAttr("latency"),
+		)
+
+		s.scrape(ctxQPS)
+		s.scrape(ctxQPS) // Throttled
+		s.scrape(ctxLat) // Different metric: logged
+
+		lines := logs.Lines()
+		if len(lines) != 2 {
+			t.Fatalf("Logged %d lines, want 2:\n%s", len(lines), strings.Join(lines, "\n"))
+		}
+		for _, want := range []string{`"severity":"ERROR"`, `"cluster":"prod"`, `"name":"web"`, `"namespace":"app"`, `"metric":"qps"`, `"metricOwner":"linear"`, "backend down"} {
+			if !strings.Contains(lines[0], want) {
+				t.Errorf("First log line = %q, want substring %q", lines[0], want)
+			}
+		}
+		if !strings.Contains(lines[1], `"metric":"latency"`) || strings.Contains(lines[1], `"metricOwner"`) {
+			t.Errorf("Second log line = %q, want metric latency without metricOwner", lines[1])
 		}
 	})
 }

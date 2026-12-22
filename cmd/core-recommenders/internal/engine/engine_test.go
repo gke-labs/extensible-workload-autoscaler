@@ -123,7 +123,7 @@ func TestProcessPolicy(t *testing.T) {
 		client := &recommendClient{workload: workload}
 		e := newTestEngine(t, client, map[string]string{"rec-class": "Plain"}, map[string]Recommender{"Plain": plainRecommender{}})
 
-		got := e.processPolicy(policy)
+		got := e.processPolicy(t.Context(), policy)
 
 		want := &PolicyState{policy: policy, workload: workload}
 		if diff := cmp.Diff(want, got, stateCmpOpts...); diff != "" {
@@ -136,7 +136,7 @@ func TestProcessPolicy(t *testing.T) {
 		rec := &owningRecommender{metrics: map[string][]*pb.MetricDefinition{"vpa": {cpuMetric("vpa")}}}
 		e := newTestEngine(t, client, map[string]string{"rec-class": "Owning"}, map[string]Recommender{"Owning": rec})
 
-		got := e.processPolicy(policy)
+		got := e.processPolicy(t.Context(), policy)
 
 		want := map[string]*pb.MetricDefinitionList{"vpa": pb.MetricDefinitionList_builder{Definitions: []*pb.MetricDefinition{cpuMetric("vpa")}}.Build()}
 		if diff := cmp.Diff(want, got.policy.GetRecommenderMetrics(), protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
@@ -148,7 +148,7 @@ func TestProcessPolicy(t *testing.T) {
 		client := &recommendClient{workloadErr: context.DeadlineExceeded}
 		e := newTestEngine(t, client, map[string]string{"rec-class": "Plain"}, map[string]Recommender{"Plain": plainRecommender{}})
 
-		if got := e.processPolicy(policy); got != nil {
+		if got := e.processPolicy(t.Context(), policy); got != nil {
 			t.Errorf("processPolicy() = %+v, want nil", got)
 		}
 	})
@@ -158,7 +158,7 @@ func TestProcessPolicy(t *testing.T) {
 		rec := &owningRecommender{errs: map[string]error{"vpa": errors.New("cpuMetric \"gauge\" is not a decaying distribution")}}
 		e := newTestEngine(t, client, map[string]string{"rec-class": "Owning"}, map[string]Recommender{"Owning": rec})
 
-		if got := e.processPolicy(policy); got != nil {
+		if got := e.processPolicy(t.Context(), policy); got != nil {
 			t.Errorf("processPolicy() = %+v, want nil", got)
 		}
 	})

@@ -24,6 +24,8 @@ import (
 	pb "github.com/gke-labs/extensible-workload-autoscaler/api/server/v1alpha"
 	xasv1 "github.com/gke-labs/extensible-workload-autoscaler/api/xas/v1"
 	xasgrpc "github.com/gke-labs/extensible-workload-autoscaler/internal/grpc"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/throttle"
 	"github.com/gke-labs/extensible-workload-autoscaler/internal/policy"
 	listers "github.com/gke-labs/extensible-workload-autoscaler/pkg/client/listers/xas/v1"
 )
@@ -125,6 +127,7 @@ func NewCoreNodeMetricsProvider(cfg Config, podLister corelisters.PodLister, pro
 // reconcile is requested, until the context is cancelled.
 func (a *CoreNodeMetricsProvider) Run(ctx context.Context) {
 	defer a.grpcConn.Close()
+	ctx = log.CtxWithAttrs(ctx, log.ClusterAttr(a.clusterName))
 
 	// The sender outlives the scrapers: on shutdown, the scrapers are
 	// stopped first, then the sender sends what they queued.
@@ -140,7 +143,7 @@ func (a *CoreNodeMetricsProvider) Run(ctx context.Context) {
 	}()
 
 	scrapers := newScraperSet(a.scrapeAndSend)
-	defer scrapers.stop()
+	defer scrapers.stop(ctx)
 
 	// A timer re-armed after each periodic reconcile, rather than a ticker,
 	// so that a reloaded interval takes effect.
@@ -148,7 +151,8 @@ func (a *CoreNodeMetricsProvider) Run(ctx context.Context) {
 	defer timer.Stop()
 	for {
 		if err := a.reconcile(ctx, scrapers); err != nil && ctx.Err() == nil {
-			slog.Error("Failed to reconcile the scrape targets", "error", err)
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey)).
+				ErrorContext(ctx, "Failed to reconcile scrape targets", log.ErrAttr(err))
 		}
 		select {
 		case <-ctx.Done():
@@ -210,7 +214,7 @@ func (a *CoreNodeMetricsProvider) ClassEventHandler() cache.ResourceEventHandler
 // node, and makes the scrapers match them. On error, the scrapers are left
 // unchanged.
 func (a *CoreNodeMetricsProvider) reconcile(ctx context.Context, scrapers *scraperSet) error {
-	slog.Debug("Reconciling scrape targets")
+	slog.DebugContext(ctx, "Reconciling scrape targets")
 
 	// 1. Get Policies from Server
 	listCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -222,16 +226,19 @@ func (a *CoreNodeMetricsProvider) reconcile(ctx context.Context, scrapers *scrap
 		return fmt.Errorf("listing policies: %w", err)
 	}
 
-	slog.Debug("Found policies", "count", len(pols))
+	slog.DebugContext(ctx, "Found policies", "count", len(pols))
 
 	// 2. Group the metrics of the providers this binary implements by policy.
 	var policies []*groupedPolicy
 	for _, pol := range pols {
+		policyCtx := log.CtxWithAttrs(ctx, policy.LogAttr(policy.IDFromProto(pol.GetId())))
 		var relevantMetrics []*pb.MetricDefinition
 		for _, m := range policy.MetricDefinitions(pol) {
 			class, err := a.providerLister.Get(m.GetProvider())
 			if err != nil {
-				slog.Warn("MetricProviderClass not found for metric", "class", m.GetProvider(), "metric", m.GetName())
+				metricCtx := log.CtxWithAttrs(policyCtx, log.MetricAttr(m.GetName()), log.OwnerAttr(m.GetOwner()))
+				log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, log.MetricKey, log.OwnerKey)).
+					WarnContext(metricCtx, "MetricProviderClass not found for metric", "providerClass", m.GetProvider())
 				continue
 			}
 			if class.Spec.Type == "Kubelet" || class.Spec.Type == "Prometheus" {
@@ -252,9 +259,11 @@ func (a *CoreNodeMetricsProvider) reconcile(ctx context.Context, scrapers *scrap
 	// is invalid is skipped: it must not prevent scraping the others.
 	var valid []*groupedPolicy
 	for _, pol := range policies {
-		pods, err := a.listPods(pol)
+		policyCtx := log.CtxWithAttrs(ctx, log.PolicyAttr(log.KRef(pol.Namespace, pol.Name)))
+		pods, err := a.listPods(policyCtx, pol)
 		if err != nil {
-			slog.Error("Failed to list the pods of policy", "namespace", pol.Namespace, "policy", pol.Name, "error", err)
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey)).
+				ErrorContext(policyCtx, "Failed to list pods for policy", log.ErrAttr(err))
 			continue
 		}
 		pol.Pods = pods
@@ -263,7 +272,7 @@ func (a *CoreNodeMetricsProvider) reconcile(ctx context.Context, scrapers *scrap
 
 	// 4. Publish the receivers of each target, then run one goroutine per
 	// target.
-	rcv := a.buildReceivers(valid)
+	rcv := a.buildReceivers(ctx, valid)
 	a.receivers.Store(&rcv)
 	scrapers.sync(ctx, slices.Collect(maps.Keys(rcv)))
 	return nil
@@ -279,7 +288,7 @@ type groupedPolicy struct {
 }
 
 // listPods returns the scrapable pods of a policy on this node.
-func (a *CoreNodeMetricsProvider) listPods(pol *groupedPolicy) ([]corev1.Pod, error) {
+func (a *CoreNodeMetricsProvider) listPods(ctx context.Context, pol *groupedPolicy) ([]corev1.Pod, error) {
 	selector, err := labels.Parse(pol.Selector)
 	if err != nil {
 		return nil, fmt.Errorf("parsing the selector %q: %w", pol.Selector, err)
@@ -288,7 +297,7 @@ func (a *CoreNodeMetricsProvider) listPods(pol *groupedPolicy) ([]corev1.Pod, er
 	if err != nil {
 		return nil, err
 	}
-	slog.Debug("Found pods for policy", "policy", pol.Name, "count", len(pods))
+	slog.DebugContext(ctx, "Found pods for policy", "count", len(pods))
 
 	var scrapable []corev1.Pod
 	for _, pod := range pods {
@@ -319,18 +328,20 @@ type target struct {
 }
 
 // classScrapeInterval returns the scrape interval of a class.
-func classScrapeInterval(class *xasv1.MetricProviderClass) time.Duration {
+func classScrapeInterval(ctx context.Context, class *xasv1.MetricProviderClass) time.Duration {
 	val, ok := class.Spec.Config[scrapeIntervalKey]
 	if !ok {
 		return defaultScrapeInterval
 	}
 	d, err := time.ParseDuration(val)
 	if err != nil {
-		slog.Warn("Invalid scrape interval of MetricProviderClass, using the default", "class", class.Name, "value", val, "default", defaultScrapeInterval, "error", err)
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, "providerClass")).
+			WarnContext(ctx, "Invalid scrape interval of MetricProviderClass, using the default", "providerClass", class.Name, "value", val, "default", defaultScrapeInterval, log.ErrAttr(err))
 		return defaultScrapeInterval
 	}
 	if d < minScrapeInterval {
-		slog.Warn("Scrape interval of MetricProviderClass below the minimum, using the minimum", "class", class.Name, "value", val, "minimum", minScrapeInterval)
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, "providerClass")).
+			WarnContext(ctx, "Scrape interval of MetricProviderClass below the minimum, using the minimum", "providerClass", class.Name, "value", val, "minimum", minScrapeInterval)
 		return minScrapeInterval
 	}
 	return d
@@ -353,15 +364,16 @@ type metricUse struct {
 // each pod, along with the metrics that read each. An endpoint read by
 // several metrics of the same exporter, of one or several policies, is a
 // single target, scraped at the scrape interval of its class.
-func (a *CoreNodeMetricsProvider) buildReceivers(policies []*groupedPolicy) receivers {
+func (a *CoreNodeMetricsProvider) buildReceivers(ctx context.Context, policies []*groupedPolicy) receivers {
 	rcv := make(receivers)
 	for _, pol := range policies {
+		policyCtx := log.CtxWithAttrs(ctx, log.PolicyAttr(log.KRef(pol.Namespace, pol.Name)))
 		for _, m := range pol.Metrics {
 			class, err := a.providerLister.Get(m.GetProvider())
 			if err != nil {
 				continue
 			}
-			interval := classScrapeInterval(class)
+			interval := classScrapeInterval(ctx, class)
 
 			switch class.Spec.Type {
 			case "Kubelet":
@@ -394,7 +406,9 @@ func (a *CoreNodeMetricsProvider) buildReceivers(policies []*groupedPolicy) rece
 				}
 
 			default:
-				slog.Warn("Unknown provider type for metric", "type", class.Spec.Type, "metric", m.GetName())
+				metricCtx := log.CtxWithAttrs(policyCtx, log.MetricAttr(m.GetName()), log.OwnerAttr(m.GetOwner()))
+				log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, log.PolicyKey, log.MetricKey, log.OwnerKey)).
+					WarnContext(metricCtx, "Unknown provider type for metric", "providerClass", class.Name, "type", class.Spec.Type)
 			}
 		}
 	}
@@ -423,21 +437,28 @@ func (a *CoreNodeMetricsProvider) scrapeTarget(ctx context.Context, t target) ma
 		client = a.httpClient
 		exporter = prometheusExporter{}
 	default:
-		slog.Error("Unknown exporter for scrape target", "exporter", t.exporter, "url", t.url)
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, "url")).
+			ErrorContext(ctx, "Unknown exporter for scrape target", "exporter", t.exporter, "url", t.url)
 		return nil
 	}
 
 	families, err := scrapeEndpoint(ctx, client, t.url, t.token)
 	if err != nil {
 		if ctx.Err() == nil {
-			slog.Error("Failed to scrape endpoint", "exporter", t.exporter, "url", t.url, "error", err)
+			log.OnceEvery(10*time.Minute, throttle.MatchAttrs(log.ClusterKey, "url")).
+				ErrorContext(ctx, "Failed to scrape endpoint", "exporter", t.exporter, "url", t.url, log.ErrAttr(err))
 		}
 		return nil
 	}
 	batches := make(map[*groupedPolicy][]*pb.MetricBatch)
 	for _, u := range uses {
+		metricCtx := log.CtxWithAttrs(ctx,
+			log.PolicyAttr(log.KRef(u.policy.Namespace, u.policy.Name)),
+			log.MetricAttr(u.def.GetName()),
+			log.OwnerAttr(u.def.GetOwner()),
+		)
 		for _, pod := range u.pods {
-			batches[u.policy] = append(batches[u.policy], exporter.Export(families, pod, u.def, u.class)...)
+			batches[u.policy] = append(batches[u.policy], exporter.Export(metricCtx, families, pod, u.def, u.class)...)
 		}
 	}
 	if t.exporter == exporterKubelet {
@@ -473,12 +494,12 @@ func (a *CoreNodeMetricsProvider) sendBatch(ctx context.Context, pbReq *pb.Inges
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
-	slog.Debug("Sending metrics batch", "policies", len(pbReq.GetPolicyMetrics()))
+	slog.DebugContext(ctx, "Sending metrics batch", "policies", len(pbReq.GetPolicyMetrics()))
 	resp, err := a.grpcClient.IngestMetrics(ctx, pbReq)
 	if err != nil {
 		return err
 	}
-	slog.Debug("Batch sent", "success", resp.GetSuccess())
+	slog.DebugContext(ctx, "Batch sent", "success", resp.GetSuccess())
 	return nil
 }
 

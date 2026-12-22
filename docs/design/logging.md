@@ -33,17 +33,20 @@ must use these consistently.
 ## Contextual logging
 
 When all log statements in a code path should contain a given attribute, use
-contextual logging.
+contextual logging to ensure a consistent presence of relevant attributes.
 
 The example below will generate a log with both `metric` and `duration`
 attributes:
 
 ```go
 ctx = log.CtxWithAttrs(ctx, slog.String("metric", metricName))
-slog.InfoContext(ctx, "Scraping done", "duration", duration)
+slog.DebugContext(ctx, "Scraping done", "duration", duration)
 ```
 
-Use contextual logging liberally: it ensures a consistent presence of relevant
+The attributes expected in the context are: `cluster`, `policy`, `metric` and
+`metricOwner` (for path handling a given metric, e.g. metric scraping).
+
+Do not use `<Level>Context` functions if the context is not expected to hold
 attributes.
 
 ## Attribute names
@@ -60,6 +63,19 @@ slog.Warn("Missing pod", log.PodAttr(log.KRef("my-ns", "my-pod")))
 
 // Outputs:
 // "message": "Missing pod", "pod": {"name": "my-pod", "namespace": "my-ns"}
+```
+
+## Attribute values
+
+Attributes that refer to a Kubernetes object (such as a ScalingPolicy) should
+be represented by a `log.ObjectRef`. They will be represented by a `name` and
+`namespace` couple:
+
+```json
+policy: {
+  name: "my-policy",
+  namespace: "default"
+}
 ```
 
 ## Rate limiting and throttling
@@ -81,6 +97,11 @@ log.OnceEvery(time.Minute, throttle.MatchAttrs("metric")).
 log.OnceEvery(time.Minute, throttle.MatchAttrs("metric")).
   WarnContext(ctx, "Read error")
 ```
+
+The last example should be used as an inspiration for all logs that may repeat
+but be related to different entities. For example, a perioding metric scrapping
+error message should be throttled, but only if it relates to the same metric.
+
 
 <!-- References -->
 

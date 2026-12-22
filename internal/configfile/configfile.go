@@ -22,6 +22,9 @@ import (
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/types/known/durationpb"
 	"sigs.k8s.io/yaml"
+
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log"
+	"github.com/gke-labs/extensible-workload-autoscaler/internal/log/throttle"
 )
 
 // File holds the current configuration read from a file. It is safe for
@@ -74,7 +77,7 @@ func Parse[T proto.Message](data []byte, validate func(T) error) (T, error) {
 			if err := (protojson.UnmarshalOptions{DiscardUnknown: true}).Unmarshal(jsonData, cfg); err != nil {
 				return zero, err
 			}
-			slog.Warn("Ignoring the unknown fields of the config", "error", err)
+			slog.Warn("Ignoring the unknown fields of the config", log.ErrAttr(err))
 		}
 	}
 	if err := validate(cfg); err != nil {
@@ -111,7 +114,8 @@ func (f *File[T]) Reload() {
 
 	data, err := os.ReadFile(f.path)
 	if err != nil {
-		slog.Error("Failed to read the config, keeping the current one", "path", f.path, "error", err)
+		log.OnceEvery(10*time.Minute, throttle.MatchAttrs("path")).
+			Error("Failed to read the config, keeping the current one", "path", f.path, log.ErrAttr(err))
 		return
 	}
 	if bytes.Equal(data, f.last) {
@@ -123,7 +127,7 @@ func (f *File[T]) Reload() {
 
 	cfg, err := Parse(data, f.validate)
 	if err != nil {
-		slog.Error("Invalid config, keeping the current one", "path", f.path, "error", err)
+		slog.Error("Invalid config, keeping the current one", "path", f.path, log.ErrAttr(err))
 		return
 	}
 	// The file can change without the config changing (e.g. a comment):

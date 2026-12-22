@@ -18,14 +18,44 @@ func TestAttrs(t *testing.T) {
 		want slog.Attr
 	}{
 		{
+			name: "ErrAttr",
+			got:  ErrAttr(err),
+			want: slog.Any("error", err),
+		},
+		{
+			name: "ClusterAttr",
+			got:  ClusterAttr("my-cluster"),
+			want: slog.String("cluster", "my-cluster"),
+		},
+		{
+			name: "MetricAttr",
+			got:  MetricAttr("qps"),
+			want: slog.String("metric", "qps"),
+		},
+		{
+			name: "OwnerAttr",
+			got:  OwnerAttr("vpa"),
+			want: slog.String("metricOwner", "vpa"),
+		},
+		{
+			name: "OwnerAttr_empty",
+			got:  OwnerAttr(""),
+			want: slog.Attr{},
+		},
+		{
 			name: "PodAttr",
 			got:  PodAttr(ref),
 			want: slog.Any("pod", ref),
 		},
 		{
-			name: "ErrAttr",
-			got:  ErrAttr(err),
-			want: slog.Any("error", err),
+			name: "ContainerAttr",
+			got:  ContainerAttr("app"),
+			want: slog.String("container", "app"),
+		},
+		{
+			name: "PolicyAttr",
+			got:  PolicyAttr(ref),
+			want: slog.Any("policy", ref),
 		},
 	}
 

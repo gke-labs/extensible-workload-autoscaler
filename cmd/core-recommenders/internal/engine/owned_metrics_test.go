@@ -278,7 +278,7 @@ func TestSyncRecommenderMetrics(t *testing.T) {
 				"Plain":  plainRecommender{},
 			})
 
-			got, err := e.syncRecommenderMetrics(tc.policy)
+			got, err := e.syncRecommenderMetrics(t.Context(), tc.policy)
 			if err != nil {
 				t.Errorf("syncRecommenderMetrics() error = %v, want nil", err)
 			}
@@ -319,7 +319,7 @@ func TestSyncRecommenderMetricsKeepsUpToDateEntries(t *testing.T) {
 		},
 	}.Build()
 
-	got, _ := e.syncRecommenderMetrics(pol)
+	got, _ := e.syncRecommenderMetrics(t.Context(), pol)
 
 	wantRequests := []*pb.UpdatePolicyRequest{pb.UpdatePolicyRequest_builder{
 		Policy: pb.Policy_builder{Id: id, Scaling: pol.GetScaling(), RecommenderMetrics: map[string]*pb.MetricDefinitionList{
@@ -362,7 +362,7 @@ func TestSyncRecommenderMetricsDoesNotMutateInput(t *testing.T) {
 	}.Build()
 	before := proto.Clone(pol).(*pb.Policy)
 
-	e.syncRecommenderMetrics(pol)
+	e.syncRecommenderMetrics(t.Context(), pol)
 
 	if diff := cmp.Diff(before, pol, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
 		t.Errorf("syncRecommenderMetrics() modified its input (-before +after):\n%s", diff)
@@ -384,7 +384,7 @@ func TestSyncRecommenderMetricsPassesPolicyMetrics(t *testing.T) {
 		Scaling:  []*pb.RecommenderDefinition{pb.RecommenderDefinition_builder{Name: new("vpa"), Recommender: new("owning-class")}.Build()},
 	}.Build()
 
-	e.syncRecommenderMetrics(pol)
+	e.syncRecommenderMetrics(t.Context(), pol)
 
 	if diff := cmp.Diff(policyMetrics, rec.gotPolicyMetrics, protocmp.Transform(), protocmp.IgnoreDefaultScalars()); diff != "" {
 		t.Errorf("OwnedMetrics() policy metrics mismatch (-want +got):\n%s", diff)
@@ -422,7 +422,7 @@ func TestSyncRecommenderMetricsConfigError(t *testing.T) {
 		},
 	}.Build()
 
-	got, err := e.syncRecommenderMetrics(pol)
+	got, err := e.syncRecommenderMetrics(t.Context(), pol)
 
 	for _, want := range []error{badErr, worseErr} {
 		if !errors.Is(err, want) {
@@ -477,7 +477,7 @@ func TestSyncRecommenderMetricsPerPodVerticalRejectsNonDecaying(t *testing.T) {
 				},
 			}.Build()
 
-			_, err := e.syncRecommenderMetrics(pol)
+			_, err := e.syncRecommenderMetrics(t.Context(), pol)
 			if err == nil || !strings.Contains(err.Error(), `"pod_cpu_custom" must use a DecayingDistribution temporal aggregation`) {
 				t.Fatalf("syncRecommenderMetrics() error = %v, want substring %q", err, `"pod_cpu_custom" must use a DecayingDistribution temporal aggregation`)
 			}
